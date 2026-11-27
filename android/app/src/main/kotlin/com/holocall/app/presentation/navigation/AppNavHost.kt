@@ -1,0 +1,209 @@
+package com.holocall.app.presentation.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.holocall.app.presentation.navigation.route.AuthRoutes
+import com.holocall.app.presentation.navigation.route.MainRoutes
+import com.holocall.auth.presentation.login.LoginScreen
+import com.holocall.auth.presentation.register.RegisterScreen
+import com.holocall.calls.presentation.ActiveCallScreen
+import com.holocall.calls.presentation.CallsScreen
+import com.holocall.contacts.presentation.ContactsScreen
+import com.holocall.home.presentation.HomeScreen
+import com.holocall.messages.presentation.MessagesScreen
+import com.holocall.profile.presentation.AvatarCreationScreen
+import com.holocall.profile.presentation.ProfileScreen
+import com.holocall.settings.presentation.SettingsScreen
+import com.holocall.app.presentation.splash.SplashScreen
+import com.holocall.app.presentation.welcome.WelcomeScreen
+
+/**
+ * Main navigation host for the HOLOCALL application.
+ * Manages all navigation between screens.
+ */
+@Composable
+fun AppNavHost(
+    navController: NavHostController = rememberNavController(),
+) {
+    NavHost(
+        navController = navController,
+        startDestination = AuthRoutes.Splash.route,
+    ) {
+        // Authentication flow
+        composable(AuthRoutes.Splash.route) {
+            SplashScreen(
+                onNavigateToWelcome = {
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(AuthRoutes.Splash.route) { inclusive = true }
+                    }
+                },
+                onNavigateToHome = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Splash.route) { inclusive = true }
+                    }
+                },
+                checkSession = {
+                    // TODO: Check saved session
+                    false
+                },
+            )
+        }
+
+        composable(AuthRoutes.Welcome.route) {
+            WelcomeScreen(
+                onLogin = {
+                    navController.navigate(AuthRoutes.Login.route)
+                },
+                onRegister = {
+                    navController.navigate(AuthRoutes.Register.route)
+                },
+            )
+        }
+
+        composable(AuthRoutes.Register.route) {
+            RegisterScreen(
+                onRegisterSuccess = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
+                    }
+                },
+                onNavigateToLogin = {
+                    navController.popBackStack()
+                },
+            )
+        }
+
+        composable(AuthRoutes.Login.route) {
+            LoginScreen(
+                onLoginSuccess = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
+                    }
+                },
+                onNavigateToRegister = {
+                    navController.navigate(AuthRoutes.Register.route)
+                },
+                onForgotPassword = {
+                    // TODO: Navigate to forgot password
+                },
+            )
+        }
+
+        // Main app flow
+        composable(MainRoutes.Home.route) {
+            HomeScreen(
+                onNavigateToContacts = {
+                    navController.navigate(MainRoutes.Contacts.route)
+                },
+                onNavigateToCalls = {
+                    navController.navigate(MainRoutes.Calls.route)
+                },
+                onNavigateToMessages = {
+                    navController.navigate(MainRoutes.Messages.route)
+                },
+                onNavigateToProfile = {
+                    navController.navigate(MainRoutes.Profile.route)
+                },
+                onNavigateToSettings = {
+                    navController.navigate(MainRoutes.Settings.route)
+                },
+                onNavigateToAvatarCreation = {
+                    navController.navigate(MainRoutes.AvatarCreation.route)
+                },
+                onStartCall = { contactId ->
+                    // TODO: Navigate to call screen
+                },
+            )
+        }
+
+        composable(MainRoutes.Contacts.route) {
+            ContactsScreen(
+                onStartCall = { contactId ->
+                    // TODO: Start call
+                },
+                onStartChat = { contactId ->
+                    // TODO: Open chat
+                },
+                onAddFriend = {
+                    // TODO: Navigate to search
+                },
+                onFriendRequestClick = {
+                    // TODO: Show friend requests
+                },
+                onContactClick = { contactId ->
+                    // TODO: Show contact details
+                },
+            )
+        }
+
+        composable(MainRoutes.Calls.route) {
+            CallsScreen(
+                onCallContact = { contactId ->
+                    // TODO: Start call
+                },
+            )
+        }
+
+        composable(MainRoutes.Messages.route) {
+            MessagesScreen(
+                onOpenConversation = { conversationId ->
+                    // TODO: Open conversation
+                },
+                onNewMessage = {
+                    // TODO: Navigate to new message
+                },
+            )
+        }
+
+        composable(MainRoutes.Profile.route) {
+            ProfileScreen(
+                onEditProfile = {
+                    // TODO: Navigate to edit profile
+                },
+                onNavigateToAvatar = {
+                    navController.navigate(MainRoutes.AvatarCreation.route)
+                },
+                onNavigateToSettings = {
+                    navController.navigate(MainRoutes.Settings.route)
+                },
+                onLogout = {
+                    // TODO: Logout and navigate to welcome
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    }
+                },
+            )
+        }
+
+        composable(MainRoutes.Settings.route) {
+            SettingsScreen(
+                onBack = {
+                    navController.popBackStack()
+                },
+                onLogout = {
+                    // TODO: Logout
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                },
+                onDeleteAccount = {
+                    // TODO: Show delete confirmation
+                },
+            )
+        }
+
+        composable(MainRoutes.AvatarCreation.route) {
+            AvatarCreationScreen(
+                onBack = {
+                    navController.popBackStack()
+                },
+                onCompleted = {
+                    navController.popBackStack()
+                },
+            )
+        }
+    }
+}

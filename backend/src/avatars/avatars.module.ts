@@ -1,0 +1,17 @@
+import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bull';
+import { AvatarsController } from './avatars.controller';
+import { AvatarsService } from './avatars.service';
+import { AvatarReconstructionProcessor } from './processors/avatar-reconstruction.processor';
+import { StorageModule } from '../storage/storage.module';
+
+@Module({
+  imports: [
+    BullModule.registerQueue({ name: 'avatar-reconstruction' }),
+    StorageModule,
+  ],
+  controllers: [AvatarsController],
+  providers: [AvatarsService, AvatarReconstructionProcessor],
+  exports: [AvatarsService],
+})
+export class AvatarsModule {}

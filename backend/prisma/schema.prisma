@@ -1,0 +1,503 @@
+// HOLOCALL Prisma Schema - Complete Database Design
+// Generated according to the project specification v1.0
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+  PENDING_VERIFICATION
+  DELETED
+}
+
+enum FriendshipStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  BLOCKED
+}
+
+enum CallType {
+  AUDIO
+  VIDEO
+  HOLOGRAM
+}
+
+enum CallStatus {
+  INITIATED
+  RINGING
+  CONNECTED
+  ENDED
+  MISSED
+  REJECTED
+  FAILED
+}
+
+enum EndReason {
+  NORMAL
+  TIMEOUT
+  NETWORK_ERROR
+  USER_ENDED
+  SYSTEM_ENDED
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  FILE
+  AUDIO
+  SYSTEM
+}
+
+enum NotificationType {
+  INCOMING_CALL
+  MISSED_CALL
+  FRIEND_REQUEST
+  MESSAGE
+  AVATAR_COMPLETE
+  AVATAR_FAILED
+  SYSTEM
+}
+
+enum AvatarProcessingStatus {
+  PENDING
+  UPLOADING
+  PROCESSING
+  RIGGING
+  OPTIMIZING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum AvatarAssetType {
+  MODEL_GLB
+  PREVIEW_IMAGE
+  TEXTURE
+  ANIMATION
+  THUMBNAIL
+}
+
+enum QualityLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum SubscriptionPlan {
+  FREE
+  PLUS
+  CREATOR
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  PAST_DUE
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
+enum ReportType {
+  IMPERSONATION
+  HARASSMENT
+  INAPPROPRIATE_CONTENT
+  SPAM
+  OTHER
+}
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+  WEB
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+// ============================================
+// USERS
+// ============================================
+
+model User {
+  id             String        @id @default(uuid()) @db.Uuid
+  username       String        @unique
+  email          String        @unique
+  passwordHash   String        @map("password_hash")
+  displayName    String?       @map("display_name")
+  accountStatus  AccountStatus @default(ACTIVE) @map("account_status")
+  emailVerified  Boolean       @default(false) @map("email_verified")
+  dateOfBirth    DateTime?     @map("date_of_birth")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  deletedAt      DateTime?     @map("deleted_at")
+
+  // Relations
+  profile           Profile?
+  avatar            Avatar?
+  devices           Device[]
+  sentFriendRequests  Friendship[] @relation("Requester")
+  receivedFriendRequests Friendship[] @relation("Receiver")
+  outgoingCalls     Call[]        @relation("Caller")
+  incomingCalls     Call[]        @relation("Receiver")
+  sentMessages      Message[]
+  sentReports       Report[]      @relation("Reporter")
+  receivedReports   Report[]      @relation("Reported")
+  blocking          Block[]       @relation("Blocker")
+  beingBlocked      Block[]       @relation("Blocked")
+  notifications     Notification[]
+  subscriptions     Subscription[]
+  avatarJobs        AvatarJob[]
+  conversations     ConversationMember[]
+  callSessions      CallSession[]
+  adminActions      AdminAuditLog[] @relation("Performer")
+  adminTargets      AdminAuditLog[] @relation("Target")
+
+  @@index([username])
+  @@index([email])
+  @@index([accountStatus])
+  @@index([createdAt])
+  @@map("users")
+}
+
+// ============================================
+// PROFILES
+// ============================================
+
+model Profile {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @unique @map("user_id") @db.Uuid
+  bio              String?
+  profileImageKey  String?  @map("profile_image_key")
+  countryCode      String?  @map("country_code")
+  language         String   @default("en")
+  privacySettings  Json     @default("{}") @map("privacy_settings")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+// ============================================
+// AVATARS
+// ============================================
+
+model Avatar {
+  id                String                 @id @default(uuid()) @db.Uuid
+  userId            String                 @unique @map("user_id") @db.Uuid
+  modelStorageKey   String?                @map("model_storage_key")
+  previewStorageKey String?                @map("preview_storage_key")
+  modelVersion      String?                @map("model_version")
+  qualityLevel      QualityLevel           @default(MEDIUM) @map("quality_level")
+  processingStatus  AvatarProcessingStatus @default(PENDING) @map("processing_status")
+  consentVersion    String?                @map("consent_version")
+  isTemporary       Boolean                @default(false) @map("is_temporary")
+  createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @updatedAt @map("updated_at")
+
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assets AvatarAsset[]
+
+  @@map("avatars")
+}
+
+model AvatarAsset {
+  id          String         @id @default(uuid()) @db.Uuid
+  avatarId    String         @map("avatar_id") @db.Uuid
+  assetType   AvatarAssetType @map("asset_type")
+  storageKey  String         @map("storage_key")
+  fileSize    Int            @map("file_size")
+  checksum    String?
+  metadata    Json           @default("{}")
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  avatar Avatar @relation(fields: [avatarId], references: [id], onDelete: Cascade)
+
+  @@index([avatarId])
+  @@map("avatar_assets")
+}
+
+model AvatarJob {
+  id           String                 @id @default(uuid()) @db.Uuid
+  userId       String                 @map("user_id") @db.Uuid
+  provider     String
+  providerJobId String?               @map("provider_job_id")
+  jobStatus    AvatarProcessingStatus @default(PENDING) @map("job_status")
+  errorCode    String?                @map("error_code")
+  errorMessage String?                @map("error_message")
+  inputFiles   Json                   @default("[]") @map("input_files")
+  outputKey    String?                @map("output_key")
+  startedAt    DateTime?              @map("started_at")
+  completedAt  DateTime?              @map("completed_at")
+  createdAt    DateTime               @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([jobStatus])
+  @@map("avatar_jobs")
+}
+
+// ============================================
+// FRIENDSHIPS
+// ============================================
+
+model Friendship {
+  id          String           @id @default(uuid()) @db.Uuid
+  requesterId String           @map("requester_id") @db.Uuid
+  receiverId  String           @map("receiver_id") @db.Uuid
+  status      FriendshipStatus @default(PENDING)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  requester User @relation("Requester", fields: [requesterId], references: [id], onDelete: Cascade)
+  receiver  User @relation("Receiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, receiverId])
+  @@index([requesterId, status])
+  @@index([receiverId, status])
+  @@map("friendships")
+}
+
+// ============================================
+// CALLS
+// ============================================
+
+model Call {
+  id          String     @id @default(uuid()) @db.Uuid
+  callerId    String     @map("caller_id") @db.Uuid
+  receiverId  String     @map("receiver_id") @db.Uuid
+  callType    CallType   @map("call_type")
+  status      CallStatus @default(INITIATED)
+  startedAt   DateTime?  @map("started_at")
+  answeredAt  DateTime?  @map("answered_at")
+  endedAt     DateTime?  @map("ended_at")
+  endReason   EndReason? @map("end_reason")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  caller    User          @relation("Caller", fields: [callerId], references: [id])
+  receiver  User          @relation("Receiver", fields: [receiverId], references: [id])
+  sessions  CallSession[]
+
+  @@index([callerId])
+  @@index([receiverId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("calls")
+}
+
+model CallSession {
+  id               String   @id @default(uuid()) @db.Uuid
+  callId           String   @map("call_id") @db.Uuid
+  sessionTokenHash String   @map("session_token_hash")
+  signalingData    Json     @default("{}") @map("signaling_data")
+  connectionState  String   @default("new") @map("connection_state")
+  createdAt        DateTime @default(now()) @map("created_at")
+  expiresAt        DateTime @map("expires_at")
+
+  call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+  userId String @map("user_id") @db.Uuid
+
+  @@index([callId])
+  @@index([sessionTokenHash])
+  @@map("call_sessions")
+}
+
+// ============================================
+// MESSAGES & CONVERSATIONS
+// ============================================
+
+model Conversation {
+  id                String           @id @default(uuid()) @db.Uuid
+  conversationType  ConversationType @map("conversation_type")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  messages ConversationMessage[]
+  members  ConversationMember[]
+
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  joinedAt       DateTime @default(now()) @map("joined_at")
+  lastReadAt     DateTime? @map("last_read_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@unique([conversationId, userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id               String      @id @default(uuid()) @db.Uuid
+  conversationId   String      @map("conversation_id") @db.Uuid
+  senderId         String      @map("sender_id") @db.Uuid
+  messageType      MessageType @map("message_type")
+  encryptedPayload Json        @map("encrypted_payload")
+  mediaStorageKey  String?     @map("media_storage_key")
+  status           String      @default("sent")
+  readAt           DateTime?   @map("read_at")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  deletedAt        DateTime?   @map("deleted_at")
+
+  sender       User                @relation(fields: [senderId], references: [id])
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@map("messages")
+}
+
+// ============================================
+// DEVICES
+// ============================================
+
+model Device {
+  id          String         @id @default(uuid()) @db.Uuid
+  userId      String         @map("user_id") @db.Uuid
+  deviceId    String         @unique @map("device_id")
+  platform    DevicePlatform
+  pushToken   String?        @map("push_token")
+  deviceName  String?        @map("device_name")
+  deviceModel String?        @map("device_model")
+  lastSeenAt  DateTime?      @map("last_seen_at")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([deviceId])
+  @@map("devices")
+}
+
+// ============================================
+// BLOCKS & REPORTS
+// ============================================
+
+model Block {
+  id            String   @id @default(uuid()) @db.Uuid
+  blockerId     String   @map("blocker_id") @db.Uuid
+  blockedUserId String   @map("blocked_user_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedUserId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedUserId])
+  @@map("blocks")
+}
+
+model Report {
+  id              String     @id @default(uuid()) @db.Uuid
+  reporterId      String     @map("reporter_id") @db.Uuid
+  reportedUserId  String     @map("reported_user_id") @db.Uuid
+  reportType      ReportType @map("report_type")
+  description     String?
+  status          ReportStatus @default(PENDING)
+  reviewedBy      String?    @map("reviewed_by")
+  reviewedAt      DateTime?  @map("reviewed_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
+
+  reporter   User @relation("Reporter", fields: [reporterId], references: [id])
+  reportedUser User @relation("Reported", fields: [reportedUserId], references: [id])
+
+  @@index([reporterId])
+  @@index([reportedUserId])
+  @@index([status])
+  @@map("reports")
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id               String           @id @default(uuid()) @db.Uuid
+  userId           String           @map("user_id") @db.Uuid
+  notificationType NotificationType @map("notification_type")
+  title            String?
+  body             String?
+  payload          Json             @default("{}")
+  readAt           DateTime?        @map("read_at")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+// ============================================
+// SUBSCRIPTIONS
+// ============================================
+
+model Subscription {
+  id          String             @id @default(uuid()) @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  planId      SubscriptionPlan   @map("plan_id")
+  status      SubscriptionStatus @default(ACTIVE)
+  startsAt    DateTime           @map("starts_at")
+  expiresAt   DateTime?          @map("expires_at")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@map("subscriptions")
+}
+
+// ============================================
+// ADMIN AUDIT LOG
+// ============================================
+
+model AdminAuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  performerId String?  @map("performer_id") @db.Uuid
+  targetId    String?  @map("target_id") @db.Uuid
+  action      String
+  resource    String
+  details     Json     @default("{}")
+  ipAddress   String?  @map("ip_address")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  performer User? @relation("Performer", fields: [performerId], references: [id])
+  target    User? @relation("Target", fields: [targetId], references: [id])
+
+  @@index([performerId])
+  @@index([targetId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("admin_audit_logs")
+}

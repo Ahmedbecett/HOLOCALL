@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- HOLOCALL Color Palette -->
+    <color name="primary_background">#090B12</color>
+    <color name="secondary_background">#121827</color>
+    <color name="primary_blue">#397BFF</color>
+    <color name="primary_purple">#875BFF</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#A5AEC0</color>
+    <color name="success">#28C98A</color>
+    <color name="warning">#FFB547</color>
+    <color name="error">#F05C69</color>
+    <color name="surface_dark">#1A1F2E</color>
+    <color name="surface_card">#1E2333</color>
+    <color name="divider">#2A3040</color>
+
+    <!-- Gradient colors -->
+    <color name="gradient_start">#397BFF</color>
+    <color name="gradient_end">#875BFF</color>
+</resources>

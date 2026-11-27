@@ -1,0 +1,276 @@
+package com.holocall.settings.presentation
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.holocall.design.theme.HolocallColors
+
+/**
+ * Settings Screen - All application settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onLogout: () -> Unit,
+    onDeleteAccount: () -> Unit,
+    viewModel: SettingsViewModel? = null,
+) {
+    val settingsState by viewModel?.settingsState?.collectAsState() ?: remember {
+        mutableStateOf(SettingsState())
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings", color = HolocallColors.TextPrimary) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = HolocallColors.TextPrimary)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HolocallColors.PrimaryBackground,
+                ),
+            )
+        },
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // Account section
+            SettingsSection(title = "Account") {
+                SettingsItem(
+                    icon = Icons.Default.Person,
+                    title = "Edit Profile",
+                    onClick = { /* Navigate */ },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Lock,
+                    title = "Security",
+                    subtitle = "Password, 2FA",
+                    onClick = { /* Navigate */ },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Shield,
+                    title = "Privacy",
+                    subtitle = "Visibility, data sharing",
+                    onClick = { /* Navigate */ },
+                )
+            }
+
+            // Avatar section
+            SettingsSection(title = "Avatar") {
+                SettingsItem(
+                    icon = Icons.Default.ViewInAr,
+                    title = "3D Appearance",
+                    subtitle = "Customize your hologram",
+                    onClick = { /* Navigate */ },
+                )
+                SettingsToggleItem(
+                    icon = Icons.Default.AutoAwesome,
+                    title = "Auto-Start Hologram",
+                    checked = settingsState.autoStartHologram,
+                    onCheckedChange = { viewModel?.toggleAutoStartHologram(it) },
+                )
+                SettingsToggleItem(
+                    icon = Icons.Default.Hd,
+                    title = "High Quality Mode",
+                    checked = settingsState.highQualityMode,
+                    onCheckedChange = { viewModel?.toggleHighQuality(it) },
+                )
+            }
+
+            // Notifications section
+            SettingsSection(title = "Notifications") {
+                SettingsToggleItem(
+                    icon = Icons.Default.Notifications,
+                    title = "Call Notifications",
+                    checked = settingsState.callNotifications,
+                    onCheckedChange = { viewModel?.toggleCallNotifications(it) },
+                )
+                SettingsToggleItem(
+                    icon = Icons.Default.Message,
+                    title = "Message Notifications",
+                    checked = settingsState.messageNotifications,
+                    onCheckedChange = { viewModel?.toggleMessageNotifications(it) },
+                )
+            }
+
+            // Audio section
+            SettingsSection(title = "Audio") {
+                SettingsItem(
+                    icon = Icons.Default.VolumeUp,
+                    title = "Audio Settings",
+                    subtitle = "Microphone, speaker",
+                    onClick = { /* Navigate */ },
+                )
+            }
+
+            // General section
+            SettingsSection(title = "General") {
+                SettingsItem(
+                    icon = Icons.Default.Language,
+                    title = "Language",
+                    subtitle = settingsState.language,
+                    onClick = { /* Navigate */ },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Storage,
+                    title = "Storage",
+                    subtitle = "Manage cache",
+                    onClick = { /* Navigate */ },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Devices,
+                    title = "Connected Devices",
+                    onClick = { /* Navigate */ },
+                )
+            }
+
+            // Support section
+            SettingsSection(title = "Support") {
+                SettingsItem(
+                    icon = Icons.Default.Help,
+                    title = "Help & Support",
+                    onClick = { /* Navigate */ },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Description,
+                    title = "Terms of Service",
+                    onClick = { /* Navigate */ },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Policy,
+                    title = "Privacy Policy",
+                    onClick = { /* Navigate */ },
+                )
+            }
+
+            // Danger zone
+            SettingsSection(title = "Danger Zone") {
+                SettingsItem(
+                    icon = Icons.Default.Delete,
+                    title = "Delete Account",
+                    titleColor = HolocallColors.Error,
+                    onClick = onDeleteAccount,
+                )
+                SettingsItem(
+                    icon = Icons.Default.Logout,
+                    title = "Logout",
+                    titleColor = HolocallColors.Warning,
+                    onClick = onLogout,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            // Version info
+            Text(
+                text = "HOLOCALL v1.0.0",
+                style = MaterialTheme.typography.labelSmall,
+                color = HolocallColors.TextSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 32.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = HolocallColors.PrimaryBlue,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
+        ) {
+            Column(content = content)
+        }
+    }
+}
+
+@Composable
+private fun SettingsItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String? = null,
+    titleColor: androidx.compose.ui.graphics.Color = HolocallColors.TextPrimary,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = titleColor)
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
+                if (subtitle != null) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                }
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = HolocallColors.TextPrimary)
+            Spacer(modifier = Modifier.width(16.dp))
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = HolocallColors.PrimaryBlue,
+                    checkedTrackColor = HolocallColors.PrimaryBlue.copy(alpha = 0.3f),
+                ),
+            )
+        }
+    }
+}

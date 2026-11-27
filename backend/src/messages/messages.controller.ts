@@ -1,0 +1,72 @@
+import { Controller, Get, Post, Delete, Body, Param, Query } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import { MessagesService } from './messages.service';
+import { SendMessageDto } from './dto/send-message.dto';
+import { CreateConversationDto } from './dto/create-conversation.dto';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
+
+@ApiTags('messages')
+@Controller('conversations')
+@ApiBearerAuth()
+public class MessagesController {
+  constructor(private readonly messagesService: MessagesService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Get all conversations' })
+  async getConversations(@CurrentUser('id') userId: string) {
+    return this.messagesService.getConversations(userId);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Create a conversation' })
+  async createConversation(
+    @CurrentUser('id') userId: string,
+    @Body() dto: CreateConversationDto,
+  ) {
+    return this.messagesService.createConversation(userId, dto);
+  }
+
+  @Get(':id/messages')
+  @ApiOperation({ summary: 'Get messages in a conversation' })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false })
+  async getMessages(
+    @CurrentUser('id') userId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.messagesService.getMessages(userId, id, page || 1, limit || 50);
+  }
+
+  @Post(':id/messages')
+  @ApiOperation({ summary: 'Send a message' })
+  async sendMessage(
+    @CurrentUser('id') userId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SendMessageDto,
+  ) {
+    return this.messagesService.sendMessage(userId, id, dto);
+  }
+
+  @Post(':conversationId/messages/:messageId/read')
+  @ApiOperation({ summary: 'Mark message as read' })
+  async markAsRead(
+    @CurrentUser('id') userId: string,
+    @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
+    @Param('messageId', new ParseUUIDPipe()) messageId: string,
+  ) {
+    return this.messagesService.markAsRead(userId, conversationId, messageId);
+  }
+
+  @Delete(':conversationId/messages/:messageId')
+  @ApiOperation({ summary: 'Delete a message' })
+  async deleteMessage(
+    @CurrentUser('id') userId: string,
+    @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
+    @Param('messageId', new ParseUUIDPipe()) messageId: string,
+  ) {
+    return this.messagesService.deleteMessage(userId, conversationId, messageId);
+  }
+}

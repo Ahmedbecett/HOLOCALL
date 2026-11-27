@@ -1,0 +1,172 @@
+package com.holocall.network.data.remote
+
+import com.holocall.network.data.model.*
+import retrofit2.Response
+import retrofit2.http.*
+
+/**
+ * HOLOCALL API Client - Retrofit interface for all backend endpoints.
+ */
+interface HolocallApiClient {
+
+    // ============================================
+    // Authentication
+    // ============================================
+
+    @POST("auth/register")
+    suspend fun register(@Body request: RegisterRequest): Response<AuthResponse>
+
+    @POST("auth/login")
+    suspend fun login(@Body request: LoginRequest): Response<AuthResponse>
+
+    @POST("auth/logout")
+    suspend fun logout(@Body request: LogoutRequest): Response<Unit>
+
+    @POST("auth/refresh")
+    suspend fun refreshToken(@Body request: RefreshTokenRequest): Response<AuthResponse>
+
+    // ============================================
+    // Users
+    // ============================================
+
+    @GET("users/me")
+    suspend fun getMe(): Response<UserResponse>
+
+    @PATCH("users/me")
+    suspend fun updateMe(@Body request: UpdateUserRequest): Response<UserResponse>
+
+    @DELETE("users/me")
+    suspend fun deleteAccount(): Response<Unit>
+
+    @GET("users/{id}")
+    suspend fun getUserById(@Path("id") id: String): Response<UserResponse>
+
+    // ============================================
+    // Profiles
+    // ============================================
+
+    @GET("profiles/me")
+    suspend fun getMyProfile(): Response<ProfileResponse>
+
+    @PATCH("profiles/me")
+    suspend fun updateProfile(@Body request: UpdateProfileRequest): Response<ProfileResponse>
+
+    // ============================================
+    // Contacts
+    // ============================================
+
+    @GET("contacts")
+    suspend fun getContacts(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 50,
+    ): Response<PaginatedResponse<ContactResponse>>
+
+    @GET("contacts/requests")
+    suspend fun getPendingRequests(): Response<List<FriendRequestResponse>>
+
+    @POST("contacts/requests")
+    suspend fun sendFriendRequest(@Body request: SendFriendRequestRequest): Response<FriendshipResponse>
+
+    @POST("contacts/requests/{id}/accept")
+    suspend fun acceptFriendRequest(@Path("id") id: String): Response<FriendshipResponse>
+
+    @POST("contacts/requests/{id}/reject")
+    suspend fun rejectFriendRequest(@Path("id") id: String): Response<FriendshipResponse>
+
+    @DELETE("contacts/{id}")
+    suspend fun removeContact(@Path("id") id: String): Response<Unit>
+
+    // ============================================
+    // Avatars
+    // ============================================
+
+    @GET("avatars/me")
+    suspend fun getMyAvatar(): Response<AvatarResponse>
+
+    @POST("avatars/jobs")
+    suspend fun createAvatarJob(@Body request: CreateAvatarJobRequest): Response<AvatarJobResponse>
+
+    @GET("avatars/jobs/{id}")
+    suspend fun getAvatarJobStatus(@Path("id") id: String): Response<AvatarJobResponse>
+
+    @PATCH("avatars/me/quality")
+    suspend fun updateAvatarQuality(@Body request: UpdateQualityRequest): Response<AvatarResponse>
+
+    @DELETE("avatars/me")
+    suspend fun deleteAvatar(): Response<Unit>
+
+    // ============================================
+    // Calls
+    // ============================================
+
+    @POST("calls")
+    suspend fun createCall(@Body request: CreateCallRequest): Response<CallResponse>
+
+    @POST("calls/{id}/accept")
+    suspend fun acceptCall(@Path("id") id: String): Response<AcceptCallResponse>
+
+    @POST("calls/{id}/reject")
+    suspend fun rejectCall(@Path("id") id: String): Response<Unit>
+
+    @POST("calls/{id}/end")
+    suspend fun endCall(@Path("id") id: String): Response<Unit>
+
+    @GET("calls/history")
+    suspend fun getCallHistory(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20,
+    ): Response<PaginatedResponse<CallHistoryResponse>>
+
+    // ============================================
+    // Messages
+    // ============================================
+
+    @GET("conversations")
+    suspend fun getConversations(): Response<List<ConversationResponse>>
+
+    @POST("conversations")
+    suspend fun createConversation(@Body request: CreateConversationRequest): Response<ConversationResponse>
+
+    @GET("conversations/{id}/messages")
+    suspend fun getMessages(
+        @Path("id") id: String,
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 50,
+    ): Response<PaginatedResponse<MessageResponse>>
+
+    @POST("conversations/{id}/messages")
+    suspend fun sendMessage(
+        @Path("id") id: String,
+        @Body request: SendMessageRequest,
+    ): Response<MessageResponse>
+
+    // ============================================
+    // Notifications
+    // ============================================
+
+    @GET("notifications")
+    suspend fun getNotifications(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20,
+    ): Response<NotificationsResponse>
+
+    @POST("notifications/read-all")
+    suspend fun markAllNotificationsRead(): Response<Unit>
+
+    // ============================================
+    // Reports
+    // ============================================
+
+    @POST("reports")
+    suspend fun createReport(@Body request: CreateReportRequest): Response<ReportResponse>
+
+    @POST("users/{id}/block")
+    suspend fun blockUser(@Path("id") id: String): Response<Unit>
+
+    // ============================================
+    // Storage
+    // ============================================
+
+    @POST("storage/upload-url")
+    suspend fun getUploadUrl(@Body request: UploadUrlRequest): Response<UploadUrlResponse>
+}

@@ -1,0 +1,113 @@
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  DeleteObjectCommand,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { v4 as uuidv4 } from 'uuid';
+
+@Injectable()
+export class StorageService {
+  private readonly logger = new Logger(StorageService.name);
+  private readonly s3Client: S3Client;
+  private readonly bucket: string;
+  private readonly presignedUrlExpires: number;
+
+  constructor(private readonly configService: ConfigService) {
+    this.s3Client = new S3Client({
+      region: this.configService.get<string>('S3_REGION', 'auto'),
+      endpoint: this.configService.get<string>('S3_ENDPOINT'),
+      credentials: {
+        accessKeyId: this.configService.get<string>('S3_ACCESS_KEY', ''),
+        secretAccessKey: this.configService.get<string>('S3_SECRET_KEY', ''),
+      },
+    });
+
+    this.bucket = this.configService.get<string>('S3_BUCKET', 'holocall-assets');
+    this.presignedUrlExpires = this.configService.get<number>('S3_PRESIGNED_URL_EXPIRES', 3600);
+  }
+
+  /**
+   * Generate a presigned upload URL for client-side direct upload.
+   */
+  async generateUploadUrl(
+    directory: string,
+    contentType: string,
+    maxSize: number,
+  ): Promise<{ uploadUrl: string; fileKey: string }> {
+    const extension = this.getExtensionFromContentType(contentType);
+    const fileKey = `${directory}/${uuidv4()}${extension}`;
+
+    const command = new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: fileKey,
+      ContentType: contentType,
+    });
+
+    const uploadUrl = await getSignedUrl(this.s3Client, command, {
+      expiresIn: this.presignedUrlExpires,
+    });
+
+    return { uploadUrl, fileKey };
+  }
+
+  /**
+   * Get a presigned URL for downloading a file.
+   */
+  async getSignedUrl(fileKey: string, expires?: number): Promise<string> {
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: fileKey,
+    });
+
+    return getSignedUrl(this.s3Client, command, {
+      expiresIn: expires || this.presignedUrlExpires,
+    });
+  }
+
+  /**
+   * Delete a file from storage.
+   */
+  async deleteFile(fileKey: string): Promise<void> {
+    const command = new DeleteObjectCommand({
+      Bucket: this.bucket,
+      Key: fileKey,
+    });
+
+    try {
+      await this.s3Client.send(command);
+      this.logger.log(`Deleted file: ${fileKey}`);
+    } catch (error) {
+      this.logger.error(`Failed to delete file: ${fileKey}`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Validate file type against allowed types.
+   */
+  validateContentType(contentType: string, allowedTypes: string[]): boolean {
+    return allowedTypes.includes(contentType);
+  }
+
+  /**
+   * Validate file size.
+   */
+  validateFileSize(fileSize: number, maxSize: number): boolean {
+    return fileSize <= maxSize;
+  }
+
+  private getExtensionFromContentType(contentType: string): string {
+    const typeMap: Record<string, string> = {
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+      'model/gltf-binary': '.glb',
+      'application/octet-stream': '',
+    };
+    return typeMap[contentType] || '';
+  }
+}

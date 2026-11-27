@@ -1,0 +1,55 @@
+# ============================================
+# HOLOCALL - Global Git Ignore
+# ============================================
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+**/node_modules/
+**/.gradle/
+**/build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Android
+**/local.properties
+**/*.iml
+**/.externalNativeBuild/
+**/.cxx/
+
+# Backend
+**/dist/
+**/coverage/
+**/.nyc_output/
+
+# Unity
+**/[Ll]ibrary/
+**/[Tt]emp/
+**/[Oo]bj/
+**/[Bb]uild/
+**/[Bb]uilds/
+**/[Ll]ogs/
+**/[Uu]ser[Ss]ettings/
+**/*.pid
+**/*.meta
+**/*.unity
+
+# Testing
+**/test-results/
+**/playwright-report/
+
+# Logs
+*.log

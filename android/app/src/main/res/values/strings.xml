@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HOLOCALL</string>
+    <string name="app_tagline">See the person. Feel the presence.</string>
+
+    <!-- Auth -->
+    <string name="welcome_title">Welcome to HOLOCALL</string>
+    <string name="welcome_subtitle">Connect with digital humans in 3D</string>
+    <string name="create_account">Create Account</string>
+    <string name="login">Sign In</string>
+    <string name="email">Email</string>
+    <string name="password">Password</string>
+    <string name="username">Username</string>
+    <string name="display_name">Display Name</string>
+    <string name="forgot_password">Forgot Password?</string>
+
+    <!-- Navigation -->
+    <string name="home">Home</string>
+    <string name="contacts">Contacts</string>
+    <string name="calls">Calls</string>
+    <string name="messages">Messages</string>
+    <string name="profile">Profile</string>
+    <string name="settings">Settings</string>
+
+    <!-- Avatar -->
+    <string name="create_avatar">Create Your Digital Human</string>
+    <string name="avatar_processing">Creating your avatar…</string>
+    <string name="avatar_ready">Your avatar is ready!</string>
+    <string name="avatar_preview">Preview Avatar</string>
+    <string name="avatar_instructions">Take photos of your face from different angles</string>
+    <string name="take_front_photo">Front Photo</string>
+    <string name="take_right_photo">Right Side</string>
+    <string name="take_left_photo">Left Side</string>
+    <string name="take_body_photos">Body Photos</string>
+    <string name="consent_title">Consent Required</string>
+    <string name="consent_text">I confirm these are photos of me and I consent to creating my digital avatar.</string>
+
+    <!-- Calls -->
+    <string name="incoming_call">Incoming Call</string>
+    <string name="call_ended">Call Ended</string>
+    <string name="answer">Answer</string>
+    <string name="decline">Decline</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="end_call">End Call</string>
+    <string name="speaker">Speaker</string>
+    <string name="switch_camera">Switch Camera</string>
+    <string name="change_angle">Change Angle</string>
+    <string name="change_background">Change Background</string>
+
+    <!-- Contacts -->
+    <string name="add_friend">Add Friend</string>
+    <string name="search_users">Search users…</string>
+    <string name="friend_requests">Friend Requests</string>
+    <string name="accept">Accept</string>
+    <string name="reject">Reject</string>
+    <string name="block">Block</string>
+    <string name="remove_friend">Remove Friend</string>
+
+    <!-- Messages -->
+    <string name="type_message">Type a message…</string>
+    <string name="send">Send</string>
+    <string name="voice_message">Voice Message</string>
+
+    <!-- Profile -->
+    <string name="edit_profile">Edit Profile</string>
+    <string name="bio">Bio</string>
+    <string name="privacy_settings">Privacy Settings</string>
+    <string name="delete_account">Delete Account</string>
+    <string name="logout">Logout</string>
+
+    <!-- Settings -->
+    <string name="account">Account</string>
+    <string name="security">Security</string>
+    <string name="privacy">Privacy</string>
+    <string name="audio_settings">Audio</string>
+    <string name="avatar_quality">Avatar Quality</string>
+    <string name="notifications">Notifications</string>
+    <string name="language">Language</string>
+    <string name="storage">Storage</string>
+    <string name="connected_devices">Connected Devices</string>
+    <string name="support">Support</string>
+    <string name="terms">Terms of Service</string>
+    <string name="privacy_policy">Privacy Policy</string>
+
+    <!-- Errors -->
+    <string name="error_network">Network error. Please check your connection.</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+    <string name="error_auth">Authentication failed. Please sign in again.</string>
+
+    <!-- Arabic translations -->
+    <!-- Note: Full RTL support with values-ar/strings.xml -->
+</resources>

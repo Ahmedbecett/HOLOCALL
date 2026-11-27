@@ -1,0 +1,180 @@
+package com.holocall.calls.presentation
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.holocall.calls.data.CallHistoryItem
+import com.holocall.design.theme.HolocallColors
+import com.holocall.common.util.toRelativeTimeString
+
+/**
+ * Calls History Screen - Shows all recent calls.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CallsScreen(
+    onCallContact: (contactId: String) -> Unit,
+    viewModel: CallsViewModel? = null,
+) {
+    val callsState by viewModel?.callsState?.collectAsState() ?: remember {
+        mutableStateOf(CallsState.Loading)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Call History", color = HolocallColors.TextPrimary) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HolocallColors.PrimaryBackground,
+                ),
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { /* TODO: Navigate to contacts to start a call */ },
+                containerColor = HolocallColors.PrimaryBlue,
+            ) {
+                Icon(Icons.Default.Phone, contentDescription = "New Call", tint = HolocallColors.TextPrimary)
+            }
+        },
+    ) { paddingValues ->
+        when (callsState) {
+            is CallsState.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = HolocallColors.PrimaryBlue)
+                }
+            }
+            is CallsState.Success -> {
+                val calls = (callsState as CallsState.Success).calls
+                if (calls.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(paddingValues),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No calls yet",
+                            color = HolocallColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(paddingValues),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(calls) { call ->
+                            CallHistoryCard(call = call)
+                        }
+                    }
+                }
+            }
+            is CallsState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = (callsState as CallsState.Error).message,
+                            color = HolocallColors.Error,
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(onClick = { viewModel?.loadCalls() }) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallHistoryCard(call: CallHistoryItem) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = HolocallColors.SurfaceCard,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Avatar
+            Surface(
+                modifier = Modifier.size(48.dp),
+                shape = MaterialTheme.shapes.small,
+                color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = call.contactName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = HolocallColors.TextPrimary,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Call direction icon
+                    val (icon, color) = when (call.direction) {
+                        "incoming" -> Icons.Default.CallReceived to HolocallColors.Success
+                        "outgoing" -> Icons.Default.CallMade to HolocallColors.PrimaryBlue
+                        else -> Icons.Default.CallMissed to HolocallColors.Error
+                    }
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = color,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = call.timestamp,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HolocallColors.TextSecondary,
+                    )
+                }
+            }
+
+            if (call.duration != null) {
+                Text(
+                    text = call.duration,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HolocallColors.TextSecondary,
+                )
+            }
+
+            IconButton(onClick = { /* TODO: Call back */ }) {
+                Icon(Icons.Default.Phone, contentDescription = "Call Back", tint = HolocallColors.PrimaryBlue)
+            }
+        }
+    }
+}
