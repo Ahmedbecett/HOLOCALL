@@ -46,7 +46,7 @@ import { validationSchema } from './config/validation.schema';
     }),
 
     // Common modules
-    FirebaseAdminModule,
+    ...(process.env.ENABLE_FIREBASE_ADMIN === 'true' ? [FirebaseAdminModule] : []),
     PrismaModule,
 
     // Feature modules

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, Optional } from '@nestjs/common';
 import { DevicePlatform, NotificationType } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
@@ -10,7 +10,7 @@ export class NotificationsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly firebaseAdmin: FirebaseAdminService,
+    @Optional() private readonly firebaseAdmin?: FirebaseAdminService,
   ) {}
 
   async getNotifications(userId: string, page: number = 1, limit: number = 20) {
@@ -152,6 +152,12 @@ export class NotificationsService {
     body: string,
     payload?: Record<string, any>,
   ): Promise<void> {
+    const firebaseAdmin = this.firebaseAdmin;
+    if (!firebaseAdmin) {
+      this.logger.debug('Push delivery is disabled on the zero-billing MVP; notification remains stored in-app.');
+      return;
+    }
+
     const devices = await this.prisma.device.findMany({
       where: { userId, pushToken: { not: null } },
       select: { id: true, pushToken: true },
@@ -164,7 +170,7 @@ export class NotificationsService {
     );
 
     try {
-      const response = await this.firebaseAdmin.messaging.sendEachForMulticast({
+      const response = await firebaseAdmin.messaging.sendEachForMulticast({
         tokens,
         notification: { title, body },
         data,

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v4 as uuidv4 } from 'uuid';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
@@ -10,7 +10,7 @@ export class StorageService {
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly firebaseAdmin: FirebaseAdminService,
+    @Optional() private readonly firebaseAdmin?: FirebaseAdminService,
   ) {
     this.expiresSeconds = this.configService.get<number>('FIREBASE_SIGNED_URL_EXPIRES', 3600);
   }
@@ -21,10 +21,11 @@ export class StorageService {
     contentType: string,
     _maxSize: number,
   ): Promise<{ uploadUrl: string; fileKey: string; method: 'POST'; fields: Record<string, string> }> {
+    const firebaseAdmin = this.requireFirebaseStorage();
     const safeDirectory = this.normalizeDirectory(directory);
     const extension = this.getExtensionFromContentType(contentType);
     const fileKey = `${safeDirectory}/${uuidv4()}${extension}`;
-    const [policy] = await this.firebaseAdmin.bucket.file(fileKey).generateSignedPostPolicyV4({
+    const [policy] = await firebaseAdmin.bucket.file(fileKey).generateSignedPostPolicyV4({
       expires: Date.now() + this.expiresSeconds * 1000,
       conditions: [
         ['eq', '$key', fileKey],
@@ -39,8 +40,9 @@ export class StorageService {
 
   /** Get a short-lived signed read URL for a stored asset. */
   async getSignedUrl(fileKey: string, expires?: number): Promise<string> {
+    const firebaseAdmin = this.requireFirebaseStorage();
     const safeKey = this.normalizeFileKey(fileKey);
-    const [url] = await this.firebaseAdmin.bucket.file(safeKey).getSignedUrl({
+    const [url] = await firebaseAdmin.bucket.file(safeKey).getSignedUrl({
       version: 'v4',
       action: 'read',
       expires: Date.now() + (expires ?? this.expiresSeconds) * 1000,
@@ -49,9 +51,10 @@ export class StorageService {
   }
 
   async deleteFile(fileKey: string): Promise<void> {
+    const firebaseAdmin = this.requireFirebaseStorage();
     const safeKey = this.normalizeFileKey(fileKey);
     try {
-      await this.firebaseAdmin.bucket.file(safeKey).delete({ ignoreNotFound: true });
+      await firebaseAdmin.bucket.file(safeKey).delete({ ignoreNotFound: true });
       this.logger.log(`Deleted Firebase Storage object: ${safeKey}`);
     } catch (error) {
       this.logger.error(`Failed to delete Firebase Storage object: ${safeKey}`, error);
@@ -65,6 +68,15 @@ export class StorageService {
 
   validateFileSize(fileSize: number, maxSize: number): boolean {
     return fileSize <= maxSize;
+  }
+
+  private requireFirebaseStorage(): FirebaseAdminService {
+    if (!this.firebaseAdmin) {
+      throw new ServiceUnavailableException(
+        'Uploads are disabled on the zero-billing MVP. Configure an approved storage provider to enable them.',
+      );
+    }
+    return this.firebaseAdmin;
   }
 
   private normalizeDirectory(directory: string): string {

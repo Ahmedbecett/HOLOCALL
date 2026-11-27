@@ -1,5 +1,7 @@
 # Firebase setup for HOLOCALL
 
+For the strict no-billing mode selected by the user, follow [`ZERO_COST_MVP.md`](ZERO_COST_MVP.md) and leave Firebase Admin disabled. The Storage/FCM instructions below describe a later, billing-enabled phase only.
+
 ## Firebase Hosting (web frontend)
 
 The web demo is configured for static export. From the repository root:

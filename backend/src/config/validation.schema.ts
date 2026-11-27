@@ -23,9 +23,18 @@ export const validationSchema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().required(),
   JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
 
-  // Firebase Admin (Storage and Cloud Messaging)
-  FIREBASE_PROJECT_ID: Joi.string().required(),
-  FIREBASE_STORAGE_BUCKET: Joi.string().required(),
+  // Optional Firebase Admin. Keep disabled on free runtimes without ADC.
+  ENABLE_FIREBASE_ADMIN: Joi.boolean().default(false),
+  FIREBASE_PROJECT_ID: Joi.when('ENABLE_FIREBASE_ADMIN', {
+    is: true,
+    then: Joi.string().required(),
+    otherwise: Joi.string().optional(),
+  }),
+  FIREBASE_STORAGE_BUCKET: Joi.when('ENABLE_FIREBASE_ADMIN', {
+    is: true,
+    then: Joi.string().required(),
+    otherwise: Joi.string().optional(),
+  }),
   FIREBASE_SIGNED_URL_EXPIRES: Joi.number().min(60).max(604800).default(3600),
 
   // Avatar Reconstruction
