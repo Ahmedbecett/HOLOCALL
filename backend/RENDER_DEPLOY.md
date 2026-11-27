@@ -1,0 +1,24 @@
+# Render deployment checklist
+
+The repository-root `render.yaml` defines a Docker web service with `rootDir: backend`, a Docker context of `.`, and `/api/v1/health` as the health-check path. It declares secret values with `sync: false`; enter them in Render's dashboard, not in Git.
+
+## Before creating the service
+
+1. Create a Neon PostgreSQL database and keep its connection strings private. Do not run `db push` against an existing database.
+2. Create an Upstash **Redis** database (not Upstash Box). Set the TLS Redis host, port, username, and password in Render.
+3. Create a Cloudflare R2 bucket and scoped credentials. The API currently requires `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `S3_BUCKET` at startup.
+4. Generate independent, high-entropy `JWT_SECRET` and `JWT_REFRESH_SECRET` values. Set `CORS_ORIGINS` to the actual client origin(s).
+5. Set the `DATABASE_URL`, Redis, R2, and JWT values in Render's environment-variable dashboard. Add FCM and TURN values only after their providers and integrations are configured.
+
+## Database safety gate
+
+There is currently no `prisma/migrations` directory. Consequently there is no reviewed migration history to apply with `prisma migrate deploy`. Do not use `prisma db push`, `prisma migrate reset`, or the seed script on an existing Neon database. First inspect the target database and agree on how its current schema/data relates to `prisma/schema.prisma`; then create and review an initial migration against a disposable database, back up production, and apply only the reviewed migration.
+
+## Current feature gates
+
+- FCM environment variables are declared, but push delivery is still marked TODO in the notification service.
+- Avatar reconstruction is a placeholder provider; real reconstruction requires implementing and testing a selected provider.
+- TURN configuration is exposed, but deployment and two-device call testing are required before claiming reliable real-world calls.
+- Run a production dependency audit and resolve the current advisories before public launch.
+
+A successful image build or Render health check is not evidence that migrations, push, avatar reconstruction, uploads, or calls work. Test each against real configured services before announcing it as complete.

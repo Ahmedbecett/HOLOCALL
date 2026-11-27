@@ -1,333 +1,55 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
-export default function HOLOCALLDemo() {
-  const [currentScreen, setCurrentScreen] = useState('home');
-  const [showCall, setShowCall] = useState(false);
-
-  return (
-    <div className="min-h-screen bg-[#090B12] text-white">
-      {/* Hero Section */}
-      <header className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#397BFF]/20 to-transparent" />
-        <div className="relative max-w-7xl mx-auto px-6 py-16 text-center">
-          <h1 className="text-6xl font-bold bg-gradient-to-r from-[#397BFF] to-[#875BFF] bg-clip-text text-transparent mb-4">
-            HOLOCALL
-          </h1>
-          <p className="text-xl text-gray-400 mb-2">See the person. Feel the presence.</p>
-          <p className="text-gray-500">منصة اتصال اجتماعي بشخصيات بشرية ثلاثية الأبعاد واقعية</p>
-        </div>
-      </header>
-
-      {/* Live Preview Section */}
-      <section className="max-w-7xl mx-auto px-6 py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Phone Preview */}
-          <div className="lg:col-span-1 flex justify-center">
-            <div className="phone-frame">
-              <div className="phone-notch" />
-              <div className="h-full overflow-y-auto">
-                {currentScreen === 'home' && <HomeScreen onNavigate={setCurrentScreen} onCall={() => setShowCall(true)} />}
-                {currentScreen === 'contacts' && <ContactsScreen onNavigate={setCurrentScreen} onCall={() => setShowCall(true)} />}
-                {currentScreen === 'calls' && <CallsScreen onNavigate={setCurrentScreen} />}
-                {currentScreen === 'messages' && <MessagesScreen onNavigate={setCurrentScreen} />}
-                {currentScreen === 'profile' && <ProfileScreen onNavigate={setCurrentScreen} />}
-              </div>
-            </div>
-          </div>
-
-          {/* Info Panel */}
-          <div className="lg:col-span-2 space-y-6">
-            <div className="bg-[#121827] rounded-2xl p-6 border border-[#2A3040]">
-              <h2 className="text-2xl font-bold mb-4">🎮 Interactive Preview</h2>
-              <p className="text-gray-400 mb-6">
-                This is a live preview of the HOLOCALL Android app. Navigate between screens using the bottom navigation.
-              </p>
-
-              <div className="grid grid-cols-2 gap-4 mb-6">
-                <PreviewButton label="🏠 Home" onClick={() => setCurrentScreen('home')} active={currentScreen === 'home'} />
-                <PreviewButton label="👥 Contacts" onClick={() => setCurrentScreen('contacts')} active={currentScreen === 'contacts'} />
-                <PreviewButton label="📞 Calls" onClick={() => setCurrentScreen('calls')} active={currentScreen === 'calls'} />
-                <PreviewButton label="💬 Messages" onClick={() => setCurrentScreen('messages')} active={currentScreen === 'messages'} />
-                <PreviewButton label="👤 Profile" onClick={() => setCurrentScreen('profile')} active={currentScreen === 'profile'} />
-                <PreviewButton label="📱 Incoming Call" onClick={() => setShowCall(true)} />
-              </div>
-            </div>
-
-            {/* Download Section */}
-            <div className="bg-gradient-to-br from-[#397BFF]/20 to-[#875BFF]/20 rounded-2xl p-6 border border-[#397BFF]/30">
-              <h2 className="text-2xl font-bold mb-4">📥 Download & Test on Two Phones</h2>
-              <div className="space-y-4">
-                <div className="bg-[#090B12] rounded-xl p-4">
-                  <h3 className="font-semibold text-[#397BFF] mb-2">Step 1: Fork the Repository</h3>
-                  <code className="text-sm text-gray-300 bg-[#121827] px-3 py-2 rounded block">
-                    git clone https://github.com/Ahmedbecett/HOLOCALL.git
-                  </code>
-                </div>
-                <div className="bg-[#090B12] rounded-xl p-4">
-                  <h3 className="font-semibold text-[#875BFF] mb-2">Step 2: Build APK</h3>
-                  <code className="text-sm text-gray-300 bg-[#121827] px-3 py-2 rounded block">
-                    cd android && ./gradlew assembleDebug
-                  </code>
-                </div>
-                <div className="bg-[#090B12] rounded-xl p-4">
-                  <h3 className="font-semibold text-[#28C98A] mb-2">Step 3: Install on Two Phones</h3>
-                  <p className="text-sm text-gray-400">
-                    Install the APK on two Android devices. Create accounts on both, add each other as friends, then start a call!
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Features */}
-            <div className="grid grid-cols-2 gap-4">
-              <FeatureCard icon="🎭" title="3D Avatar" desc="Realistic digital humans" />
-              <FeatureCard icon="💋" title="Lip Sync" desc="Real-time mouth movement" />
-              <FeatureCard icon="📹" title="HD Calls" desc="WebRTC video calling" />
-              <FeatureCard icon="🌍" title="Multi-language" desc="AR / EN / FR support" />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Incoming Call Modal */}
-      {showCall && (
-        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50" onClick={() => setShowCall(false)}>
-          <div className="bg-[#090B12] rounded-3xl p-8 max-w-sm w-full mx-4 border border-[#397BFF]/30" onClick={e => e.stopPropagation()}>
-            <div className="text-center">
-              <div className="relative inline-block mb-6">
-                <div className="w-32 h-32 rounded-full bg-[#397BFF]/20 flex items-center justify-center glow-effect">
-                  <span className="text-6xl">👤</span>
-                </div>
-                <div className="absolute inset-0 rounded-full border-4 border-[#397BFF] pulse-ring" />
-              </div>
-              <h3 className="text-2xl font-bold mb-2">Ahmed</h3>
-              <p className="text-gray-400 mb-8">Incoming HOLOGRAM call...</p>
-              <div className="flex justify-center gap-6">
-                <button className="w-16 h-16 rounded-full bg-[#F05C69] flex items-center justify-center text-2xl" onClick={() => setShowCall(false)}>
-                  📵
-                </button>
-                <button className="w-16 h-16 rounded-full bg-[#28C98A] flex items-center justify-center text-2xl" onClick={() => { setShowCall(false); setCurrentScreen('calls'); }}>
-                  📞
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Footer */}
-      <footer className="border-t border-[#2A3040] py-8 mt-16">
-        <div className="max-w-7xl mx-auto px-6 text-center text-gray-500">
-          <p>HOLOCALL v1.0 — See the person. Feel the presence.</p>
-          <p className="text-sm mt-2">Built with ❤️ using Kotlin, NestJS, Unity & WebRTC</p>
-        </div>
-      </footer>
-    </div>
-  );
+type Screen = 'home' | 'contacts' | 'history' | 'avatar' | 'settings';
+type Person = { name: string; handle: string; color: string; online: boolean; consent: boolean };
+const people: Person[] = [
+  { name: 'Ahmed', handle: '@ahmed', color: '#9173ff', online: true, consent: true },
+  { name: 'Sara', handle: '@sara', color: '#ed7fba', online: true, consent: true },
+  { name: 'Omar', handle: '@omar', color: '#49bfd0', online: false, consent: true },
+  { name: 'Lana', handle: '@lana', color: '#e9a65e', online: false, consent: false },
+];
+const screens: { id: Screen; en: string; ar: string; icon: string }[] = [
+  { id: 'home', en: 'Home', ar: 'الرئيسية', icon: '⌂' }, { id: 'contacts', en: 'Contacts', ar: 'جهات الاتصال', icon: '♧' },
+  { id: 'history', en: 'Call history', ar: 'سجل المكالمات', icon: '◷' }, { id: 'avatar', en: 'My avatar', ar: 'مجسمي', icon: '◇' }, { id: 'settings', en: 'Settings', ar: 'الإعدادات', icon: '⚙' },
+];
+export default function Home() {
+  const [lang, setLang] = useState<'en'|'ar'>('en');
+  const [screen, setScreen] = useState<Screen>('home');
+  const [caller, setCaller] = useState<Person|null>(null);
+  const [incoming, setIncoming] = useState(false);
+  const [active, setActive] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState('');
+  const [name, setName] = useState('My avatar');
+  const [outfit, setOutfit] = useState(0);
+  const [pose, setPose] = useState(0);
+  const [camera, setCamera] = useState(false);
+  const [mic, setMic] = useState(true);
+  const [acceptedConsent, setAcceptedConsent] = useState(false);
+  const text = (en: string, ar: string) => lang === 'en' ? en : ar;
+  useEffect(() => { if (!active) return; const id = window.setInterval(() => setSeconds(n => n + 1), 1000); return () => window.clearInterval(id); }, [active]);
+  useEffect(() => { if (!notice) return; const id = window.setTimeout(() => setNotice(''), 3500); return () => window.clearTimeout(id); }, [notice]);
+  const call = (person: Person) => { if (!person.consent) { setNotice(text('Call unavailable: this person has not consented to using their avatar or image.', 'الاتصال غير متاح: لم يوافق هذا الشخص على استخدام صورته أو مجسمه.')); return; } setCaller(person); setIncoming(false); setActive(true); setSeconds(0); };
+  const endCall = () => { setActive(false); setIncoming(false); setCamera(false); };
+  const Avatar = ({person}:{person:Person}) => <span className="avatar" style={{background:`linear-gradient(145deg,${person.color},#222843)`}}>{person.name.slice(0,1)}</span>;
+  const ContactRow = ({person}:{person:Person}) => <div className="contact-row"><Avatar person={person}/><div className="contact-data"><b>{person.name} <span className={person.online?'online-dot':'offline-dot'}/></b><small>{person.handle} · {text(person.online?'Online now':'Offline',person.online?'متصل الآن':'غير متصل')}</small></div><span className={person.consent?'consent-pill':'consent-pill no-consent'}>{text(person.consent?'Consent verified':'Unavailable',person.consent?'موافقة موثقة':'غير متاح')}</span><button className="call-icon" onClick={()=>call(person)} aria-label={`${text('Call','اتصال')} ${person.name}`}>☎</button><button className="call-icon video-icon" onClick={()=>call(person)} aria-label={`${text('Video call','مكالمة فيديو')} ${person.name}`}>▣</button></div>;
+  const PersonModel = ({small=false}:{small?:boolean}) => <div className={`holo-person outfit-${outfit===1?'فيروزي':outfit===2?'وردي':'نيلي'} ${pose?'pose-استرخاء':''}`} style={small?{transform:'scale(.82)'}:undefined}><div className="halo"/><div className="person-head">☺</div><div className="person-body"><i/><i/></div><div className="person-legs"><i/><i/></div></div>;
+  const page = screens.find(x=>x.id===screen)!;
+  return <main dir={lang==='ar'?'rtl':'ltr'} lang={lang} className="app-shell">
+    <aside className="sidebar"><a className="brand" href="#"><span className="brand-icon">⌁</span><span>HOLO<span>CALL</span><small>{text('Closer presence, anywhere','حضور أقرب، أينما كنت')}</small></span></a><div className="workspace-label">{text('WORKSPACE','مساحة العمل')} <span>● {text('Online','متصل')}</span></div><nav>{screens.map(s=><button key={s.id} onClick={()=>setScreen(s.id)} className={`nav-item ${screen===s.id?'selected':''}`}><i>{s.icon}</i>{text(s.en,s.ar)}</button>)}</nav><div className="side-bottom"><div className="privacy-mini"><span>✳</span><div><strong>{text('Privacy first','الخصوصية أولاً')}</strong><small>{text('Your avatar, your choice','مجسمك ملكك وبموافقتك')}</small></div></div><div className="user-mini"><Avatar person={{name,color:'#8571ff',handle:'',online:true,consent:true}}/><div><b>{name}</b><small>{text('Local demo account','حساب تجريبي محلي')}</small></div></div></div></aside>
+    <section className="main-area"><header className="topbar"><div className="breadcrumbs">HOLOCALL <span>/</span> <b>{text(page.en,page.ar)}</b></div><div className="top-actions"><button className="language-toggle" onClick={()=>setLang(lang==='en'?'ar':'en')} aria-label={text('Switch to Arabic','التبديل إلى الإنجليزية')}>{lang==='en'?'العربية':'English'}</button><span className="secure"><i/> {text('Secure session','جلسة آمنة')}</span><Avatar person={{name,color:'#8571ff',handle:'',online:true,consent:true}}/></div></header>
+      <div className="content">{screen==='home'&&<><div className="welcome"><div><p className="eyebrow">{text('YOUR HOLOCALL SPACE','مساحتك على HOLOCALL')}</p><h1>{text('Welcome back','أهلاً بعودتك')} <span>✦</span></h1><p className="muted">{text('Bring people closer with immersive 3D presence.','اجعل المسافة أقصر مع حضور ثلاثي الأبعاد.')}</p></div><button className="primary-button" onClick={()=>setScreen('contacts')}>＋　{text('Start a call','ابدأ مكالمة')}</button></div><div className="metric-row"><div className="metric card"><span className="metric-icon">♧</span><div><small>{text('Contacts','جهات الاتصال')}</small><b>4</b><span>{text('2 online now','٢ متصلان الآن')}</span></div></div><div className="metric card"><span className="metric-icon">◷</span><div><small>{text('Time connected','وقت التواصل')}</small><b>2.4 h</b><span>{text('This week','هذا الأسبوع')}</span></div></div><div className="metric card"><span className="metric-icon">◇</span><div><small>{text('Avatar status','حالة المجسم')}</small><b className="green">{text('Ready','جاهز')}</b><span>{text('Customize your look','خصّص مظهرك')}</span></div></div></div><div className="feature-grid"><section className="card stage-card"><div className="section-heading"><div><span className="eyebrow">{text('LIVE PREVIEW','معاينة')}</span><h2>{text('Hologram stage','مساحة الهولوغرام')}</h2></div><button className="soft-button" onClick={()=>setScreen('avatar')}>{text('Customize avatar ↗','تخصيص المجسم ↗')}</button></div><div className="holo-stage"><div className="stage-tag"><span className="live-dot"/> {text('Local preview · Not live','معاينة محلية · ليست بثاً مباشراً')}</div><PersonModel/><div className="platform"><span/></div><div className="stage-caption"><b>{name} · {text('Demo avatar','مجسم تجريبي')}</b><small>{text('Visible on this device only','يظهر على هذا الجهاز فقط')}</small></div><div className="stage-controls"><button onClick={()=>setOutfit((outfit+1)%3)}>◐</button><button onClick={()=>setScreen('avatar')}>✧</button><button onClick={()=>{setCaller(people[0]);setIncoming(true)}}>♩</button></div></div><div className="stage-foot"><span>✦　{text('Custom look · standing pose','مظهر مخصص · وضعية وقوف')}</span><span className="consent-label">✓ {text('Consent required','الموافقة مطلوبة')}</span></div></section><section className="card contacts-card"><div className="section-heading"><div><span className="eyebrow">{text('ON HOLOCALL','على HOLOCALL')}</span><h2>{text('Your contacts','جهات اتصالك')}</h2></div><button className="text-link" onClick={()=>setScreen('contacts')}>{text('View all ←','عرض الكل ←')}</button></div>{people.map(p=><ContactRow key={p.handle} person={p}/>)}<button className="invite-button" onClick={()=>setNotice(text('Invitations require account services to be configured.','الدعوات تتطلب إعداد خدمات الحسابات.'))}>＋　{text('Invite someone','دعوة شخص')}</button></section></div><section className="card recent-card"><div className="section-heading"><div><span className="eyebrow">{text('STAY IN TOUCH','ابقَ على تواصل')}</span><h2>{text('Recent calls','آخر المكالمات')}</h2></div><button className="text-link" onClick={()=>setScreen('history')}>{text('Call history ←','سجل المكالمات ←')}</button></div><div className="recent-grid">{people.slice(0,3).map((p,i)=><div className="recent-item" key={p.handle}><Avatar person={p}/><div><b>{p.name}</b><small>{text(i===2?'Missed call':'Video call · '+(i+3)+' min',i===2?'مكالمة فائتة':'مكالمة فيديو · '+(i+3)+' دقائق')}</small></div><time>{text(i===0?'Today':'Yesterday',i===0?'اليوم':'أمس')}</time><button onClick={()=>call(p)}>↗</button></div>)}</div></section></>}
+      {screen==='contacts'&&<><div className="page-title"><p className="eyebrow">{text('YOUR CIRCLE','دائرتك')}</p><h1>{text('Contacts','جهات الاتصال')}</h1><p className="muted">{text('Connect with people who have consented to share their digital presence.','تواصل مع أشخاص وافقوا على مشاركة حضورهم الرقمي.')}</p></div><div className="card directory"><input className="search" placeholder={text('Search by name or handle…','ابحث بالاسم أو المعرّف…')} value={search} onChange={e=>setSearch(e.target.value)}/>{people.filter(p=>p.name.toLowerCase().includes(search.toLowerCase())||p.handle.includes(search)).map(p=><ContactRow key={p.handle} person={p}/>)}</div></>}
+      {screen==='history'&&<><div className="page-title"><p className="eyebrow">{text('YOUR CALLS','مكالماتك')}</p><h1>{text('Call history','سجل المكالمات')}</h1><p className="muted">{text('Recent activity on this device.','النشاط الأخير على هذا الجهاز.')}</p></div><div className="card directory">{people.map((p,i)=><div className="recent-item" key={p.handle}><Avatar person={p}/><div><b>{p.name}</b><small>{text(i===2?'Missed call':'Video call · '+(i+3)+' minutes',i===2?'مكالمة فائتة':'مكالمة فيديو · '+(i+3)+' دقائق')}</small></div><time>{text(i===0?'Today':'Yesterday',i===0?'اليوم':'أمس')}</time><button onClick={()=>call(p)}>↗</button></div>)}</div></>}
+      {screen==='avatar'&&<><div className="page-title"><p className="eyebrow">{text('YOUR DIGITAL IDENTITY','هويتك الرقمية')}</p><h1>{text('Create your avatar','أنشئ مجسمك')}</h1><p className="muted">{text('Personalize your look. Never use someone else’s likeness without permission.','خصّص مظهرك ولا تستخدم صور الآخرين دون إذن.')}</p></div><div className="avatar-layout"><div className="card avatar-preview"><div className="holo-stage"><PersonModel/><div className="platform"><span/></div><div className="stage-caption"><b>{name}</b><small>{text('Illustrative local preview','معاينة توضيحية محلية')}</small></div></div></div><div className="card editor"><h3>{text('Appearance','المظهر')}</h3><label>{text('Display name','الاسم المعروض')}<input value={name} onChange={e=>setName(e.target.value.slice(0,24))}/></label><fieldset><legend>{text('Outfit','الملابس')}</legend><div className="choice-row">{['Indigo','Teal','Rose'].map((v,i)=><button key={v} className={outfit===i?'choice active':'choice'} onClick={()=>setOutfit(i)}>{text(v,['نيلي','فيروزي','وردي'][i])}</button>)}</div></fieldset><fieldset><legend>{text('Pose','الوضعية')}</legend><div className="choice-row">{['Standing','Relaxed'].map((v,i)=><button key={v} className={pose===i?'choice active':'choice'} onClick={()=>setPose(i)}>{text(v,['وقوف','استرخاء'][i])}</button>)}</div></fieldset><label className="consent-check"><input type="checkbox" checked={acceptedConsent} onChange={e=>setAcceptedConsent(e.target.checked)}/>{text('I have permission to use any images or data I upload, and will not impersonate another person.','أؤكد امتلاكي الإذن لاستخدام الصور أو البيانات، ولن أنتحل شخصية أحد.')}</label><button className="primary-button full" onClick={()=>setNotice(acceptedConsent?text('Avatar settings saved on this device.','حُفظت إعدادات المجسم على هذا الجهاز.'):text('Please confirm consent before saving.','يرجى تأكيد الموافقة قبل الحفظ.'))}>{text('Save settings','حفظ الإعدادات')}</button><p className="fine-print">{text('Local demo only. Realistic avatar creation requires a secure, consent-based service.','نسخة محلية فقط. إنشاء مجسم واقعي يتطلب خدمة آمنة قائمة على الموافقة.')}</p></div></div></>}
+      {screen==='settings'&&<><div className="page-title"><p className="eyebrow">{text('CONTROL & PRIVACY','التحكم والخصوصية')}</p><h1>{text('Settings','الإعدادات')}</h1><p className="muted">{text('Learn what is available in this demo.','تعرّف على ميزات هذه النسخة.')}</p></div><div className="card settings-list">{[[text('Avatar consent','موافقة المجسم'),text('Never create another person’s avatar without permission.','لا تنشئ مجسماً لشخص آخر دون إذنه.')],[text('Online status','حالة الاتصال'),text('Control who can see when you are online.','تحكم بمن يرى حالة اتصالك.')],[text('Call notifications','إشعارات المكالمات'),text('Incoming call experience in this demo.','تجربة المكالمات الواردة في النسخة التجريبية.')]].map(([a,b])=><Setting key={a} title={a} body={b}/>)}<div className="privacy-note"><b>{text('About real calls','حول المكالمات الحقيقية')}</b><p>{text('Live calls and 3D lip-sync need a WebRTC signaling server, a licensed avatar model, and secure backend services.','المكالمات المباشرة ومزامنة الشفاه تتطلب خادم WebRTC ونموذجاً مرخصاً وخدمات خلفية آمنة.')}</p></div></div></>}</div>
+    </section><aside className="right-rail"><div><div className="rail-label">{text('HOLOCALL SPACE','مساحة HOLOCALL')}</div><div className="rail-card"><span className="rail-icon">✧</span><h3>{text('Presence makes a difference','الحضور يصنع الفرق')}</h3><p>{text('Closer moments, with a personal experience that respects your privacy.','لحظات أقرب، بتجربة تحترم خصوصيتك.')}</p><button onClick={()=>setScreen('avatar')}>{text('Explore your avatar ↗','اكتشف مجسمك ↗')}</button></div><div className="rail-label rail-gap">{text('SYSTEM STATUS','حالة النظام')}</div>{[[text('App interface','واجهة التطبيق'),text('Running on this device','تعمل على هذا الجهاز'),true],[text('WebRTC connection','اتصال WebRTC'),text('Server setup required','بحاجة إلى إعداد الخادم'),false],[text('3D rendering engine','محرك المجسم ثلاثي الأبعاد'),text('Illustrative preview only','معاينة توضيحية فقط'),false]].map(([a,b,ok])=><div className="system-status" key={a as string}><span className={`status-mark ${ok?'':'muted-mark'}`}>{ok?'✓':'—'}</span><div><b>{a}</b><small>{b}</small></div></div>)}</div><div className="rail-bottom"><span>HOLOCALL © 2026</span><button onClick={()=>setScreen('settings')}>{text('Privacy','الخصوصية')}</button><button onClick={()=>setNotice(text('Thanks for your feedback!','شكراً لملاحظاتك!'))}>{text('Help','المساعدة')}</button></div></aside>
+    <nav className="mobile-nav">{screens.map(s=><button key={s.id} onClick={()=>setScreen(s.id)} className={screen===s.id?'mobile-selected':''}><i>{s.icon}</i><small>{text(s.en,s.ar)}</small></button>)}</nav>
+    {notice&&<div role="status" className="toast">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
+    {(active||incoming)&&caller&&<div className="call-overlay"><div className="call-window"><button className="close-call" onClick={endCall}>×</button><div className="call-wave"><Avatar person={caller}/><span/></div><p className="eyebrow">{text(incoming?'INCOMING CALL':'VIDEO CALL',incoming?'مكالمة واردة':'مكالمة فيديو')}</p><h2>{caller.name}</h2><p className="muted">{incoming?text('Wants to connect','يرغب بالتواصل'):`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`}</p><div className="call-avatar-scene"><PersonModel small/></div>{camera&&<span className="camera-note">{text('Camera permission granted · stream not connected','إذن الكاميرا متاح · البث غير متصل')}</span>}<div className="call-actions">{incoming?<><button className="decline" onClick={()=>setIncoming(false)}>✕<small>{text('Decline','رفض')}</small></button><button className="accept" onClick={()=>{setIncoming(false);setActive(true)}}>☎<small>{text('Accept','قبول')}</small></button></>:<><button onClick={()=>setMic(!mic)}>{mic?'♬':'×'}<small>{text(mic?'Mute':'Unmute',mic?'كتم':'تشغيل')}</small></button><button onClick={async()=>{if(!camera&&navigator.mediaDevices?.getUserMedia){try{const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop());setCamera(true)}catch{setNotice(text('Camera permission denied.','لم يتم منح إذن الكاميرا.'))}}else setCamera(!camera)}}>▣<small>{text(camera?'Stop video':'Video',camera?'إيقاف الفيديو':'فيديو')}</small></button><button className="decline" onClick={endCall}>☎<small>{text('End','إنهاء')}</small></button></>}</div><p className="call-disclaimer">{text('Local UI demo; live audio/video is not connected to a server.','تجربة محلية؛ الصوت والفيديو المباشر غير متصلين بخادم.')}</p></div></div>}
+  </main>;
 }
-
-function PreviewButton({ label, onClick, active }: { label: string; onClick: () => void; active?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`w-full py-3 rounded-xl font-medium transition-all ${
-        active ? 'bg-[#397BFF] text-white' : 'bg-[#1E2333] text-gray-400 hover:bg-[#2A3040]'
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-function FeatureCard({ icon, title, desc }: { icon: string; title: string; desc: string }) {
-  return (
-    <div className="bg-[#121827] rounded-xl p-4 border border-[#2A3040]">
-      <div className="text-2xl mb-2">{icon}</div>
-      <h3 className="font-semibold text-sm">{title}</h3>
-      <p className="text-xs text-gray-500">{desc}</p>
-    </div>
-  );
-}
-
-// Screen Components
-function HomeScreen({ onNavigate, onCall }: any) {
-  return (
-    <div className="h-full flex flex-col">
-      <div className="bg-[#090B12] p-4 pt-12 border-b border-[#2A3040]">
-        <h1 className="text-xl font-bold text-[#397BFF]">HOLOCALL</h1>
-      </div>
-      <div className="flex-1 p-4 overflow-y-auto">
-        <div className="bg-[#1E2333] rounded-2xl p-4 mb-4 text-center">
-          <div className="w-20 h-20 mx-auto rounded-full bg-[#397BFF]/20 flex items-center justify-center mb-2">
-            <span className="text-3xl">👤</span>
-          </div>
-          <p className="font-semibold">My Avatar</p>
-          <p className="text-xs text-gray-500">@myusername</p>
-        </div>
-        <h3 className="font-semibold mb-3 text-sm">Recent Contacts</h3>
-        {['Ahmed', 'Sara', 'Omar', 'Lana'].map((name, i) => (
-          <div key={i} className="flex items-center justify-between bg-[#1E2333] rounded-xl p-3 mb-2" onClick={onCall}>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#397BFF]/20 flex items-center justify-center">
-                <span className="text-lg">👤</span>
-              </div>
-              <div>
-                <p className="text-sm font-medium">{name}</p>
-                <p className="text-xs text-[#28C98A]">Online</p>
-              </div>
-            </div>
-            <button className="text-[#397BFF]">📞</button>
-          </div>
-        ))}
-      </div>
-      <BottomNav current="home" onNavigate={onNavigate} />
-    </div>
-  );
-}
-
-function ContactsScreen({ onNavigate, onCall }: any) {
-  return (
-    <div className="h-full flex flex-col">
-      <div className="bg-[#090B12] p-4 pt-12 border-b border-[#2A3040]">
-        <h1 className="text-xl font-bold">Contacts</h1>
-      </div>
-      <div className="flex-1 p-4 overflow-y-auto">
-        <input className="w-full bg-[#1E2333] rounded-xl px-4 py-3 text-sm mb-4 outline-none border border-[#2A3040] focus:border-[#397BFF]" placeholder="Search contacts..." />
-        {['Ahmed', 'Sara', 'Omar', 'Lana', 'Kareem'].map((name, i) => (
-          <div key={i} className="flex items-center justify-between bg-[#1E2333] rounded-xl p-3 mb-2" onClick={onCall}>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#397BFF]/20 flex items-center justify-center"><span className="text-lg">👤</span></div>
-              <div>
-                <p className="text-sm font-medium">{name}</p>
-                <p className="text-xs text-gray-500">{i % 2 === 0 ? 'Online' : 'Offline'}</p>
-              </div>
-            </div>
-            <button className="text-[#397BFF]">📞</button>
-          </div>
-        ))}
-      </div>
-      <BottomNav current="contacts" onNavigate={onNavigate} />
-    </div>
-  );
-}
-
-function CallsScreen({ onNavigate }: any) {
-  return (
-    <div className="h-full flex flex-col">
-      <div className="bg-[#090B12] p-4 pt-12 border-b border-[#2A3040]">
-        <h1 className="text-xl font-bold">Call History</h1>
-      </div>
-      <div className="flex-1 p-4 overflow-y-auto">
-        {[
-          { name: 'Ahmed', time: 'Today, 10:45 PM', type: 'outgoing', duration: '12:34' },
-          { name: 'Sara', time: 'Today, 8:30 PM', type: 'incoming', duration: '5:21' },
-          { name: 'Omar', time: 'Yesterday, 7:12 PM', type: 'missed', duration: null },
-          { name: 'Lana', time: 'Yesterday, 5:20 PM', type: 'incoming', duration: '3:45' },
-        ].map((call, i) => (
-          <div key={i} className="flex items-center justify-between bg-[#1E2333] rounded-xl p-3 mb-2">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#397BFF]/20 flex items-center justify-center"><span className="text-lg">👤</span></div>
-              <div>
-                <p className="text-sm font-medium">{call.name}</p>
-                <p className="text-xs text-gray-500 flex items-center gap-1">
-                  <span>{call.type === 'outgoing' ? '📤' : call.type === 'incoming' ? '📥' : '❌'}</span>
-                  {call.time}
-                </p>
-              </div>
-            </div>
-            {call.duration && <span className="text-xs text-gray-500">{call.duration}</span>}
-          </div>
-        ))}
-      </div>
-      <BottomNav current="calls" onNavigate={onNavigate} />
-    </div>
-  );
-}
-
-function MessagesScreen({ onNavigate }: any) {
-  return (
-    <div className="h-full flex flex-col">
-      <div className="bg-[#090B12] p-4 pt-12 border-b border-[#2A3040]">
-        <h1 className="text-xl font-bold">Messages</h1>
-      </div>
-      <div className="flex-1 p-4 overflow-y-auto">
-        {[
-          { name: 'Ahmed', msg: 'Hey! Ready for the call?', time: '2m', unread: 2 },
-          { name: 'Sara', msg: 'Your avatar looks amazing! 🎉', time: '15m', unread: 0 },
-          { name: 'Omar', msg: 'See you tomorrow', time: '1h', unread: 1 },
-        ].map((chat, i) => (
-          <div key={i} className="flex items-center gap-3 bg-[#1E2333] rounded-xl p-3 mb-2">
-            <div className="w-12 h-12 rounded-full bg-[#397BFF]/20 flex items-center justify-center"><span className="text-xl">👤</span></div>
-            <div className="flex-1">
-              <div className="flex justify-between">
-                <p className="text-sm font-medium">{chat.name}</p>
-                <span className="text-xs text-gray-500">{chat.time}</span>
-              </div>
-              <p className="text-xs text-gray-400 truncate">{chat.msg}</p>
-            </div>
-            {chat.unread > 0 && (
-              <div className="w-5 h-5 rounded-full bg-[#397BFF] flex items-center justify-center text-xs">{chat.unread}</div>
-            )}
-          </div>
-        ))}
-      </div>
-      <BottomNav current="messages" onNavigate={onNavigate} />
-    </div>
-  );
-}
-
-function ProfileScreen({ onNavigate }: any) {
-  return (
-    <div className="h-full flex flex-col">
-      <div className="bg-[#090B12] p-4 pt-12 border-b border-[#2A3040]">
-        <h1 className="text-xl font-bold">Profile</h1>
-      </div>
-      <div className="flex-1 p-4 overflow-y-auto">
-        <div className="text-center mb-6">
-          <div className="w-24 h-24 mx-auto rounded-full bg-[#397BFF]/20 flex items-center justify-center mb-3">
-            <span className="text-4xl">👤</span>
-          </div>
-          <h2 className="text-xl font-bold">My Name</h2>
-          <p className="text-gray-500">@myusername</p>
-        </div>
-        <div className="bg-[#1E2333] rounded-xl p-4 mb-3">
-          <p className="text-sm text-gray-400">Avatar Status</p>
-          <p className="text-[#28C98A] font-medium">✅ Completed</p>
-        </div>
-        <div className="bg-[#1E2333] rounded-xl p-4 mb-3">
-          <p className="text-sm text-gray-400">Friends</p>
-          <p className="font-medium">24 friends</p>
-        </div>
-      </div>
-      <BottomNav current="profile" onNavigate={onNavigate} />
-    </div>
-  );
-}
-
-function BottomNav({ current, onNavigate }: { current: string; onNavigate: (screen: string) => void }) {
-  const items = [
-    { id: 'home', icon: '🏠', label: 'Home' },
-    { id: 'contacts', icon: '👥', label: 'Contacts' },
-    { id: 'calls', icon: '📞', label: 'Calls' },
-    { id: 'messages', icon: '💬', label: 'Messages' },
-    { id: 'profile', icon: '👤', label: 'Profile' },
-  ];
-  return (
-    <div className="bg-[#121827] border-t border-[#2A3040] px-2 py-2 flex justify-around">
-      {items.map(item => (
-        <button
-          key={item.id}
-          onClick={() => onNavigate(item.id)}
-          className={`flex flex-col items-center py-1 px-3 rounded-lg transition-all ${
-            current === item.id ? 'text-[#397BFF]' : 'text-gray-500'
-          }`}
-        >
-          <span className="text-lg">{item.icon}</span>
-          <span className="text-xs mt-0.5">{item.label}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
+function Setting({title,body}:{title:string;body:string}){const [on,setOn]=useState(true);return <div className="setting"><div><b>{title}</b><small>{body}</small></div><button aria-pressed={on} className={on?'switch on':'switch'} onClick={()=>setOn(!on)}><i/></button></div>}

@@ -1,28 +1,29 @@
-FROM node:18-alpine AS builder
+# Debian/glibc is compatible with Prisma and the native argon2/sharp dependencies.
+FROM node:20-bookworm-slim AS build
 
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY package*.json ./
+COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY . .
+COPY prisma ./prisma
 RUN npx prisma generate
+
+COPY . .
 RUN npm run build
 
-# Production
-FROM node:18-alpine
-
+FROM node:20-bookworm-slim AS production
+ENV NODE_ENV=production
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm ci --only=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/prisma ./prisma
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 
-RUN npx prisma generate
-
-EXPOSE 3000
-
+EXPOSE 10000
 CMD ["node", "dist/main"]

@@ -6,7 +6,7 @@ import { ConfigService } from '@nestjs/config';
 @ApiTags('storage')
 @Controller('storage')
 @ApiBearerAuth()
-public class StorageController {
+export class StorageController {
   constructor(
     private readonly storageService: StorageService,
     private readonly configService: ConfigService,

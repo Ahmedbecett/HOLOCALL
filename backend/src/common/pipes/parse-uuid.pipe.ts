@@ -1,5 +1,4 @@
 import { ArgumentMetadata, PipeTransform, Injectable, BadRequestException } from '@nestjs/common';
-import { Types } from 'mongoose';
 
 @Injectable()
 export class ParseUUIDPipe implements PipeTransform<string> {

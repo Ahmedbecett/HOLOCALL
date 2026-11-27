@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'HOLOCALL - See the person. Feel the presence.',
-  description: 'HOLOCALL - Social communication platform with realistic 3D digital human avatars',
+  title: 'HOLOCALL — حضور أقرب، أينما كنت',
+  description: 'مساحة تواصل تفاعلية لتخصيص مجسمك الرقمي ومكالمات الحضور ثلاثي الأبعاد، مع احترام الموافقة والخصوصية.',
 };
 
 export default function RootLayout({
@@ -12,7 +12,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" dir="ltr">
       <body className="bg-[#090B12] text-white font-sans">
         {children}
       </body>

@@ -10,7 +10,7 @@ import { AuthTokens, UserPayload } from './interfaces/auth.interface';
 
 @ApiTags('auth')
 @Controller('auth')
-public class AuthController {
+export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
