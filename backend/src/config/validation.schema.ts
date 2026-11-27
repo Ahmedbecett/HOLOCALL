@@ -25,8 +25,6 @@ export const validationSchema = Joi.object({
 
   // Firebase Admin (Storage and Cloud Messaging)
   FIREBASE_PROJECT_ID: Joi.string().required(),
-  FIREBASE_CLIENT_EMAIL: Joi.string().email().required(),
-  FIREBASE_PRIVATE_KEY: Joi.string().required(),
   FIREBASE_STORAGE_BUCKET: Joi.string().required(),
   FIREBASE_SIGNED_URL_EXPIRES: Joi.number().min(60).max(604800).default(3600),
 

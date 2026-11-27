@@ -72,7 +72,7 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('api/docs', app, document);
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
   logger.log(`HOLOCALL Backend running on port ${port}`);
   logger.log(`API Documentation: http://localhost:${port}/api/docs`);
   logger.log(`Environment: ${configService.get<string>('NODE_ENV', 'development')}`);

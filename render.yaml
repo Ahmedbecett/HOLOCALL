@@ -30,9 +30,10 @@ services:
         sync: false
       - key: FIREBASE_PROJECT_ID
         sync: false
-      - key: FIREBASE_CLIENT_EMAIL
+      # Render's managed Google OIDC/WIF integration requires a Pro workspace or higher.
+      - key: GCP_WORKLOAD_IDENTITY_PROVIDER
         sync: false
-      - key: FIREBASE_PRIVATE_KEY
+      - key: GCP_SERVICE_ACCOUNT_EMAIL
         sync: false
       - key: FIREBASE_STORAGE_BUCKET
         sync: false

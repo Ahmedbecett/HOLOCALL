@@ -1,24 +1,28 @@
-# Render deployment checklist
+# Render deployment notes (optional alternative)
 
-The repository-root `render.yaml` defines a Docker web service with `rootDir: backend`, a Docker context of `.`, and `/api/v1/health` as the health-check path. It declares secret values with `sync: false`; enter them in Render's dashboard, not in Git.
+The active keyless deployment recommendation is Cloud Run; see [`../CLOUD_RUN_DEPLOY.md`](../CLOUD_RUN_DEPLOY.md). The Docker service in the repository's `render.yaml` is retained only as an optional Render path.
 
-## Before creating the service
+Render's managed Google Cloud OIDC/WIF integration requires a Pro workspace or higher. If using that integration, configure `GCP_WORKLOAD_IDENTITY_PROVIDER` in Render and let Render set `GOOGLE_APPLICATION_CREDENTIALS` automatically. Do not manually set the latter. The application uses Firebase Admin ADC, so it no longer accepts or requires `FIREBASE_CLIENT_EMAIL` or `FIREBASE_PRIVATE_KEY`.
 
-1. Create a Neon PostgreSQL database and keep its connection strings private. Do not run `db push` against an existing database.
-2. Create a Firebase project and Cloud Storage bucket. Cloud Storage requires Firebase's Blaze billing plan; add the Firebase service-account values listed in `FIREBASE_SETUP.md` to Render, not Git.
-3. Generate independent, high-entropy `JWT_SECRET` and `JWT_REFRESH_SECRET` values. Set `CORS_ORIGINS` to the actual client origin(s).
-4. Set the `DATABASE_URL`, Firebase Admin, and JWT values in Render's environment-variable dashboard. Upstash Redis and TURN are needed for dependable background jobs and calls, respectively; configure them when those services are selected.
+For Render, make sure the service has a configured OIDC identity before deploying this ADC-based application. A Hobby/free service without managed OIDC will not have Google credentials and Firebase Storage/FCM operations will fail. Do not work around organization policy by creating or storing a long-lived service-account key.
+
+## Required service configuration
+
+- `DATABASE_URL`: existing Neon connection string; keep it secret.
+- `JWT_SECRET` and `JWT_REFRESH_SECRET`: separate high-entropy secrets.
+- `FIREBASE_PROJECT_ID` and `FIREBASE_STORAGE_BUCKET`: exact project and bucket values.
+- `GCP_WORKLOAD_IDENTITY_PROVIDER`: full Google Workload Identity Provider resource name. Render's OIDC integration creates the ADC credential file and sets `GOOGLE_APPLICATION_CREDENTIALS` automatically.
+- `GCP_SERVICE_ACCOUNT_EMAIL` (optional): set this when using service-account impersonation, especially because signed Storage URLs require `iam.serviceAccounts.signBlob`.
+- Redis connection settings for Bull queues and TURN settings for reliable calls, if those features are enabled.
 
 ## Database safety gate
 
-There is currently no `prisma/migrations` directory. Consequently there is no reviewed migration history to apply with `prisma migrate deploy`. Do not use `prisma db push`, `prisma migrate reset`, or the seed script on an existing Neon database. First inspect the target database and agree on how its current schema/data relates to `prisma/schema.prisma`; then create and review an initial migration against a disposable database, back up production, and apply only the reviewed migration.
+There is currently no `prisma/migrations` directory. Do not use `db push`, `migrate reset`, or the seed script on the existing Neon database. First inspect the target database and agree on how its current schema/data relates to `prisma/schema.prisma`; then create and review an initial migration against a disposable database, back up production, and apply only the reviewed migration.
 
 ## Current feature gates
 
-- Backend FCM send and an authenticated device-token registration endpoint are implemented, but the Android app still needs to obtain/register refreshed FCM tokens and be tested on physical devices.
-- Firebase Storage signed upload policies are implemented. Configure bucket CORS for the Firebase Hosting origin before browser uploads.
-- Avatar reconstruction is still a placeholder provider; Firebase Storage stores photos/models but does not reconstruct a 3D human. Real reconstruction requires implementing and testing a model-generation service.
-- TURN configuration is exposed, but deployment and two-device call testing are required before claiming reliable real-world calls.
-- Run a production dependency audit and resolve the current advisories before public launch.
-
-A successful image build or Render health check is not evidence that migrations, push, avatar reconstruction, uploads, or calls work. Test each against real configured services before announcing it as complete.
+- Firebase Admin initialization now uses ADC. Device token registration and FCM send still require an Android client to obtain/register refreshed tokens and a real device test.
+- Signed Storage upload/read links also require IAM `signBlob` permission for the workload identity; test this in the target runtime.
+- Avatar reconstruction remains a placeholder; Storage does not reconstruct 3D models.
+- TURN configuration and real two-device call behavior require separate deployment/testing.
+- Google-only OAuth and Brevo email sending remain unimplemented.

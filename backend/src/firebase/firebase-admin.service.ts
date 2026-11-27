@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { App, cert, getApps, initializeApp } from 'firebase-admin/app';
+import { App, applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { getStorage } from 'firebase-admin/storage';
 import { getMessaging, Messaging } from 'firebase-admin/messaging';
 
@@ -12,13 +12,12 @@ export class FirebaseAdminService {
 
   constructor(config: ConfigService) {
     const projectId = config.getOrThrow<string>('FIREBASE_PROJECT_ID');
-    const clientEmail = config.getOrThrow<string>('FIREBASE_CLIENT_EMAIL');
-    const privateKey = config.getOrThrow<string>('FIREBASE_PRIVATE_KEY').replace(/\\n/g, '\n');
     const bucketName = config.getOrThrow<string>('FIREBASE_STORAGE_BUCKET');
 
     const existing = getApps().find((app) => app.name === 'holocall-admin');
     this.app = existing ?? initializeApp({
-      credential: cert({ projectId, clientEmail, privateKey }),
+      credential: applicationDefault(),
+      projectId,
       storageBucket: bucketName,
     }, 'holocall-admin');
 
