@@ -336,7 +336,7 @@ model Conversation {
   createdAt         DateTime         @default(now()) @map("created_at")
   updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  messages ConversationMessage[]
+  messages Message[]
   members  ConversationMember[]
 
   @@map("conversations")
