@@ -116,10 +116,16 @@ export class AvatarReconstructionProcessor {
         },
       });
 
+      // Resolve the avatar once; findUniqueOrThrow prevents creating orphaned assets.
+      const avatar = await this.prisma.avatar.findUniqueOrThrow({
+        where: { userId },
+        select: { id: true },
+      });
+
       // Create asset records
       await this.prisma.avatarAsset.create({
         data: {
-          avatarId: (await this.prisma.avatar.findUnique({ where: { userId } })).id,
+          avatarId: avatar.id,
           assetType: 'MODEL_GLB',
           storageKey: modelKey,
           fileSize: result.modelSize || 0,
@@ -128,7 +134,7 @@ export class AvatarReconstructionProcessor {
 
       await this.prisma.avatarAsset.create({
         data: {
-          avatarId: (await this.prisma.avatar.findUnique({ where: { userId } })).id,
+          avatarId: avatar.id,
           assetType: 'PREVIEW_IMAGE',
           storageKey: previewKey,
           fileSize: result.previewSize || 0,
