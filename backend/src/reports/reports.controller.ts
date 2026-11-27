@@ -9,7 +9,7 @@ import { ContactsService } from '../contacts/contacts.service';
 @ApiTags('reports')
 @Controller('reports')
 @ApiBearerAuth()
-public class ReportsController {
+export class ReportsController {
   constructor(
     private readonly reportsService: ReportsService,
   ) {}

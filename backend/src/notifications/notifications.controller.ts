@@ -7,7 +7,7 @@ import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 @ApiTags('notifications')
 @Controller('notifications')
 @ApiBearerAuth()
-public class NotificationsController {
+export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Get()

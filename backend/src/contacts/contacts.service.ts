@@ -119,7 +119,7 @@ export class ContactsService {
       where: {
         OR: [
           { requesterId: userId, receiverId },
-          { requesterId: receiverId, requesterId: userId },
+          { requesterId: receiverId, receiverId: userId },
         ],
       },
     });

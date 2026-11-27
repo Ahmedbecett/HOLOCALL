@@ -8,7 +8,7 @@ import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 @ApiTags('contacts')
 @Controller('contacts')
 @ApiBearerAuth()
-public class ContactsController {
+export class ContactsController {
   constructor(private readonly contactsService: ContactsService) {}
 
   @Get()

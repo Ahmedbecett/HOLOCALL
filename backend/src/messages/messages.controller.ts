@@ -9,7 +9,7 @@ import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 @ApiTags('messages')
 @Controller('conversations')
 @ApiBearerAuth()
-public class MessagesController {
+export class MessagesController {
   constructor(private readonly messagesService: MessagesService) {}
 
   @Get()

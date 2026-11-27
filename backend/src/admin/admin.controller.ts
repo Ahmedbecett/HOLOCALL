@@ -7,7 +7,7 @@ import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 @ApiTags('admin')
 @Controller('admin')
 @ApiBearerAuth()
-public class AdminController {
+export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Get('dashboard')

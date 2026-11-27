@@ -7,7 +7,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 @ApiTags('profiles')
 @Controller('profiles')
 @ApiBearerAuth()
-public class ProfilesController {
+export class ProfilesController {
   constructor(private readonly profilesService: ProfilesService) {}
 
   @Get('me')
