@@ -5,10 +5,9 @@ The repository-root `render.yaml` defines a Docker web service with `rootDir: ba
 ## Before creating the service
 
 1. Create a Neon PostgreSQL database and keep its connection strings private. Do not run `db push` against an existing database.
-2. Create an Upstash **Redis** database (not Upstash Box). Set the TLS Redis host, port, username, and password in Render.
-3. Create a Cloudflare R2 bucket and scoped credentials. The API currently requires `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `S3_BUCKET` at startup.
-4. Generate independent, high-entropy `JWT_SECRET` and `JWT_REFRESH_SECRET` values. Set `CORS_ORIGINS` to the actual client origin(s).
-5. Set the `DATABASE_URL`, Redis, R2, and JWT values in Render's environment-variable dashboard. Add FCM and TURN values only after their providers and integrations are configured.
+2. Create a Firebase project and Cloud Storage bucket. Cloud Storage requires Firebase's Blaze billing plan; add the Firebase service-account values listed in `FIREBASE_SETUP.md` to Render, not Git.
+3. Generate independent, high-entropy `JWT_SECRET` and `JWT_REFRESH_SECRET` values. Set `CORS_ORIGINS` to the actual client origin(s).
+4. Set the `DATABASE_URL`, Firebase Admin, and JWT values in Render's environment-variable dashboard. Upstash Redis and TURN are needed for dependable background jobs and calls, respectively; configure them when those services are selected.
 
 ## Database safety gate
 
@@ -16,8 +15,9 @@ There is currently no `prisma/migrations` directory. Consequently there is no re
 
 ## Current feature gates
 
-- FCM environment variables are declared, but push delivery is still marked TODO in the notification service.
-- Avatar reconstruction is a placeholder provider; real reconstruction requires implementing and testing a selected provider.
+- Backend FCM send and an authenticated device-token registration endpoint are implemented, but the Android app still needs to obtain/register refreshed FCM tokens and be tested on physical devices.
+- Firebase Storage signed upload policies are implemented. Configure bucket CORS for the Firebase Hosting origin before browser uploads.
+- Avatar reconstruction is still a placeholder provider; Firebase Storage stores photos/models but does not reconstruct a 3D human. Real reconstruction requires implementing and testing a model-generation service.
 - TURN configuration is exposed, but deployment and two-device call testing are required before claiming reliable real-world calls.
 - Run a production dependency audit and resolve the current advisories before public launch.
 

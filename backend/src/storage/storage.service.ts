@@ -1,103 +1,86 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
-} from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { v4 as uuidv4 } from 'uuid';
+import { FirebaseAdminService } from '../firebase/firebase-admin.service';
 
 @Injectable()
 export class StorageService {
   private readonly logger = new Logger(StorageService.name);
-  private readonly s3Client: S3Client;
-  private readonly bucket: string;
-  private readonly presignedUrlExpires: number;
+  private readonly expiresSeconds: number;
 
-  constructor(private readonly configService: ConfigService) {
-    this.s3Client = new S3Client({
-      region: this.configService.get<string>('S3_REGION', 'auto'),
-      endpoint: this.configService.get<string>('S3_ENDPOINT'),
-      credentials: {
-        accessKeyId: this.configService.get<string>('S3_ACCESS_KEY', ''),
-        secretAccessKey: this.configService.get<string>('S3_SECRET_KEY', ''),
-      },
-    });
-
-    this.bucket = this.configService.get<string>('S3_BUCKET', 'holocall-assets');
-    this.presignedUrlExpires = this.configService.get<number>('S3_PRESIGNED_URL_EXPIRES', 3600);
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly firebaseAdmin: FirebaseAdminService,
+  ) {
+    this.expiresSeconds = this.configService.get<number>('FIREBASE_SIGNED_URL_EXPIRES', 3600);
   }
 
-  /**
-   * Generate a presigned upload URL for client-side direct upload.
-   */
+  /** Generate a short-lived signed POST policy that enforces MIME type and maximum file size. */
   async generateUploadUrl(
     directory: string,
     contentType: string,
-    maxSize: number,
-  ): Promise<{ uploadUrl: string; fileKey: string }> {
+    _maxSize: number,
+  ): Promise<{ uploadUrl: string; fileKey: string; method: 'POST'; fields: Record<string, string> }> {
+    const safeDirectory = this.normalizeDirectory(directory);
     const extension = this.getExtensionFromContentType(contentType);
-    const fileKey = `${directory}/${uuidv4()}${extension}`;
-
-    const command = new PutObjectCommand({
-      Bucket: this.bucket,
-      Key: fileKey,
-      ContentType: contentType,
+    const fileKey = `${safeDirectory}/${uuidv4()}${extension}`;
+    const [policy] = await this.firebaseAdmin.bucket.file(fileKey).generateSignedPostPolicyV4({
+      expires: Date.now() + this.expiresSeconds * 1000,
+      conditions: [
+        ['eq', '$key', fileKey],
+        ['eq', '$Content-Type', contentType],
+        ['content-length-range', 1, _maxSize],
+      ],
+      fields: { key: fileKey, 'Content-Type': contentType },
     });
 
-    const uploadUrl = await getSignedUrl(this.s3Client, command, {
-      expiresIn: this.presignedUrlExpires,
-    });
-
-    return { uploadUrl, fileKey };
+    return { uploadUrl: policy.url, fileKey, method: 'POST', fields: policy.fields };
   }
 
-  /**
-   * Get a presigned URL for downloading a file.
-   */
+  /** Get a short-lived signed read URL for a stored asset. */
   async getSignedUrl(fileKey: string, expires?: number): Promise<string> {
-    const command = new GetObjectCommand({
-      Bucket: this.bucket,
-      Key: fileKey,
+    const safeKey = this.normalizeFileKey(fileKey);
+    const [url] = await this.firebaseAdmin.bucket.file(safeKey).getSignedUrl({
+      version: 'v4',
+      action: 'read',
+      expires: Date.now() + (expires ?? this.expiresSeconds) * 1000,
     });
-
-    return getSignedUrl(this.s3Client, command, {
-      expiresIn: expires || this.presignedUrlExpires,
-    });
+    return url;
   }
 
-  /**
-   * Delete a file from storage.
-   */
   async deleteFile(fileKey: string): Promise<void> {
-    const command = new DeleteObjectCommand({
-      Bucket: this.bucket,
-      Key: fileKey,
-    });
-
+    const safeKey = this.normalizeFileKey(fileKey);
     try {
-      await this.s3Client.send(command);
-      this.logger.log(`Deleted file: ${fileKey}`);
+      await this.firebaseAdmin.bucket.file(safeKey).delete({ ignoreNotFound: true });
+      this.logger.log(`Deleted Firebase Storage object: ${safeKey}`);
     } catch (error) {
-      this.logger.error(`Failed to delete file: ${fileKey}`, error);
+      this.logger.error(`Failed to delete Firebase Storage object: ${safeKey}`, error);
       throw error;
     }
   }
 
-  /**
-   * Validate file type against allowed types.
-   */
   validateContentType(contentType: string, allowedTypes: string[]): boolean {
     return allowedTypes.includes(contentType);
   }
 
-  /**
-   * Validate file size.
-   */
   validateFileSize(fileSize: number, maxSize: number): boolean {
     return fileSize <= maxSize;
+  }
+
+  private normalizeDirectory(directory: string): string {
+    const normalized = directory.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!normalized || normalized.split('/').some((part) => !part || part === '.' || part === '..')) {
+      throw new Error('Invalid storage directory');
+    }
+    return normalized;
+  }
+
+  private normalizeFileKey(fileKey: string): string {
+    const normalized = fileKey.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || normalized.split('/').some((part) => !part || part === '.' || part === '..')) {
+      throw new Error('Invalid storage object key');
+    }
+    return normalized;
   }
 
   private getExtensionFromContentType(contentType: string): string {
@@ -106,6 +89,7 @@ export class StorageService {
       'image/png': '.png',
       'image/webp': '.webp',
       'model/gltf-binary': '.glb',
+      'model/gltf-binary+zip': '.glb',
       'application/octet-stream': '',
     };
     return typeMap[contentType] || '';

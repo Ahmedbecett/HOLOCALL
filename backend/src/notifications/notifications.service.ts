@@ -1,12 +1,17 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { DevicePlatform, NotificationType } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
-import { NotificationType } from '@prisma/client';
+import { FirebaseAdminService } from '../firebase/firebase-admin.service';
+import { RegisterDeviceDto } from './dto/register-device.dto';
 
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly firebaseAdmin: FirebaseAdminService,
+  ) {}
 
   async getNotifications(userId: string, page: number = 1, limit: number = 20) {
     const skip = (page - 1) * limit;
@@ -54,6 +59,32 @@ export class NotificationsService {
     });
   }
 
+  async registerDevice(userId: string, dto: RegisterDeviceDto) {
+    const existing = await this.prisma.device.findUnique({ where: { deviceId: dto.deviceId } });
+    if (existing && existing.userId !== userId) {
+      throw new ConflictException('Device is already registered to another account');
+    }
+
+    return this.prisma.device.upsert({
+      where: { deviceId: dto.deviceId },
+      create: {
+        userId,
+        deviceId: dto.deviceId,
+        platform: dto.platform,
+        pushToken: dto.pushToken,
+        deviceName: dto.deviceName,
+        lastSeenAt: new Date(),
+      },
+      update: {
+        platform: dto.platform,
+        pushToken: dto.pushToken,
+        deviceName: dto.deviceName,
+        lastSeenAt: new Date(),
+      },
+      select: { id: true, deviceId: true, platform: true, lastSeenAt: true },
+    });
+  }
+
   async createNotification(
     userId: string,
     type: NotificationType,
@@ -71,9 +102,7 @@ export class NotificationsService {
       },
     });
 
-    // TODO: Send push notification via FCM
-    // await this.fcmService.sendToDevice(userId, { title, body, data: payload });
-
+    await this.sendPushNotification(userId, title, body, payload);
     return notification;
   }
 
@@ -115,5 +144,47 @@ export class NotificationsService {
       'Your digital avatar has been created successfully!',
       {},
     );
+  }
+
+  private async sendPushNotification(
+    userId: string,
+    title: string,
+    body: string,
+    payload?: Record<string, any>,
+  ): Promise<void> {
+    const devices = await this.prisma.device.findMany({
+      where: { userId, pushToken: { not: null } },
+      select: { id: true, pushToken: true },
+    });
+    const tokens = devices.flatMap((device) => device.pushToken ? [device.pushToken] : []);
+    if (tokens.length === 0) return;
+
+    const data = Object.fromEntries(
+      Object.entries(payload ?? {}).map(([key, value]) => [key, String(value)]),
+    );
+
+    try {
+      const response = await this.firebaseAdmin.messaging.sendEachForMulticast({
+        tokens,
+        notification: { title, body },
+        data,
+      });
+      const invalidTokens = response.responses.flatMap((result, index) => {
+        const code = result.error?.code;
+        return code === 'messaging/registration-token-not-registered'
+          || code === 'messaging/invalid-registration-token'
+          ? [tokens[index]]
+          : [];
+      });
+      if (invalidTokens.length > 0) {
+        await this.prisma.device.updateMany({
+          where: { userId, pushToken: { in: invalidTokens } },
+          data: { pushToken: null },
+        });
+      }
+    } catch (error) {
+      // Notification persistence succeeds even if FCM is temporarily unavailable.
+      this.logger.error(`FCM delivery failed for user ${userId}`, error);
+    }
   }
 }

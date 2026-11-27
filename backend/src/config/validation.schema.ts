@@ -23,18 +23,12 @@ export const validationSchema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().required(),
   JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
 
-  // S3
-  S3_ENDPOINT: Joi.string().required(),
-  S3_REGION: Joi.string().default('auto'),
-  S3_ACCESS_KEY: Joi.string().required(),
-  S3_SECRET_KEY: Joi.string().required(),
-  S3_BUCKET: Joi.string().required(),
-  S3_PRESIGNED_URL_EXPIRES: Joi.number().default(3600),
-
-  // Firebase
-  FCM_PROJECT_ID: Joi.string().optional(),
-  FCM_PRIVATE_KEY: Joi.string().optional(),
-  FCM_CLIENT_EMAIL: Joi.string().optional(),
+  // Firebase Admin (Storage and Cloud Messaging)
+  FIREBASE_PROJECT_ID: Joi.string().required(),
+  FIREBASE_CLIENT_EMAIL: Joi.string().email().required(),
+  FIREBASE_PRIVATE_KEY: Joi.string().required(),
+  FIREBASE_STORAGE_BUCKET: Joi.string().required(),
+  FIREBASE_SIGNED_URL_EXPIRES: Joi.number().min(60).max(604800).default(3600),
 
   // Avatar Reconstruction
   AVATAR_RECON_PROVIDER: Joi.string().optional(),
