@@ -45,7 +45,11 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
       - run: npx prisma generate
-      - run: npx prisma migrate deploy
+      # The repository intentionally has no migrations directory (see
+      # backend/RENDER_DEPLOY.md "Database safety gate"). For the throwaway
+      # CI database we sync the schema directly; production (Neon) is never
+      # touched by CI.
+      - run: npx prisma db push --skip-generate --accept-data-loss
         env:
           DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
       - run: npm run lint

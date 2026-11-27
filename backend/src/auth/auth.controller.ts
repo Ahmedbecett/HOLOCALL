@@ -1,4 +1,4 @@
-import { Controller, Post, Body, HttpCode, HttpStatus, UseGuards, Req } from '@nestjs/common';
+import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
@@ -6,7 +6,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { Public } from '../common/decorators/public.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { AuthTokens, UserPayload } from './interfaces/auth.interface';
+import { AuthTokens } from './interfaces/auth.interface';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -46,9 +46,9 @@ export class AuthController {
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Refresh access token' })
+  @ApiOperation({ summary: 'Refresh access token using a valid refresh token' })
+  @ApiResponse({ status: 401, description: 'Invalid or missing refresh token' })
   async refreshToken(@Body() refreshTokenDto: RefreshTokenDto): Promise<AuthTokens> {
-    // In production, validate refresh token first
-    return this.authService.refreshToken(refreshTokenDto.userId);
+    return this.authService.refreshToken(refreshTokenDto.refreshToken);
   }
 }

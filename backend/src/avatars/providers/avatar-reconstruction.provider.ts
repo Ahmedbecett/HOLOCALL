@@ -28,10 +28,7 @@ export class AvatarReconstructionProvider {
    * Upload input photos to the reconstruction service.
    * Returns a provider job ID for tracking.
    */
-  async uploadFiles(
-    inputFileKeys: string[],
-    storageService: StorageService,
-  ): Promise<string> {
+  async uploadFiles(inputFileKeys: string[], _storageService: StorageService): Promise<string> {
     this.logger.log(`Uploading ${inputFileKeys.length} files to ${this.provider}`);
 
     // TODO: Implement actual provider integration
@@ -69,8 +66,8 @@ export class AvatarReconstructionProvider {
   async downloadResult(
     result: ReconstructionResult,
     modelKey: string,
-    previewKey: string,
-    storageService: StorageService,
+    _previewKey: string,
+    _storageService: StorageService,
   ): Promise<void> {
     this.logger.log(`Downloading reconstruction result to ${modelKey}`);
 

@@ -1,10 +1,19 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { SendFriendRequestDto } from './dto/send-friend-request.dto';
 
 @Injectable()
 export class ContactsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async getContacts(userId: string, page: number = 1, limit: number = 50) {
     const skip = (page - 1) * limit;
@@ -13,10 +22,7 @@ export class ContactsService {
     const friendships = await this.prisma.friendship.findMany({
       where: {
         status: 'ACCEPTED',
-        OR: [
-          { requesterId: userId },
-          { receiverId: userId },
-        ],
+        OR: [{ requesterId: userId }, { receiverId: userId }],
       },
       include: {
         requester: {
@@ -56,10 +62,7 @@ export class ContactsService {
     const total = await this.prisma.friendship.count({
       where: {
         status: 'ACCEPTED',
-        OR: [
-          { requesterId: userId },
-          { receiverId: userId },
-        ],
+        OR: [{ requesterId: userId }, { receiverId: userId }],
       },
     });
 
@@ -158,6 +161,18 @@ export class ContactsService {
       },
     });
 
+    const requester = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { displayName: true, username: true },
+    });
+
+    if (requester) {
+      await this.notifications.createFriendRequestNotification(
+        receiverId,
+        requester.displayName || requester.username,
+      );
+    }
+
     return friendship;
   }
 
@@ -172,6 +187,19 @@ export class ContactsService {
 
     if (!friendship) {
       throw new NotFoundException('Friend request not found');
+    }
+
+    const accepter = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { displayName: true, username: true },
+    });
+
+    // Let the requester know they are now a contact (enables calls).
+    if (accepter) {
+      await this.notifications.createFriendRequestNotification(
+        friendship.requesterId,
+        `${accepter.displayName || accepter.username} accepted`,
+      );
     }
 
     return this.prisma.friendship.update({

@@ -1,12 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
-import { NotificationType } from '@prisma/client';
+import { Notification, NotificationType } from '@prisma/client';
+import { FcmService } from './fcm.service';
 
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fcm: FcmService,
+  ) {}
 
   async getNotifications(userId: string, page: number = 1, limit: number = 20) {
     const skip = (page - 1) * limit;
@@ -71,19 +75,62 @@ export class NotificationsService {
       },
     });
 
-    // TODO: Send push notification via FCM
-    // await this.fcmService.sendToDevice(userId, { title, body, data: payload });
+    // Fire-and-forget push delivery — a failed push never breaks the caller.
+    this.deliverPush(userId, notification).catch((e) =>
+      this.logger.warn(`Push delivery for ${notification.id} failed: ${e?.message || e}`),
+    );
 
     return notification;
   }
 
-  async createIncomingCallNotification(userId: string, callerId: string, callId: string, callerName: string) {
+  /**
+   * Send an FCM push to every registered device of the user (ADC auth —
+   * no JSON key). Incoming-call pushes carry the call metadata as `data`
+   * so the Android app can open the full-screen call screen.
+   */
+  private async deliverPush(userId: string, notification: Notification): Promise<void> {
+    if (!this.fcm.isEnabled) {
+      return;
+    }
+
+    const devices = await this.prisma.device.findMany({
+      where: { userId, pushToken: { not: null } },
+      select: { pushToken: true },
+    });
+
+    const tokens = devices.map((d) => d.pushToken).filter((t): t is string => Boolean(t));
+
+    if (tokens.length === 0) {
+      return;
+    }
+
+    await this.fcm.sendToTokens(tokens, {
+      // INCOMING_CALL is data-only (full-screen call UI on the device);
+      // other types also show a notification drawer entry.
+      ...(notification.notificationType === 'INCOMING_CALL'
+        ? {}
+        : { title: notification.title, body: notification.body }),
+      data: {
+        type: notification.notificationType,
+        notificationId: notification.id,
+        ...stringifyPayload(notification.payload as Record<string, any>),
+      },
+    });
+  }
+
+  async createIncomingCallNotification(
+    userId: string,
+    callerId: string,
+    callId: string,
+    callerName: string,
+    callType: string = 'HOLOGRAM',
+  ) {
     return this.createNotification(
       userId,
       'INCOMING_CALL',
       `Incoming call from ${callerName}`,
       `${callerName} is calling you`,
-      { callId, callerId },
+      { callId, callerId, callerName, callType },
     );
   }
 
@@ -93,7 +140,7 @@ export class NotificationsService {
       'MISSED_CALL',
       `Missed call from ${callerName}`,
       `${callerName} tried to call you`,
-      { callerId },
+      { callerId, callerName },
     );
   }
 
@@ -116,4 +163,24 @@ export class NotificationsService {
       {},
     );
   }
+
+  async createAvatarFailedNotification(userId: string) {
+    return this.createNotification(
+      userId,
+      'AVATAR_FAILED',
+      'Avatar creation failed',
+      'We could not create your digital avatar. You can try again.',
+      {},
+    );
+  }
+}
+
+function stringifyPayload(payload: Record<string, any> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!payload) return out;
+  for (const [k, v] of Object.entries(payload)) {
+    if (v === null || v === undefined) continue;
+    out[k] = typeof v === 'string' ? v : JSON.stringify(v);
+  }
+  return out;
 }

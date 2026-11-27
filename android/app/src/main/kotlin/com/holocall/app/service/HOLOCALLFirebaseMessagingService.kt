@@ -6,12 +6,22 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.holocall.app.BuildConfig
 import com.holocall.app.R
 import com.holocall.app.presentation.call.IncomingCallActivity
+import com.holocall.network.data.local.TokenManager
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import timber.log.Timber
+import java.io.IOException
 
 /**
  * Firebase Cloud Messaging service for HOLOCALL.
@@ -27,8 +37,62 @@ class HOLOCALLFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Timber.d("FCM token refreshed: $token")
-        // TODO: Send token to backend
+        Timber.d("FCM token refreshed")
+        // Register/refresh the device + push token with the HOLOCALL backend
+        // so incoming-call pushes reach this phone.
+        registerDeviceToken(token)
+    }
+
+    /**
+     * PUT /devices — persists deviceId + FCM pushToken against the logged-in
+     * user. If no user is logged in yet, LoginViewModel re-registers after
+     * authentication (see registerDevice after successful login).
+     */
+    private fun registerDeviceToken(pushToken: String) {
+        val accessToken = runCatching {
+            kotlinx.coroutines.runBlocking {
+                TokenManager(applicationContext).getAccessToken()
+            }
+        }.getOrNull()
+
+        if (accessToken.isNullOrBlank()) {
+            Timber.d("No session yet — device registration deferred to login")
+            return
+        }
+
+        val deviceId = Settings.Secure.getString(
+            applicationContext.contentResolver,
+            Settings.Secure.ANDROID_ID,
+        ) ?: return
+
+        val payload = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("platform", "ANDROID")
+            put("pushToken", pushToken)
+            put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}")
+        }.toString()
+
+        val request = Request.Builder()
+            .url(BuildConfig.API_BASE_URL + "devices")
+            .put(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Authorization", "Bearer $accessToken")
+            .build()
+
+        OkHttpClient().newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: okhttp3.Call, e: IOException) {
+                Timber.w(e, "Device registration failed")
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.use {
+                    if (it.isSuccessful) {
+                        Timber.d("Device registered with push token")
+                    } else {
+                        Timber.w("Device registration rejected: ${it.code}")
+                    }
+                }
+            }
+        })
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

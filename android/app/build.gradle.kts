@@ -127,6 +127,15 @@ dependencies {
     // Logging
     implementation(libs.timber)
 
+    // Firebase Cloud Messaging (push notifications)
+    // NOTE: add android/app/google-services.json + the com.google.gms.google-services
+    // plugin to actually receive pushes. The dependency alone lets the project build.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
+
+    // Direct HTTP for device token registration from the FCM service
+    implementation(libs.okhttp)
+
     // Testing
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

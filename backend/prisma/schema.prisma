@@ -214,6 +214,7 @@ model Avatar {
   processingStatus  AvatarProcessingStatus @default(PENDING) @map("processing_status")
   consentVersion    String?                @map("consent_version")
   isTemporary       Boolean                @default(false) @map("is_temporary")
+  customization     Json                   @default("{}") @map("customization")
   createdAt         DateTime               @default(now()) @map("created_at")
   updatedAt         DateTime               @updatedAt @map("updated_at")
 

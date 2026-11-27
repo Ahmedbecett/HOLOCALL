@@ -1,10 +1,19 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storageService: StorageService,
+  ) {}
 
   async findById(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -19,8 +28,12 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const { passwordHash, ...result } = user;
-    return result;
+    // Never expose password hash or internal avatar fields (consent, keys).
+    const { passwordHash, ...safe } = user;
+    if (safe.avatar) {
+      safe.avatar = this.stripPrivateAvatarFields(safe.avatar);
+    }
+    return safe;
   }
 
   async findByUsername(username: string) {
@@ -36,8 +49,11 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const { passwordHash, ...result } = user;
-    return result;
+    const { passwordHash, ...safe } = user;
+    if (safe.avatar) {
+      safe.avatar = this.stripPrivateAvatarFields(safe.avatar);
+    }
+    return safe;
   }
 
   async update(userId: string, updateUserDto: UpdateUserDto) {
@@ -47,7 +63,7 @@ export class UsersService {
         where: { username: updateUserDto.username },
       });
       if (existing && existing.id !== userId) {
-        throw new Error('Username already taken');
+        throw new ConflictException('Username already taken');
       }
     }
 
@@ -110,5 +126,85 @@ export class UsersService {
     });
 
     return users;
+  }
+
+  /**
+   * Peer avatar for call screens (voice calls rendering the 3D character).
+   * Friend-only: returns the peer's display name, AI-provenance flag,
+   * processing status, customization (clothing/pose/background) and a
+   * short-lived signed preview URL. Raw model access stays owner-only.
+   */
+  async getPeerAvatar(requesterId: string, targetUserId: string) {
+    const isSelf = requesterId === targetUserId;
+
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, username: true, displayName: true, accountStatus: true },
+    });
+
+    if (!target) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!isSelf) {
+      const friendship = await this.prisma.friendship.findFirst({
+        where: {
+          status: 'ACCEPTED',
+          OR: [
+            { requesterId: requesterId, receiverId: targetUserId },
+            { requesterId: targetUserId, receiverId: requesterId },
+          ],
+        },
+      });
+
+      if (!friendship) {
+        throw new ForbiddenException('Avatars are visible to accepted contacts only');
+      }
+    }
+
+    const avatar = await this.prisma.avatar.findUnique({
+      where: { userId: targetUserId },
+      select: {
+        processingStatus: true,
+        qualityLevel: true,
+        previewStorageKey: true,
+        consentVersion: true,
+        customization: true,
+        modelVersion: true,
+      },
+    });
+
+    if (!avatar) {
+      return {
+        user: target,
+        avatar: null,
+        aiGenerated: true,
+      };
+    }
+
+    const previewUrl = avatar.previewStorageKey
+      ? await this.storageService.getSignedUrl(avatar.previewStorageKey)
+      : null;
+
+    return {
+      user: target,
+      avatar: {
+        processingStatus: avatar.processingStatus,
+        qualityLevel: avatar.qualityLevel,
+        modelVersion: avatar.modelVersion,
+        customization: avatar.customization,
+        consentOnFile: Boolean(avatar.consentVersion),
+        previewUrl,
+      },
+      aiGenerated: true,
+    };
+  }
+
+  private stripPrivateAvatarFields(avatar: Record<string, any>): Record<string, any> {
+    const { modelStorageKey, previewStorageKey, consentVersion, ...publicAvatar } = avatar;
+    void modelStorageKey;
+    void previewStorageKey;
+    void consentVersion;
+    return { ...publicAvatar, aiGenerated: true };
   }
 }

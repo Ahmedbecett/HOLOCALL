@@ -1,9 +1,7 @@
 import * as Joi from 'joi';
 
 export const validationSchema = Joi.object({
-  NODE_ENV: Joi.string()
-    .valid('development', 'production', 'test')
-    .default('development'),
+  NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),
   PORT: Joi.number().default(3000),
   API_PREFIX: Joi.string().default('api/v1'),
 
@@ -61,12 +59,12 @@ export const validationSchema = Joi.object({
   // Upload
   MAX_AVATAR_FILE_SIZE: Joi.number().default(52428800),
   MAX_MESSAGE_FILE_SIZE: Joi.number().default(10485760),
+  ALLOWED_IMAGE_TYPES: Joi.string().default('image/jpeg,image/png,image/webp'),
+  ALLOWED_MODEL_TYPES: Joi.string().default('model/gltf-binary'),
 
   // CORS
   CORS_ORIGINS: Joi.string().default('*'),
 
   // Logging
-  LOG_LEVEL: Joi.string()
-    .valid('error', 'warn', 'info', 'debug', 'verbose')
-    .default('info'),
+  LOG_LEVEL: Joi.string().valid('error', 'warn', 'info', 'debug', 'verbose').default('info'),
 });

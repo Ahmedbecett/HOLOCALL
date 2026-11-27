@@ -13,10 +13,7 @@ export class CallsController {
 
   @Post()
   @ApiOperation({ summary: 'Initiate a call' })
-  async createCall(
-    @CurrentUser('id') userId: string,
-    @Body() dto: CreateCallDto,
-  ) {
+  async createCall(@CurrentUser('id') userId: string, @Body() dto: CreateCallDto) {
     return this.callsService.createCall(userId, dto);
   }
 
@@ -40,10 +37,7 @@ export class CallsController {
 
   @Post(':id/end')
   @ApiOperation({ summary: 'End an active call' })
-  async endCall(
-    @CurrentUser('id') userId: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
+  async endCall(@CurrentUser('id') userId: string, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.callsService.endCall(userId, id);
   }
 

@@ -16,6 +16,9 @@ async function bootstrap() {
     bufferLogs: true,
   });
 
+  // Graceful shutdown (SIGTERM from Cloud Run / Render drains Bull + Prisma)
+  app.enableShutdownHooks();
+
   const configService = app.get(ConfigService);
   const port = configService.get<number>('PORT', 3000);
   const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');

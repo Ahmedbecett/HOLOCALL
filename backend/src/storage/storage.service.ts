@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   S3Client,
@@ -36,7 +36,7 @@ export class StorageService {
   async generateUploadUrl(
     directory: string,
     contentType: string,
-    maxSize: number,
+    _maxSize: number,
   ): Promise<{ uploadUrl: string; fileKey: string }> {
     const extension = this.getExtensionFromContentType(contentType);
     const fileKey = `${directory}/${uuidv4()}${extension}`;

@@ -79,39 +79,15 @@ gcloud projects get-iam-policy holocall-d288b \
 
 ---
 
-## 5) تجهيزات الكود المتبقية قبل النشر (كلها بدون فوترة)
+## 5) تجهيزات الكود قبل النشر — ✅ منفَّذة في هذا الفرع
 
-1. **إضافة `firebase-admin` وإنشاء `FcmService` عبر ADC** (بدل متغيرات `FCM_*` ومسار المفتاح JSON):
-   ```ts
-   // backend/src/notifications/fcm.service.ts — مقترح
-   import { initializeApp, applicationDefault } from 'firebase-admin/app';
-   import { getMessaging } from 'firebase-admin/messaging';
-
-   @Injectable()
-   export class FcmService {
-     private enabled = false;
-     constructor(config: ConfigService) {
-       try {
-         // على Cloud Run: يحمل الهوية من خادم metadata تلقائياً (بدون أي مفتاح)
-         // على Render/محلياً: يبقى معطلاً إن لم تتوفر ADC — لا يكسر الإقلاع
-         initializeApp({ credential: applicationDefault() });
-         this.enabled = true;
-       } catch (e) {
-         this.logger.warn('FCM disabled: no ADC credentials found');
-       }
-     }
-     sendToDevice(token: string, title: string, body: string, data?: Record<string, string>) {
-       if (!this.enabled || !token) return;
-       return getMessaging().send({ token, notification: { title, body }, data });
-     }
-   }
-   ```
-   - متغيرات `FCM_PROJECT_ID/FCM_PRIVATE_KEY/FCM_CLIENT_EMAIL` **تُحذف من مخطط التحقق والنشر** — `applicationDefault()` يكتشف المشروع تلقائياً من Cloud Run.
-2. **Endpoint لتسجيل توكن الجهاز**: `POST /api/v1/devices` (أو ضمن auth) يكتب في `Device.pushToken` — الحقل موجود في schema ولا يحتاج أي تغيير على قاعدة البيانات.
-3. **ربط `createNotification` بالإرسال** عبر `FcmService` مع عزل الأعطال (فشل الإرسال لا يفشل الطلب الرئيسي).
-4. **تطبيق Android (مجاني):** تسجيل التطبيق `com.holocall.app` في Firebase Console → تنزيل `google-services.json` → إضافة `com.google.gms.google-services` + `firebase-messaging` في Gradle → تنفيذ `onNewToken` لإرسال التوكن إلى الـ endpoint الجديد.
-5. **لا شيء آخر على Neon/Prisma**: لا `migrate deploy` ولا `db push` وقت النشر — الـ `CMD` في Dockerfile هو `node dist/main` فقط (تم التحقق)، وسكربت النشر لا يشغل أي أمر migrate.
-6. اختبار محلي لمسار ADC بدون مفتاح JSON: على جهازك `gcloud auth application-default login` ثم تشغيل الباكند — يجب أن يعمل `initializeApp` بدون `GOOGLE_APPLICATION_CREDENTIALS`.
+1. ✅ **`FcmService` عبر ADC** (`backend/src/notifications/fcm.service.ts`) — `firebase-admin` + `applicationDefault()`، بدون أي مفتاح JSON؛ يتخطى الإرسال بهدوء حيث لا توجد ADC (مثل Render) ويعمل تلقائياً على Cloud Run بهوية `holocall-runtime`.
+2. ✅ **وحدة الأجهزة**: `PUT /devices` + `GET /devices/me` + `DELETE /devices/:deviceId` (`backend/src/devices/`) — تسجيل توكن FCM لكل جهاز.
+3. ✅ **ربط الإشعارات بالإرسال**: `createNotification` يدفع FCM لكل أجهزة المستخدم (fire-and-forget) — المكالمة الواردة data-only لفتح شاشة المكالمة.
+4. ✅ **إشعار المكالمة الواردة** من `POST /calls` مع `callId` + `callType`، و`MISSED_CALL` عند الرفض/الإلغاء.
+5. ✅ **تطبيق Android**: تبعيات Firebase مضافة، و`onNewToken` يسجل التوكن تلقائياً. (يتطلب `google-services.json` — راجع `android/README.md`).
+6. **عمود واحد جديد**: `Avatar.customization` (JSONB) — يُطبَّق قبل النشر عبر `backend/prisma/sql/0001_avatar_customization.sql` (idempotent، ثوانٍ معدودة، بدون downtime).
+7. اختبار محلي لمسار ADC بدون مفتاح JSON: على جهازك `gcloud auth application-default login` ثم تشغيل الباكند.
 
 ---
 
@@ -196,9 +172,9 @@ export DATABASE_URL='...' JWT_SECRET='...' JWT_REFRESH_SECRET='...' \
 - [ ] `roles/firebasecloudmessaging.admin` ممنوح لـ `holocall-runtime` (على المشروع).
 - [ ] `roles/iam.serviceAccountTokenCreator` ممنوح لـ `holocall-runtime` (على نفسه).
 - [ ] `iamcredentials.googleapis.com` مفعّل.
-- [ ] `FcmService` بـ ADC مدمج + `POST /api/v1/devices` للتوكن + ربط الإشعارات.
-- [ ] `google-services.json` مضاف لتطبيق Android وإرسال التوكن منفَّذ.
-- [ ] `google-services` + `firebase-messaging` في Gradle و`HOLOCALLFirebaseMessagingService.onNewToken` يرسل للباكند.
+- [x] `FcmService` بـ ADC مدمج + `PUT /api/v1/devices` للتوكن + ربط الإشعارات (منفَّذ).
+- [ ] `google-services.json` مضاف لتطبيق Android (راجع `android/README.md`).
+- [ ] عمود `avatars.customization` مطبَّق على Neon عبر `backend/prisma/sql/0001_avatar_customization.sql` **قبل** نشر هذا الكود.
 - [ ] سكربت `00-prepare-iam.sh` نُفِّذ ونجح تحقق الأدوار.
 - [ ] كل متغيرات القسم 6 جاهزة محلياً للتصدير (بدون `PORT` وبدون `FCM_*`).
 - [ ] حساب فوترة مربوط (قرار منفصل) + Budget بحد 1$ مع تنبيهات.

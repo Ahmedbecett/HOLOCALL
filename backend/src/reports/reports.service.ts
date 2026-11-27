@@ -82,7 +82,11 @@ export class ReportsService {
     };
   }
 
-  async updateReportStatus(reportId: string, status: 'PENDING' | 'REVIEWED' | 'RESOLVED' | 'DISMISSED', reviewedBy: string) {
+  async updateReportStatus(
+    reportId: string,
+    status: 'PENDING' | 'REVIEWED' | 'RESOLVED' | 'DISMISSED',
+    reviewedBy: string,
+  ) {
     return this.prisma.report.update({
       where: { id: reportId },
       data: {

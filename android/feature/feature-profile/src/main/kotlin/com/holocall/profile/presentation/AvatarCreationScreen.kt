@@ -36,6 +36,17 @@ fun AvatarCreationScreen(
 
     var currentStep by remember { mutableIntStateOf(0) }
     var agreedToConsent by remember { mutableStateOf(false) }
+    // Storage keys produced by the (upcoming) camera capture + upload flow.
+    // The reconstruction API requires at least one uploaded photo.
+    var uploadedPhotoKeys by remember { mutableStateOf(listOf<String>()) }
+    var startError by remember { mutableStateOf<String?>(null) }
+
+    // Navigate to customization as soon as the GLB export finishes.
+    LaunchedEffect(creationState) {
+        if (creationState is AvatarCreationState.Completed) {
+            onCompleted()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -82,6 +93,18 @@ fun AvatarCreationScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
+            startError?.let { message ->
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                )
+            }
+
             // Navigation buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -98,7 +121,19 @@ fun AvatarCreationScreen(
                 if (currentStep < 3) {
                     HolocallPrimaryButton(
                         text = if (currentStep == 2) "Start Processing" else "Continue",
-                        onClick = { currentStep++ },
+                        onClick = {
+                            if (currentStep == 2) {
+                                if (uploadedPhotoKeys.isEmpty()) {
+                                    startError = "Capture and upload at least one photo first"
+                                    currentStep = 2
+                                } else {
+                                    viewModel?.startProcessing(uploadedPhotoKeys, agreedToConsent)
+                                    currentStep = 3
+                                }
+                            } else {
+                                currentStep++
+                            }
+                        },
                         modifier = Modifier.width(160.dp),
                         enabled = currentStep != 2 || agreedToConsent,
                     )

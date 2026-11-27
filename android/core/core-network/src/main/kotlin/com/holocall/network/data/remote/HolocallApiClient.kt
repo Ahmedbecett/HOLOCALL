@@ -41,6 +41,9 @@ interface HolocallApiClient {
     @GET("users/{id}")
     suspend fun getUserById(@Path("id") id: String): Response<UserResponse>
 
+    @GET("users/{id}/avatar")
+    suspend fun getPeerAvatar(@Path("id") id: String): Response<PeerAvatarResponse>
+
     // ============================================
     // Profiles
     // ============================================
@@ -89,8 +92,16 @@ interface HolocallApiClient {
     @GET("avatars/jobs/{id}")
     suspend fun getAvatarJobStatus(@Path("id") id: String): Response<AvatarJobResponse>
 
+    @GET("avatars/jobs")
+    suspend fun getMyAvatarJobs(): Response<List<AvatarJobResponse>>
+
     @PATCH("avatars/me/quality")
     suspend fun updateAvatarQuality(@Body request: UpdateQualityRequest): Response<AvatarResponse>
+
+    @PATCH("avatars/me/customization")
+    suspend fun updateAvatarCustomization(
+        @Body request: UpdateAvatarCustomizationRequest,
+    ): Response<AvatarCustomizationResponse>
 
     @DELETE("avatars/me")
     suspend fun deleteAvatar(): Response<Unit>
@@ -141,6 +152,19 @@ interface HolocallApiClient {
     ): Response<MessageResponse>
 
     // ============================================
+    // Devices (FCM push token registration)
+    // ============================================
+
+    @PUT("devices")
+    suspend fun registerDevice(@Body request: DeviceRegistrationRequest): Response<DeviceResponse>
+
+    @GET("devices/me")
+    suspend fun getMyDevices(): Response<List<DeviceResponse>>
+
+    @DELETE("devices/{deviceId}")
+    suspend fun removeDevice(@Path("deviceId") deviceId: String): Response<Unit>
+
+    // ============================================
     // Notifications
     // ============================================
 
@@ -160,7 +184,7 @@ interface HolocallApiClient {
     @POST("reports")
     suspend fun createReport(@Body request: CreateReportRequest): Response<ReportResponse>
 
-    @POST("users/{id}/block")
+    @POST("reports/users/{id}/block")
     suspend fun blockUser(@Path("id") id: String): Response<Unit>
 
     // ============================================

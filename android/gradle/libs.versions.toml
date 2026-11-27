@@ -20,6 +20,7 @@ accompanist = "0.32.0"
 timber = "5.0.1"
 glide = "4.16.0"
 webrtc = "1.0.0"
+firebase-bom = "32.7.0"
 junit = "4.13.2"
 junit-ext = "1.1.5"
 espresso = "3.5.1"
@@ -80,6 +81,10 @@ accompanist-systemuicontroller = { group = "com.google.accompanist", name = "acc
 
 # Logging
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
+
+# Firebase Cloud Messaging (push notifications for incoming calls)
+firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }

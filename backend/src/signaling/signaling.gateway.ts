@@ -9,11 +9,28 @@ import {
   MessageBody,
 } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
+import { PrismaService } from '../common/prisma/prisma.service';
 
+interface AuthenticatedSocket extends Socket {
+  data: { userId?: string };
+}
+
+/**
+ * WebRTC signaling relay for HOLOCALL calls.
+ *
+ * Security model:
+ *  - Handshake requires a valid access token (client passes it in
+ *    socket.io auth: { auth: { token: '<accessToken>' } }).
+ *  - Rooms are call IDs. A user may only join a room for a call where they
+ *    are the caller or the receiver; signaling events are relayed to the
+ *    room only (never to arbitrary socket IDs).
+ */
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : '*',
   },
   namespace: '/signaling',
 })
@@ -23,77 +40,130 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
 
   private readonly logger = new Logger(SignalingGateway.name);
 
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
+
   afterInit() {
     this.logger.log('WebSocket Signaling Gateway initialized');
   }
 
-  handleConnection(client: Socket) {
-    this.logger.log(`Client connected: ${client.id}`);
+  async handleConnection(client: AuthenticatedSocket) {
+    try {
+      const token =
+        client.handshake?.auth?.token ||
+        client.handshake?.headers?.authorization?.replace(/^Bearer\s+/i, '');
+
+      if (!token) {
+        this.logger.warn(`Signaling rejected (no token): ${client.id}`);
+        client.emit('auth-error', { message: 'Authentication token required' });
+        client.disconnect(true);
+        return;
+      }
+
+      const payload = await this.jwtService.verifyAsync(token, {
+        secret: this.configService.get<string>('JWT_SECRET'),
+      });
+
+      client.data.userId = payload.id;
+      this.logger.log(`Signaling client connected: user=${payload.id} socket=${client.id}`);
+    } catch {
+      this.logger.warn(`Signaling rejected (bad token): ${client.id}`);
+      client.emit('auth-error', { message: 'Invalid authentication token' });
+      client.disconnect(true);
+    }
   }
 
-  handleDisconnect(client: Socket) {
-    this.logger.log(`Client disconnected: ${client.id}`);
+  handleDisconnect(client: AuthenticatedSocket) {
+    this.logger.log(
+      `Signaling client disconnected: user=${client.data?.userId || 'unknown'} socket=${client.id}`,
+    );
   }
 
+  /**
+   * Join the signaling room of a call the user participates in.
+   */
   @SubscribeMessage('join-room')
-  handleJoinRoom(
-    @ConnectedSocket() client: Socket,
+  async handleJoinRoom(
+    @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() data: { roomId: string },
   ) {
+    const userId = client.data.userId;
+    if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+
+    const call = await this.prisma.call.findUnique({
+      where: { id: data.roomId },
+      select: { callerId: true, receiverId: true },
+    });
+
+    if (!call || (call.callerId !== userId && call.receiverId !== userId)) {
+      this.logger.warn(`join-room denied: user=${userId} room=${data.roomId}`);
+      return { event: 'error', data: { message: 'Not authorized to join this call room' } };
+    }
+
     client.join(data.roomId);
-    this.logger.log(`Client ${client.id} joined room ${data.roomId}`);
+    // Tell everyone else in the room that this participant is ready.
+    client.to(data.roomId).emit('peer-ready', { from: userId });
+    this.logger.log(`user=${userId} joined call room ${data.roomId}`);
     return { event: 'room-joined', data: { roomId: data.roomId } };
   }
 
   @SubscribeMessage('leave-room')
   handleLeaveRoom(
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() data: { roomId: string },
   ) {
     client.leave(data.roomId);
-    this.logger.log(`Client ${client.id} left room ${data.roomId}`);
+    client.to(data.roomId).emit('peer-left', { from: client.data.userId });
+    this.logger.log(`user=${client.data.userId} left room ${data.roomId}`);
   }
 
   @SubscribeMessage('offer')
   handleOffer(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { roomId: string; offer: RTCSessionDescriptionInit; to: string },
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; offer: { type: string; sdp: string } },
   ) {
-    client.to(data.to).emit('offer', {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    client.to(data.roomId).emit('offer', {
       offer: data.offer,
-      from: client.id,
+      from: client.data.userId,
     });
   }
 
   @SubscribeMessage('answer')
   handleAnswer(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { answer: RTCSessionDescriptionInit; to: string },
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; answer: { type: string; sdp: string } },
   ) {
-    client.to(data.to).emit('answer', {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    client.to(data.roomId).emit('answer', {
       answer: data.answer,
-      from: client.id,
+      from: client.data.userId,
     });
   }
 
   @SubscribeMessage('ice-candidate')
   handleIceCandidate(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { candidate: RTCIceCandidateInit; to: string },
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; candidate: unknown },
   ) {
-    client.to(data.to).emit('ice-candidate', {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    client.to(data.roomId).emit('ice-candidate', {
       candidate: data.candidate,
-      from: client.id,
+      from: client.data.userId,
     });
   }
 
   @SubscribeMessage('call-ended')
   handleCallEnded(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { roomId: string; to: string },
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string },
   ) {
-    client.to(data.to).emit('call-ended', {
-      from: client.id,
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    client.to(data.roomId).emit('call-ended', {
+      from: client.data.userId,
     });
   }
 }

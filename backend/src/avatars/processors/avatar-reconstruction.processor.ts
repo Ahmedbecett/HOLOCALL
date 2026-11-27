@@ -4,6 +4,7 @@ import { Job } from 'bull';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { AvatarReconstructionProvider } from '../providers/avatar-reconstruction.provider';
+import { NotificationsService } from '../../notifications/notifications.service';
 
 interface AvatarReconstructionData {
   jobId: string;
@@ -21,11 +22,12 @@ export class AvatarReconstructionProcessor {
     private readonly prisma: PrismaService,
     private readonly storageService: StorageService,
     private readonly reconstructionProvider: AvatarReconstructionProvider,
+    private readonly notifications: NotificationsService,
   ) {}
 
   @Process('reconstruct')
   async handleReconstruction(job: Job<AvatarReconstructionData>) {
-    const { jobId, userId, inputFileKeys, provider, qualityLevel } = job.data;
+    const { jobId, userId, inputFileKeys, qualityLevel } = job.data;
 
     this.logger.log(`Processing avatar reconstruction: ${jobId}`);
 
@@ -151,6 +153,8 @@ export class AvatarReconstructionProcessor {
         },
       });
 
+      await this.notifications.createAvatarCompleteNotification(userId);
+
       this.logger.log(`Avatar reconstruction completed: ${jobId}`);
     } catch (error) {
       this.logger.error(`Avatar reconstruction failed: ${jobId}`, error);
@@ -168,6 +172,8 @@ export class AvatarReconstructionProcessor {
         where: { userId },
         data: { processingStatus: 'FAILED' },
       });
+
+      await this.notifications.createAvatarFailedNotification(userId);
 
       throw error;
     }
