@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 
 @Injectable()
@@ -39,13 +40,15 @@ export class AdminService {
 
   async getUsers(page: number = 1, limit: number = 20, search?: string) {
     const skip = (page - 1) * limit;
-    const where = search ? {
-      OR: [
-        { username: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-        { displayName: { contains: search, mode: 'insensitive' } },
-      ],
-    } : {};
+    const where: Prisma.UserWhereInput = search
+      ? {
+          OR: [
+            { username: { contains: search, mode: Prisma.QueryMode.insensitive } },
+            { email: { contains: search, mode: Prisma.QueryMode.insensitive } },
+            { displayName: { contains: search, mode: Prisma.QueryMode.insensitive } },
+          ],
+        }
+      : {};
 
     const users = await this.prisma.user.findMany({
       where,
