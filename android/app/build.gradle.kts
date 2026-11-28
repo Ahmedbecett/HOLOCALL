@@ -25,16 +25,19 @@ android {
         }
 
         // API Configuration
-        buildConfigField("String", "API_BASE_URL", "\"https://api.holocall.app/api/v1/\"")
+        // Live backend: Render free instance (auto-deploys from main).
+        // Local dev alternative: http://10.0.2.2:3000/api/v1/ (emulator)
+        buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
         buildConfigField("String", "STUN_SERVER", "\"stun:stun.l.google.com:19302\"")
-        buildConfigField("String", "WS_SIGNALING_URL", "\"wss://api.holocall.app/signaling\"")
+        // Socket.IO signaling (namespace /signaling is joined by the client)
+        buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3000/api/v1/\"")
-            buildConfigField("String", "WS_SIGNALING_URL", "\"ws://10.0.2.2:3000/signaling\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
+            buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
         }
         release {
             isMinifyEnabled = true
@@ -137,6 +140,12 @@ dependencies {
 
     // Direct HTTP for device token registration from the FCM service
     implementation(libs.okhttp)
+
+    // WebRTC peer connections (org.webrtc namespace via stream-webrtc-android)
+    implementation(libs.webrtc)
+
+    // Socket.IO signaling client (backend gateway is Socket.IO v4)
+    implementation(libs.socket.io.client)
 
     // Testing
     testImplementation(libs.junit)

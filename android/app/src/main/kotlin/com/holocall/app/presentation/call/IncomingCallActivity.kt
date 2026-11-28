@@ -10,11 +10,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.lifecycleScope
 import com.holocall.app.presentation.navigation.route.MainRoutes
 import com.holocall.calls.data.IncomingCallData
 import com.holocall.calls.presentation.IncomingCallScreen
 import com.holocall.design.theme.HolocallTheme
+import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import javax.inject.Inject
 
 /**
  * Incoming Call Activity
@@ -28,6 +33,8 @@ import dagger.hilt.android.AndroidEntryPoint
  */
 @AndroidEntryPoint
 class IncomingCallActivity : ComponentActivity() {
+
+    @Inject lateinit var apiClient: HolocallApiClient
 
     companion object {
         const val EXTRA_CALL_ID = "callId"
@@ -105,21 +112,28 @@ class IncomingCallActivity : ComponentActivity() {
         val callerName = intent.getStringExtra(EXTRA_CALLER_NAME) ?: "Unknown"
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
 
-        // Start active call activity
-        val callIntent = Intent(this, CallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            putExtra(CallActivity.EXTRA_CALL_ID, callId)
-            putExtra(CallActivity.EXTRA_CONTACT_ID, callerId)
-            putExtra(CallActivity.EXTRA_CONTACT_NAME, callerName)
-            putExtra(CallActivity.EXTRA_CALL_TYPE, callType)
+        // Tell the backend the call was answered (caller receives the signal),
+        // then open the active call screen as the answering side.
+        lifecycleScope.launch {
+            runCatching { apiClient.acceptCall(callId) }
+                .onFailure { Timber.w(it, "acceptCall failed") }
         }
+
+        // Start active call activity
+        val callIntent = CallActivity.createIntent(this, callId, callerId, callerName, callType, isCaller = false)
         startActivity(callIntent)
 
         finish()
     }
 
     private fun handleDecline() {
-        // TODO: Send reject to backend via API
+        val callId = intent.getStringExtra(EXTRA_CALL_ID)
+        if (callId != null) {
+            lifecycleScope.launch {
+                runCatching { apiClient.rejectCall(callId) }
+                    .onFailure { Timber.w(it, "rejectCall failed") }
+            }
+        }
         finish()
     }
 }

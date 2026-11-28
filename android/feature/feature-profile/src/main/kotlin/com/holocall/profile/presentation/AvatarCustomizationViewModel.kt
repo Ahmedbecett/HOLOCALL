@@ -7,7 +7,7 @@ import com.holocall.network.data.model.AvatarBackground
 import com.holocall.network.data.model.AvatarCustomization
 import com.holocall.network.data.model.AvatarOutfit
 import com.holocall.network.data.model.AvatarPose
-import com.holocall.network.data.model.HolocallApiClient
+import com.holocall.network.data.remote.HolocallApiClient
 import com.holocall.network.data.model.UpdateAvatarCustomizationRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow

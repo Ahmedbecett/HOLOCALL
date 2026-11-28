@@ -82,6 +82,14 @@ accompanist-systemuicontroller = { group = "com.google.accompanist", name = "acc
 # Logging
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 
+# WebRTC (org.webrtc namespace) — free, on Maven Central. The original
+# org.webrtc:google-webrtc lived on JCenter which is sunset, so we use
+# Stream's identical republishing of the same native WebRTC build.
+webrtc = { group = "io.getstream", name = "stream-webrtc-android", version = "1.1.1" }
+
+# Socket.IO client — matches the backend Socket.IO v4 signaling gateway.
+socket-io-client = { group = "io.socket", name = "socket.io-client", version = "2.1.0" }
+
 # Firebase Cloud Messaging (push notifications for incoming calls)
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }

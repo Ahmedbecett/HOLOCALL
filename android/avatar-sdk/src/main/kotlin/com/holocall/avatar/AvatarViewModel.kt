@@ -50,6 +50,9 @@ class AvatarViewModel @Inject constructor(
                 inputFileKeys = inputFileKeys,
                 qualityLevel = "MEDIUM",
                 consentVersion = consentVersion,
+                // Avatar creation is always explicit user consent (the screen
+                // gates on the checkbox) — the backend rejects jobs without it.
+                consentConfirmed = true,
             )
 
             when (val result = safeApiCall { apiClient.createAvatarJob(request) }) {

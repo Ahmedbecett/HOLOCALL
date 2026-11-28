@@ -1,47 +1,55 @@
 package com.holocall.auth.presentation.login
 
+import android.content.Context
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.messaging.FirebaseMessaging
 import com.holocall.common.util.Result
 import com.holocall.common.util.isValidEmail
 import com.holocall.common.util.safeApiCall
 import com.holocall.network.data.local.TokenManager
+import com.holocall.network.data.model.DeviceRegistrationRequest
 import com.holocall.network.data.model.LoginRequest
 import com.holocall.network.data.remote.HolocallApiClient
+import android.provider.Settings
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 
 @HiltViewModel
 class LoginViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
     private val tokenManager: TokenManager,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
-    private val _loginResult = MutableSharedFlow<LoginScreenResult>()
-    val loginResult: SharedFlow<LoginScreenResult> = _loginResult.asSharedFlow()
+    private val _loginResult = MutableSharedFlow<LoginResult>()
+    val loginResult: SharedFlow<LoginResult> = _loginResult.asSharedFlow()
 
     fun login(email: String, password: String) {
         // Validation
         if (!email.isValidEmail()) {
             viewModelScope.launch {
-                _loginResult.emit(LoginScreenResult.Error("Please enter a valid email"))
+                _loginResult.emit(LoginResult.Error("Please enter a valid email"))
             }
             return
         }
 
         if (password.length < 8) {
             viewModelScope.launch {
-                _loginResult.emit(LoginScreenResult.Error("Password must be at least 8 characters"))
+                _loginResult.emit(LoginResult.Error("Password must be at least 8 characters"))
             }
             return
         }
 
         viewModelScope.launch {
-            _loginResult.emit(LoginScreenResult.Loading)
+            _loginResult.emit(LoginResult.Loading)
 
             when (val result = safeApiCall {
                 apiClient.login(LoginRequest(email = email, password = password))
@@ -54,24 +62,54 @@ class LoginViewModel @Inject constructor(
                             accessToken = authResponse.accessToken,
                             refreshToken = authResponse.refreshToken,
                         )
-                        _loginResult.emit(LoginScreenResult.Success)
+                        // Register this device + FCM token so incoming-call
+                        // pushes reach the phone immediately after login.
+                        registerDeviceToken()
+                        _loginResult.emit(LoginResult.Success)
                     } else {
-                        _loginResult.emit(LoginScreenResult.Error("Login failed"))
+                        _loginResult.emit(LoginResult.Error("Login failed"))
                     }
                 }
                 is Result.Error -> {
                     _loginResult.emit(
-                        LoginScreenResult.Error(result.message ?: "Login failed. Please try again.")
+                        LoginResult.Error(result.message ?: "Login failed. Please try again.")
                     )
                 }
                 is Result.Loading -> {}
             }
         }
     }
+
+    /**
+     * PUT /devices — persists deviceId + FCM pushToken against the logged-in
+     * user. The FCM service also re-registers on token rotation.
+     */
+    private fun registerDeviceToken() {
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (!task.isSuccessful) {
+                Timber.w("FCM token fetch failed: ${task.exception}")
+                return@addOnCompleteListener
+            }
+            val pushToken = task.result
+            val deviceId = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ANDROID_ID,
+            ) ?: return@addOnCompleteListener
+
+            viewModelScope.launch {
+                runCatching {
+                    apiClient.registerDevice(
+                        DeviceRegistrationRequest(
+                            deviceId = deviceId,
+                            platform = "ANDROID",
+                            pushToken = pushToken,
+                            deviceName = null,
+                            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                        ),
+                    )
+                }.onFailure { Timber.w(it, "Device registration failed") }
+            }
+        }
+    }
 }
 
-sealed class LoginScreenResult {
-    data object Loading : LoginScreenResult()
-    data object Success : LoginScreenResult()
-    data class Error(val message: String) : LoginScreenResult()
-}

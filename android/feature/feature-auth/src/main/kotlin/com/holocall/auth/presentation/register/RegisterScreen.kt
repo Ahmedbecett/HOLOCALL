@@ -43,6 +43,20 @@ fun RegisterScreen(
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
 
+    // Drive loading/error/navigation from the ViewModel result flow.
+    LaunchedEffect(Unit) {
+        viewModel?.registerResult?.collect { result ->
+            when (result) {
+                RegisterResult.Loading -> isLoading = true
+                RegisterResult.Success -> onRegisterSuccess()
+                is RegisterResult.Error -> {
+                    errorMessage = result.message
+                    isLoading = false
+                }
+            }
+        }
+    }
+
     val isValid = username.length >= 3 &&
         email.contains("@") &&
         password.length >= 8 &&
