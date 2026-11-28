@@ -20,10 +20,7 @@ export class MessagesController {
 
   @Post()
   @ApiOperation({ summary: 'Create a conversation' })
-  async createConversation(
-    @CurrentUser('id') userId: string,
-    @Body() dto: CreateConversationDto,
-  ) {
+  async createConversation(@CurrentUser('id') userId: string, @Body() dto: CreateConversationDto) {
     return this.messagesService.createConversation(userId, dto);
   }
 

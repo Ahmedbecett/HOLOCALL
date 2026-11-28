@@ -75,12 +75,10 @@ describe('HOLOCALL Backend (e2e)', () => {
     let accessToken: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app.getHttpServer())
-        .post('/api/v1/auth/login')
-        .send({
-          email: 'test@example.com',
-          password: 'Test1234!',
-        });
+      const loginResponse = await request(app.getHttpServer()).post('/api/v1/auth/login').send({
+        email: 'test@example.com',
+        password: 'Test1234!',
+      });
 
       accessToken = loginResponse.body.accessToken;
     });

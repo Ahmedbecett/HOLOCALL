@@ -1,10 +1,18 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { CreateAvatarJobDto } from './dto/create-avatar-job.dto';
+import { UpdateAvatarCustomizationDto } from './dto/update-avatar-customization.dto';
 
 @Injectable()
 export class AvatarsService {
@@ -23,7 +31,14 @@ export class AvatarsService {
       include: { assets: true },
     });
 
-    return avatar;
+    if (!avatar) return null;
+
+    // Explicit AI-provenance label for the client UI (transparency duty).
+    return {
+      ...avatar,
+      aiGenerated: true,
+      consentOnFile: Boolean(avatar.consentVersion),
+    };
   }
 
   async getAvatarByUserId(userId: string) {
@@ -47,6 +62,29 @@ export class AvatarsService {
     // Validate input files
     if (!dto.inputFileKeys || dto.inputFileKeys.length === 0) {
       throw new BadRequestException('At least one input file is required');
+    }
+
+    // Photo/consent policy: the user must confirm they own the photos AND
+    // that the person depicted approved creating this avatar. This blocks
+    // impersonation at the API level (reports of IMPERSONATION exist for
+    // post-hoc moderation).
+    if (dto.consentConfirmed !== true) {
+      throw new BadRequestException(
+        'consentConfirmed must be true: photos must be yours and the depicted person must consent',
+      );
+    }
+
+    if (!dto.consentVersion || typeof dto.consentVersion !== 'string') {
+      throw new BadRequestException(
+        'consentVersion is required (version of the consent agreement accepted)',
+      );
+    }
+
+    // Input photos must live inside the user's own namespaced upload path.
+    const userPrefix = `uploads/${userId}/`;
+    const foreignKeys = dto.inputFileKeys.filter((k) => !k.startsWith(userPrefix));
+    if (foreignKeys.length > 0) {
+      throw new ForbiddenException('Input files must be uploaded by the same user');
     }
 
     // Create avatar job
@@ -74,29 +112,37 @@ export class AvatarsService {
     });
 
     // Queue the reconstruction job
-    await this.avatarQueue.add('reconstruct', {
-      jobId: job.id,
-      userId,
-      inputFileKeys: dto.inputFileKeys,
-      provider,
-      qualityLevel: dto.qualityLevel || 'MEDIUM',
-    }, {
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 2000 },
-    });
+    await this.avatarQueue.add(
+      'reconstruct',
+      {
+        jobId: job.id,
+        userId,
+        inputFileKeys: dto.inputFileKeys,
+        provider,
+        qualityLevel: dto.qualityLevel || 'MEDIUM',
+      },
+      {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 2000 },
+      },
+    );
 
     this.logger.log(`Avatar reconstruction job created: ${job.id} for user: ${userId}`);
 
     return job;
   }
 
-  async getJobStatus(jobId: string) {
+  async getJobStatus(jobId: string, userId: string) {
     const job = await this.prisma.avatarJob.findUnique({
       where: { id: jobId },
     });
 
     if (!job) {
       throw new NotFoundException('Avatar job not found');
+    }
+
+    if (job.userId !== userId) {
+      throw new ForbiddenException('Not authorized to view this job');
     }
 
     return job;
@@ -109,12 +155,22 @@ export class AvatarsService {
     });
   }
 
-  async getSignedModelUrl(avatarId: string) {
+  async getSignedModelUrl(avatarId: string, userId: string) {
     const avatar = await this.prisma.avatar.findUnique({
       where: { id: avatarId },
     });
 
-    if (!avatar || !avatar.modelStorageKey) {
+    if (!avatar) {
+      throw new NotFoundException('Avatar model not found');
+    }
+
+    if (avatar.userId !== userId) {
+      // Model files are private: access to someone else's GLB goes through
+      // UsersService.getPeerAvatar (friend-only, preview only).
+      throw new ForbiddenException('Not authorized to download this avatar model');
+    }
+
+    if (!avatar.modelStorageKey) {
       throw new NotFoundException('Avatar model not found');
     }
 
@@ -122,12 +178,20 @@ export class AvatarsService {
     return { url };
   }
 
-  async getSignedPreviewUrl(avatarId: string) {
+  async getSignedPreviewUrl(avatarId: string, userId: string) {
     const avatar = await this.prisma.avatar.findUnique({
       where: { id: avatarId },
     });
 
-    if (!avatar || !avatar.previewStorageKey) {
+    if (!avatar) {
+      throw new NotFoundException('Avatar preview not found');
+    }
+
+    if (avatar.userId !== userId) {
+      throw new ForbiddenException('Not authorized to view this avatar preview');
+    }
+
+    if (!avatar.previewStorageKey) {
       throw new NotFoundException('Avatar preview not found');
     }
 
@@ -140,6 +204,46 @@ export class AvatarsService {
       where: { userId },
       data: { qualityLevel },
     });
+  }
+
+  /**
+   * Clothing / appearance / pose / background selection for the user's
+   * avatar. Values are validated in UpdateAvatarCustomizationDto and merged
+   * into Avatar.customization (JSONB). Unity reads this via the peer avatar
+   * endpoint during calls.
+   */
+  async updateCustomization(userId: string, dto: UpdateAvatarCustomizationDto) {
+    const avatar = await this.prisma.avatar.findUnique({
+      where: { userId },
+    });
+
+    if (!avatar) {
+      throw new NotFoundException('Avatar not found — create an avatar first');
+    }
+
+    const current = ((avatar.customization as unknown as Record<string, unknown>) || {}) as Record<
+      string,
+      unknown
+    >;
+
+    const merged: Record<string, unknown> = {
+      ...current,
+      ...(dto.outfit !== undefined && { outfit: dto.outfit }),
+      ...(dto.appearance !== undefined && { appearance: dto.appearance }),
+      ...(dto.pose !== undefined && { pose: dto.pose }),
+      ...(dto.background !== undefined && { background: dto.background }),
+    };
+
+    // Class instances lack index signatures, so serialize to a plain JSON
+    // object that satisfies Prisma's InputJsonValue contract.
+    const mergedJson = JSON.parse(JSON.stringify(merged)) as Prisma.InputJsonValue;
+
+    const updated = await this.prisma.avatar.update({
+      where: { userId },
+      data: { customization: mergedJson },
+    });
+
+    return { customization: updated.customization };
   }
 
   async deleteAvatar(userId: string) {
@@ -165,9 +269,12 @@ export class AvatarsService {
       await this.storageService.deleteFile(avatar.previewStorageKey);
     }
 
-    // Delete from database
+    // Delete from database (assets cascade, customization dies with the row)
     await this.prisma.avatar.delete({
       where: { userId },
     });
+
+    this.logger.log(`Avatar deleted for user ${userId}`);
+    return { deleted: true };
   }
 }

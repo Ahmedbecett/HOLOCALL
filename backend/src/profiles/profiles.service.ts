@@ -23,10 +23,16 @@ export class ProfilesService {
       where: { userId },
       data: {
         ...(updateProfileDto.bio !== undefined && { bio: updateProfileDto.bio }),
-        ...(updateProfileDto.countryCode !== undefined && { countryCode: updateProfileDto.countryCode }),
+        ...(updateProfileDto.countryCode !== undefined && {
+          countryCode: updateProfileDto.countryCode,
+        }),
         ...(updateProfileDto.language !== undefined && { language: updateProfileDto.language }),
-        ...(updateProfileDto.privacySettings !== undefined && { privacySettings: updateProfileDto.privacySettings }),
-        ...(updateProfileDto.profileImageKey !== undefined && { profileImageKey: updateProfileDto.profileImageKey }),
+        ...(updateProfileDto.privacySettings !== undefined && {
+          privacySettings: updateProfileDto.privacySettings,
+        }),
+        ...(updateProfileDto.profileImageKey !== undefined && {
+          profileImageKey: updateProfileDto.profileImageKey,
+        }),
       },
     });
 

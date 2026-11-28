@@ -46,6 +46,11 @@ services:
         sync: false
       - key: FCM_CLIENT_EMAIL
         sync: false
+      # Push on Render: paste the Firebase *service account* JSON (Firebase
+      # console → Project settings → Service accounts) as one line here.
+      # Never commit it to Git.
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
       - key: TURN_SERVER_URL
         sync: false
       - key: TURN_USERNAME

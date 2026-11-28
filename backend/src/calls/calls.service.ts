@@ -1,10 +1,15 @@
-import { Injectable, NotFoundException, BadRequestException, Logger, ForbiddenException } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Queue } from 'bull';
-import { PrismaService } from '../common/prisma/prisma.service';
-import { CreateCallDto } from './dto/create-call.dto';
-import { v4 as uuidv4 } from 'uuid';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  Logger,
+  ForbiddenException,
+} from '@nestjs/common';
 import * as crypto from 'crypto';
+import { v4 as uuidv4 } from 'uuid';
+import { PrismaService } from '../common/prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { CreateCallDto } from './dto/create-call.dto';
 
 @Injectable()
 export class CallsService {
@@ -12,20 +17,28 @@ export class CallsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue('calls') private readonly callsQueue: Queue,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async createCall(callerId: string, dto: CreateCallDto) {
+    if (callerId === dto.receiverId) {
+      throw new BadRequestException('Cannot call yourself');
+    }
+
     // Validate receiver exists and is active
-    const receiver = await this.prisma.user.findUnique({
-      where: { id: dto.receiverId },
-    });
+    const [receiver, caller] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: dto.receiverId } }),
+      this.prisma.user.findUnique({ where: { id: callerId } }),
+    ]);
 
     if (!receiver || receiver.accountStatus !== 'ACTIVE') {
       throw new NotFoundException('Receiver not found or inactive');
     }
+    if (!caller || caller.accountStatus !== 'ACTIVE') {
+      throw new ForbiddenException('Caller account is not active');
+    }
 
-    // Check if blocked
+    // Check if blocked (either direction)
     const block = await this.prisma.block.findFirst({
       where: {
         OR: [
@@ -54,18 +67,30 @@ export class CallsService {
       throw new BadRequestException('Users must be friends to call each other');
     }
 
-    // Create call record
+    // Guard against multiple parallel ringing calls between the same pair
+    const activeCall = await this.prisma.call.findFirst({
+      where: {
+        callerId,
+        receiverId: dto.receiverId,
+        status: { in: ['INITIATED', 'RINGING', 'CONNECTED'] },
+      },
+    });
+
+    if (activeCall) {
+      throw new BadRequestException('A call between you two is already active');
+    }
+
+    // Create call record (startedAt is set when the call is ANSWERED)
     const call = await this.prisma.call.create({
       data: {
         callerId,
         receiverId: dto.receiverId,
         callType: dto.callType,
-        status: 'INITIATED',
-        startedAt: new Date(),
+        status: 'RINGING',
       },
     });
 
-    // Create session token
+    // Create session token for the caller
     const sessionToken = uuidv4();
     const sessionTokenHash = crypto.createHash('sha256').update(sessionToken).digest('hex');
 
@@ -79,13 +104,17 @@ export class CallsService {
       },
     });
 
-    // Update call status
-    await this.prisma.call.update({
-      where: { id: call.id },
-      data: { status: 'RINGING' },
-    });
-
     this.logger.log(`Call initiated: ${call.id} from ${callerId} to ${dto.receiverId}`);
+
+    // Persist + push an INCOMING_CALL notification to the receiver
+    // (FCM via ADC; data payload carries callId + callType for the call screen).
+    await this.notifications.createIncomingCallNotification(
+      dto.receiverId,
+      callerId,
+      call.id,
+      caller.displayName || caller.username,
+      dto.callType,
+    );
 
     return {
       callId: call.id,
@@ -132,6 +161,7 @@ export class CallsService {
       where: { id: callId },
       data: {
         status: 'CONNECTED',
+        startedAt: new Date(),
         answeredAt: new Date(),
       },
     });
@@ -142,6 +172,7 @@ export class CallsService {
       callId: updatedCall.id,
       status: updatedCall.status,
       answeredAt: updatedCall.answeredAt,
+      startedAt: updatedCall.startedAt,
     };
   }
 
@@ -156,6 +187,14 @@ export class CallsService {
 
     if (call.receiverId !== userId) {
       throw new ForbiddenException('Not authorized to reject this call');
+    }
+
+    if (call.status === 'CONNECTED') {
+      throw new BadRequestException('Call already connected — use end instead');
+    }
+
+    if (call.status === 'REJECTED' || call.status === 'ENDED') {
+      return; // idempotent
     }
 
     await this.prisma.call.update({
@@ -183,12 +222,19 @@ export class CallsService {
       throw new ForbiddenException('Not authorized to end this call');
     }
 
+    if (call.status === 'ENDED' || call.status === 'REJECTED') {
+      return; // idempotent
+    }
+
+    // A ringing call ended by the caller = missed call for the receiver.
+    const wasNeverAnswered = call.status === 'RINGING' || call.status === 'INITIATED';
+
     await this.prisma.call.update({
       where: { id: callId },
       data: {
         status: 'ENDED',
         endedAt: new Date(),
-        endReason: 'USER_ENDED',
+        endReason: wasNeverAnswered ? 'TIMEOUT' : 'USER_ENDED',
       },
     });
 
@@ -198,6 +244,28 @@ export class CallsService {
       data: { connectionState: 'closed' },
     });
 
+    if (wasNeverAnswered) {
+      const caller = await this.prisma.user.findUnique({
+        where: { id: call.callerId },
+        select: { displayName: true, username: true },
+      });
+
+      if (call.receiverId === userId && call.callerId !== userId) {
+        // receiver cancelled while ringing — notify caller
+        await this.notifications.createMissedCallNotification(
+          call.callerId,
+          call.receiverId,
+          await this.displayNameOf(call.receiverId),
+        );
+      } else if (caller) {
+        await this.notifications.createMissedCallNotification(
+          call.receiverId,
+          call.callerId,
+          caller.displayName || caller.username,
+        );
+      }
+    }
+
     this.logger.log(`Call ended: ${callId}`);
   }
 
@@ -206,10 +274,7 @@ export class CallsService {
 
     const calls = await this.prisma.call.findMany({
       where: {
-        OR: [
-          { callerId: userId },
-          { receiverId: userId },
-        ],
+        OR: [{ callerId: userId }, { receiverId: userId }],
       },
       include: {
         caller: { select: { id: true, username: true, displayName: true } },
@@ -222,10 +287,7 @@ export class CallsService {
 
     const total = await this.prisma.call.count({
       where: {
-        OR: [
-          { callerId: userId },
-          { receiverId: userId },
-        ],
+        OR: [{ callerId: userId }, { receiverId: userId }],
       },
     });
 
@@ -261,5 +323,13 @@ export class CallsService {
     }
 
     return call;
+  }
+
+  private async displayNameOf(userId: string): Promise<string> {
+    const u = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { displayName: true, username: true },
+    });
+    return u?.displayName || u?.username || 'HOLOCALL user';
   }
 }

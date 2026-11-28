@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "394020156199",
+    "project_id": "holocall-d288b",
+    "storage_bucket": "holocall-d288b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:394020156199:android:29b64c1ed9d87ca26bef02",
+        "android_client_info": {
+          "package_name": "com.holocall.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBoh5cS_Ban3pVCNOTo2atdgvo6tM3FUzM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

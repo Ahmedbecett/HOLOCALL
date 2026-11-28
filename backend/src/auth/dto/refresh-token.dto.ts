@@ -1,14 +1,8 @@
-import { IsString, IsNotEmpty } from 'class-validator';
+import { IsJWT } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RefreshTokenDto {
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
+  @ApiProperty({ description: 'The refresh token issued at login/register' })
+  @IsJWT()
   refreshToken: string;
-
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  userId: string;
 }

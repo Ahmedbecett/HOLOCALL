@@ -31,6 +31,7 @@ fun RegisterScreen(
     onNavigateToLogin: () -> Unit,
     viewModel: RegisterViewModel? = null,
 ) {
+    var fullName by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -72,6 +73,21 @@ fun RegisterScreen(
         )
 
         Spacer(modifier = Modifier.height(32.dp))
+
+        // Full name (display name) — like any social app
+        OutlinedTextField(
+            value = fullName,
+            onValueChange = { fullName = it; errorMessage = null },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Full Name") },
+            leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+            colors = textFieldColors(),
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Username
         OutlinedTextField(
@@ -184,7 +200,7 @@ fun RegisterScreen(
         HolocallPrimaryButton(
             text = "Create Account",
             onClick = {
-                viewModel?.register(username, email, password)
+                viewModel?.register(username, email, password, fullName.takeIf { it.isNotBlank() })
             },
             enabled = isValid,
             isLoading = isLoading,

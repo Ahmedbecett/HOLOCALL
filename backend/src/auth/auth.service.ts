@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
@@ -96,19 +96,38 @@ export class AuthService {
     return this.generateTokens(user);
   }
 
-  async logout(userId: string, deviceId?: string): Promise<void> {
+  async logout(userId: string, _deviceId?: string): Promise<void> {
     // In a production environment, you'd invalidate tokens via Redis
     this.logger.log(`User logged out: ${userId}`);
   }
 
-  async refreshToken(userId: string): Promise<AuthTokens> {
+  /**
+   * Refresh tokens using the refresh token itself (signed with
+   * JWT_REFRESH_SECRET). The old API trusted a caller-provided userId —
+   * anyone could mint tokens for any account. Now the refresh token must
+   * be a valid, refresh-type JWT.
+   */
+  async refreshToken(refreshToken: string): Promise<AuthTokens> {
+    let payload: any;
+    try {
+      payload = await this.jwtService.verifyAsync(refreshToken, {
+        secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    if (payload.type !== 'refresh') {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+      where: { id: payload.id },
       include: { profile: true },
     });
 
-    if (!user) {
-      throw new UnauthorizedException('User not found');
+    if (!user || user.accountStatus === 'DELETED' || user.accountStatus === 'SUSPENDED') {
+      throw new UnauthorizedException('User not found or inactive');
     }
 
     return this.generateTokens(user);
@@ -145,10 +164,15 @@ export class AuthService {
         secret: this.configService.get<string>('JWT_SECRET'),
         expiresIn: this.configService.get<string>('JWT_EXPIRES_IN', '15m'),
       }),
-      this.jwtService.signAsync(payload, {
-        secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
-        expiresIn: this.configService.get<string>('JWT_REFRESH_EXPIRES_IN', '7d'),
-      }),
+      // Refresh tokens carry a distinguishing `type` claim so an access
+      // token can never be replayed at the refresh endpoint.
+      this.jwtService.signAsync(
+        { ...payload, type: 'refresh' },
+        {
+          secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
+          expiresIn: this.configService.get<string>('JWT_REFRESH_EXPIRES_IN', '7d'),
+        },
+      ),
     ]);
 
     return {

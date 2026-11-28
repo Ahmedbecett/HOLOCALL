@@ -62,12 +62,8 @@ export class AdminController {
     @CurrentUser('id') adminId: string,
     @Body() body: { status: 'REVIEWED' | 'RESOLVED' | 'DISMISSED' },
   ) {
-    return this.adminService.logAuditAction(
-      adminId,
-      'REVIEW_REPORT',
-      'report',
-      id,
-      { newStatus: body.status },
-    );
+    return this.adminService.logAuditAction(adminId, 'REVIEW_REPORT', 'report', id, {
+      newStatus: body.status,
+    });
   }
 }

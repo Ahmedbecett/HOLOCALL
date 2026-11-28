@@ -11,6 +11,7 @@ import { AvatarsModule } from './avatars/avatars.module';
 import { CallsModule } from './calls/calls.module';
 import { MessagesModule } from './messages/messages.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { DevicesModule } from './devices/devices.module';
 import { ReportsModule } from './reports/reports.module';
 import { StorageModule } from './storage/storage.module';
 import { AdminModule } from './admin/admin.module';
@@ -28,10 +29,12 @@ import { validationSchema } from './config/validation.schema';
     }),
 
     // Rate Limiting
-    ThrottlerModule.forRoot([{
-      ttl: 60000,
-      limit: 100,
-    }]),
+    ThrottlerModule.forRoot([
+      {
+        ttl: 60000,
+        limit: 100,
+      },
+    ]),
 
     // Bull Queue (Redis)
     BullModule.forRoot({
@@ -56,6 +59,7 @@ import { validationSchema } from './config/validation.schema';
     CallsModule,
     MessagesModule,
     NotificationsModule,
+    DevicesModule,
     ReportsModule,
     StorageModule,
     AdminModule,

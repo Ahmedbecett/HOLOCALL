@@ -58,7 +58,6 @@ data class LogoutRequest(
 
 data class RefreshTokenRequest(
     @SerializedName("refreshToken") val refreshToken: String,
-    @SerializedName("userId") val userId: String,
 )
 
 data class AuthResponse(
@@ -110,6 +109,9 @@ data class UpdateProfileRequest(
     @SerializedName("countryCode") val countryCode: String?,
     @SerializedName("language") val language: String?,
     @SerializedName("privacySettings") val privacySettings: Map<String, Any>?,
+    // Facebook-style profile picture: upload via POST storage/upload-url
+    // (presigned PUT to R2), then reference the returned fileKey here.
+    @SerializedName("profileImageKey") val profileImageKey: String? = null,
 )
 
 // ============================================
@@ -159,12 +161,106 @@ data class AvatarResponse(
     @SerializedName("qualityLevel") val qualityLevel: String,
     @SerializedName("processingStatus") val processingStatus: String,
     @SerializedName("isTemporary") val isTemporary: Boolean,
+    @SerializedName("customization") val customization: AvatarCustomization? = null,
+    @SerializedName("aiGenerated") val aiGenerated: Boolean? = null,
+    @SerializedName("consentOnFile") val consentOnFile: Boolean? = null,
 )
 
 data class CreateAvatarJobRequest(
     @SerializedName("inputFileKeys") val inputFileKeys: List<String>,
     @SerializedName("qualityLevel") val qualityLevel: String?,
     @SerializedName("consentVersion") val consentVersion: String,
+    @SerializedName("consentConfirmed") val consentConfirmed: Boolean,
+)
+
+// ============================================
+// Avatar customization (clothing / appearance / pose / background)
+// ============================================
+
+data class AvatarOutfit(
+    @SerializedName("style") val style: String? = null,
+    @SerializedName("primaryColor") val primaryColor: String? = null,
+    @SerializedName("secondaryColor") val secondaryColor: String? = null,
+    @SerializedName("shoes") val shoes: String? = null,
+    @SerializedName("accessory") val accessory: String? = null,
+)
+
+data class AvatarAppearance(
+    @SerializedName("hairStyle") val hairStyle: String? = null,
+    @SerializedName("hairColor") val hairColor: String? = null,
+    @SerializedName("eyeColor") val eyeColor: String? = null,
+    @SerializedName("skinTone") val skinTone: String? = null,
+    @SerializedName("bodyBuild") val bodyBuild: String? = null,
+)
+
+data class AvatarPose(
+    @SerializedName("style") val style: String? = null,
+    @SerializedName("facingAngle") val facingAngle: Int? = null,
+)
+
+data class AvatarBackground(
+    @SerializedName("scene") val scene: String? = null,
+    @SerializedName("color") val color: String? = null,
+)
+
+data class AvatarCustomization(
+    @SerializedName("outfit") val outfit: AvatarOutfit? = null,
+    @SerializedName("appearance") val appearance: AvatarAppearance? = null,
+    @SerializedName("pose") val pose: AvatarPose? = null,
+    @SerializedName("background") val background: AvatarBackground? = null,
+)
+
+data class UpdateAvatarCustomizationRequest(
+    @SerializedName("outfit") val outfit: AvatarOutfit? = null,
+    @SerializedName("appearance") val appearance: AvatarAppearance? = null,
+    @SerializedName("pose") val pose: AvatarPose? = null,
+    @SerializedName("background") val background: AvatarBackground? = null,
+)
+
+data class AvatarCustomizationResponse(
+    @SerializedName("customization") val customization: AvatarCustomization,
+)
+
+// ============================================
+// Peer avatar (call screen rendering)
+// ============================================
+
+data class PeerAvatarResponse(
+    @SerializedName("user") val user: CallUser,
+    @SerializedName("avatar") val avatar: PeerAvatarDetail?,
+    @SerializedName("aiGenerated") val aiGenerated: Boolean,
+)
+
+data class PeerAvatarDetail(
+    @SerializedName("processingStatus") val processingStatus: String,
+    @SerializedName("qualityLevel") val qualityLevel: String,
+    @SerializedName("modelVersion") val modelVersion: String?,
+    @SerializedName("customization") val customization: AvatarCustomization?,
+    @SerializedName("consentOnFile") val consentOnFile: Boolean,
+    @SerializedName("previewUrl") val previewUrl: String?,
+    @SerializedName("modelUrl") val modelUrl: String?,
+)
+
+// ============================================
+// Devices (FCM push registration)
+// ============================================
+
+data class DeviceRegistrationRequest(
+    @SerializedName("deviceId") val deviceId: String,
+    @SerializedName("platform") val platform: String,
+    @SerializedName("pushToken") val pushToken: String?,
+    @SerializedName("deviceName") val deviceName: String?,
+    @SerializedName("deviceModel") val deviceModel: String?,
+)
+
+data class DeviceResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("deviceId") val deviceId: String,
+    @SerializedName("platform") val platform: String,
+    @SerializedName("pushToken") val pushToken: String?,
+    @SerializedName("deviceName") val deviceName: String?,
+    @SerializedName("deviceModel") val deviceModel: String?,
+    @SerializedName("lastSeenAt") val lastSeenAt: String?,
 )
 
 data class AvatarJobResponse(

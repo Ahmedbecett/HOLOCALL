@@ -7,10 +7,22 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.holocall.app.presentation.navigation.route.AuthRoutes
 import com.holocall.app.presentation.navigation.route.MainRoutes
+import com.holocall.auth.presentation.login.LoginScreen
+import com.holocall.auth.presentation.register.RegisterScreen
+import com.holocall.calls.presentation.CallsScreen
+import com.holocall.contacts.presentation.ContactsScreen
+import com.holocall.home.presentation.HomeScreen
+import com.holocall.messages.presentation.MessagesScreen
+import com.holocall.profile.presentation.AvatarCreationScreen
+import com.holocall.profile.presentation.AvatarCustomizationScreen
+import com.holocall.profile.presentation.ProfileScreen
+import com.holocall.settings.presentation.SettingsScreen
+import com.holocall.app.presentation.splash.SplashScreen
+import com.holocall.app.presentation.welcome.WelcomeScreen
 
 /**
  * Main navigation host for the HOLOCALL application.
- * Manages navigation between authentication and main app flows.
+ * Manages all navigation between screens.
  */
 @Composable
 fun HolocallNavHost(
@@ -22,52 +34,194 @@ fun HolocallNavHost(
     ) {
         // Authentication flow
         composable(AuthRoutes.Splash.route) {
-            // Splash Screen
+            SplashScreen(
+                onNavigateToWelcome = {
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(AuthRoutes.Splash.route) { inclusive = true }
+                    }
+                },
+                onNavigateToHome = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Splash.route) { inclusive = true }
+                    }
+                },
+                checkSession = {
+                    // TODO: Check saved session via TokenManager
+                    false
+                },
+            )
         }
 
         composable(AuthRoutes.Welcome.route) {
-            // Welcome Screen
+            WelcomeScreen(
+                onLogin = {
+                    navController.navigate(AuthRoutes.Login.route)
+                },
+                onRegister = {
+                    navController.navigate(AuthRoutes.Register.route)
+                },
+            )
         }
 
         composable(AuthRoutes.Register.route) {
-            // Register Screen
+            RegisterScreen(
+                onRegisterSuccess = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
+                    }
+                },
+                onNavigateToLogin = {
+                    navController.popBackStack()
+                },
+            )
         }
 
         composable(AuthRoutes.Login.route) {
-            // Login Screen
+            LoginScreen(
+                onLoginSuccess = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
+                    }
+                },
+                onNavigateToRegister = {
+                    navController.navigate(AuthRoutes.Register.route)
+                },
+                onForgotPassword = {
+                    // TODO: Navigate to forgot password
+                },
+            )
         }
 
         // Main app flow
         composable(MainRoutes.Home.route) {
-            // Home Screen
+            HomeScreen(
+                onNavigateToContacts = {
+                    navController.navigate(MainRoutes.Contacts.route)
+                },
+                onNavigateToCalls = {
+                    navController.navigate(MainRoutes.Calls.route)
+                },
+                onNavigateToMessages = {
+                    navController.navigate(MainRoutes.Messages.route)
+                },
+                onNavigateToProfile = {
+                    navController.navigate(MainRoutes.Profile.route)
+                },
+                onNavigateToSettings = {
+                    navController.navigate(MainRoutes.Settings.route)
+                },
+                onNavigateToAvatarCreation = {
+                    navController.navigate(MainRoutes.AvatarCreation.route)
+                },
+                onStartCall = { contactId ->
+                    // TODO: Navigate to call screen
+                },
+            )
         }
 
         composable(MainRoutes.Contacts.route) {
-            // Contacts Screen
+            ContactsScreen(
+                onStartCall = { contactId ->
+                    // TODO: Start call
+                },
+                onStartChat = { contactId ->
+                    // TODO: Open chat
+                },
+                onAddFriend = {
+                    // TODO: Navigate to search
+                },
+                onFriendRequestClick = {
+                    // TODO: Show friend requests
+                },
+                onContactClick = { contactId ->
+                    // TODO: Show contact details
+                },
+            )
         }
 
         composable(MainRoutes.Calls.route) {
-            // Calls History Screen
+            CallsScreen(
+                onCallContact = { contactId ->
+                    // TODO: Start call
+                },
+            )
         }
 
         composable(MainRoutes.Messages.route) {
-            // Messages List Screen
+            MessagesScreen(
+                onOpenConversation = { conversationId ->
+                    // TODO: Open conversation
+                },
+                onNewMessage = {
+                    // TODO: Navigate to new message
+                },
+            )
         }
 
         composable(MainRoutes.Profile.route) {
-            // Profile Screen
+            ProfileScreen(
+                onEditProfile = {
+                    // TODO: Navigate to edit profile
+                },
+                onNavigateToAvatar = {
+                    navController.navigate(MainRoutes.AvatarCreation.route)
+                },
+                onNavigateToSettings = {
+                    navController.navigate(MainRoutes.Settings.route)
+                },
+                onLogout = {
+                    // TODO: Logout and navigate to welcome
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    }
+                },
+            )
         }
 
         composable(MainRoutes.Settings.route) {
-            // Settings Screen
+            SettingsScreen(
+                onBack = {
+                    navController.popBackStack()
+                },
+                onLogout = {
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    }
+                },
+                onDeleteAccount = {
+                    // TODO: confirm dialog + users/me DELETE, then navigate to Welcome
+                    navController.navigate(AuthRoutes.Welcome.route) {
+                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    }
+                },
+            )
         }
 
+        // Avatar creation flow (photos -> consent -> reconstruction)
         composable(MainRoutes.AvatarCreation.route) {
-            // Avatar Creation Screen
+            AvatarCreationScreen(
+                onBack = {
+                    navController.popBackStack()
+                },
+                onCompleted = {
+                    navController.navigate(MainRoutes.AvatarCustomization.route) {
+                        popUpTo(MainRoutes.AvatarCreation.route) { inclusive = true }
+                    }
+                },
+            )
+        }
+
+        // Clothing / appearance / pose / background selection
+        composable(MainRoutes.AvatarCustomization.route) {
+            AvatarCustomizationScreen(
+                onBack = {
+                    navController.popBackStack()
+                },
+            )
         }
 
         composable(MainRoutes.AvatarPreview.route) {
-            // Avatar Preview Screen
+            // TODO: Avatar 3D preview screen (Unity SurfaceView)
         }
     }
 }

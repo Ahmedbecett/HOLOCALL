@@ -59,6 +59,15 @@ HOLOCALL/
 
 ## 🎯 Key Features
 
+### ✅ Implemented in this release (see documentation/PRODUCT_SPEC.md)
+- **Avatar customization API + UI**: clothing & appearance, standing pose, background scene (`PATCH /avatars/me/customization` + `AvatarCustomizationScreen`).
+- **Incoming-call push end-to-end**: `POST /calls` → `INCOMING_CALL` (DB + FCM via ADC, no JSON key) → full-screen call screen; `MISSED_CALL` on reject/cancel.
+- **Device registration**: `PUT /devices` stores FCM tokens; Android registers automatically on token refresh.
+- **Hard consent gate**: avatar jobs require `consentConfirmed=true`; impersonation reports + real blocking (`POST /reports/users/:id/block`).
+- **Privacy hardening**: GLB/preview signed URLs owner-only; peer avatar is friends-only with `aiGenerated` provenance flag; user lookups strip consent/keys.
+- **Authenticated signaling**: JWT handshake + call-room participation checks on `/signaling`.
+- **Security fixes**: refresh-token rotation without caller-supplied userId; presigned uploads namespaced per user; CI schema sync fixed.
+
 ### 🧑 Digital Human Avatars
 - Photorealistic 3D avatars generated from user photos (with consent)
 - Full facial expressions with blendshapes (smile, blink, surprise, etc.)

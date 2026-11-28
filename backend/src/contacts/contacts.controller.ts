@@ -31,10 +31,7 @@ export class ContactsController {
 
   @Post('requests')
   @ApiOperation({ summary: 'Send friend request' })
-  async sendRequest(
-    @CurrentUser('id') userId: string,
-    @Body() dto: SendFriendRequestDto,
-  ) {
+  async sendRequest(@CurrentUser('id') userId: string, @Body() dto: SendFriendRequestDto) {
     return this.contactsService.sendRequest(userId, dto);
   }
 

@@ -16,6 +16,7 @@ namespace HOLOCALL.AvatarEngine
         [SerializeField] private BodyAnimationController bodyAnimation;
         [SerializeField] private CameraController cameraController;
         [SerializeField] private QualityManager qualityManager;
+        [SerializeField] private CustomizationController customization;
 
         [Header("Settings")]
         [SerializeField] private QualityLevel defaultQuality = QualityLevel.Medium;
@@ -80,6 +81,30 @@ namespace HOLOCALL.AvatarEngine
             bodyAnimation.SetAvatar(avatarData);
             lipSync.SetAvatar(avatarData);
             cameraController.SetupForAvatar(avatarData);
+            if (customization != null)
+            {
+                customization.SetAvatar(avatarData);
+            }
+        }
+
+        /// <summary>
+        /// Apply the peer's customization JSON (Avatar.customization from the
+        /// backend): outfit colors, standing pose, background scene.
+        /// Invalid or missing fields are ignored — never breaks the call.
+        /// </summary>
+        public void ApplyCustomization(string customizationJson)
+        {
+            if (customization == null || currentAvatar == null) return;
+
+            try
+            {
+                var payload = JsonUtility.FromJson<CustomizationController.CustomizationPayload>(customizationJson);
+                customization.ApplyPayload(payload);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[HOLOCALL] Customization apply failed (defaults kept): {e.Message}");
+            }
         }
 
         /// <summary>

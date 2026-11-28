@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   S3Client,
@@ -36,7 +36,7 @@ export class StorageService {
   async generateUploadUrl(
     directory: string,
     contentType: string,
-    maxSize: number,
+    _maxSize: number,
   ): Promise<{ uploadUrl: string; fileKey: string }> {
     const extension = this.getExtensionFromContentType(contentType);
     const fileKey = `${directory}/${uuidv4()}${extension}`;
@@ -66,6 +66,20 @@ export class StorageService {
     return getSignedUrl(this.s3Client, command, {
       expiresIn: expires || this.presignedUrlExpires,
     });
+  }
+
+  /**
+   * Server-side upload of a buffer (used by the default avatar pipeline).
+   */
+  async putObject(fileKey: string, body: Buffer | Uint8Array, contentType: string): Promise<void> {
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: fileKey,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
   }
 
   /**

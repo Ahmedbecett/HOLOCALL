@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+  Logger,
+} from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { SendMessageDto } from './dto/send-message.dto';
 import { CreateConversationDto } from './dto/create-conversation.dto';
@@ -45,11 +51,13 @@ export class MessagesService {
         id: conv.id,
         conversationType: conv.conversationType,
         otherUser: otherMember?.user || null,
-        lastMessage: lastMessage ? {
-          id: lastMessage.id,
-          messageType: lastMessage.messageType,
-          createdAt: lastMessage.createdAt,
-        } : null,
+        lastMessage: lastMessage
+          ? {
+              id: lastMessage.id,
+              messageType: lastMessage.messageType,
+              createdAt: lastMessage.createdAt,
+            }
+          : null,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
       };
@@ -96,10 +104,7 @@ export class MessagesService {
       data: {
         conversationType: 'DIRECT',
         members: {
-          create: [
-            { userId },
-            { userId: dto.otherUserId },
-          ],
+          create: [{ userId }, { userId: dto.otherUserId }],
         },
       },
     });

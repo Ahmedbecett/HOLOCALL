@@ -2,6 +2,23 @@
 
 The repository-root `render.yaml` defines a Docker web service with `rootDir: backend`, a Docker context of `.`, and `/api/v1/health` as the health-check path. It declares secret values with `sync: false`; enter them in Render's dashboard, not in Git.
 
+## What changed in this release (deploy order matters)
+
+1. **Apply one additive SQL change to Neon BEFORE deploying this build**:
+   `psql "$DATABASE_URL" -f backend/prisma/sql/0001_avatar_customization.sql`
+   (adds `avatars.customization JSONB DEFAULT '{}'` — idempotent, instant, zero downtime).
+2. FCM push now runs through `firebase-admin` with Application Default Credentials.
+   On Render (no ADC) delivery is skipped silently; on Cloud Run with the
+   `holocall-runtime` identity it works without any JSON key.
+3. New endpoints: `PUT /devices`, `GET /devices/me`, `DELETE /devices/:deviceId`,
+   `PATCH /avatars/me/customization`, `GET /users/:id/avatar`.
+4. `POST /auth/refresh` now REQUIRES the refresh token itself (the old
+   caller-provided `userId` path was removed — it was an account-takeover hole).
+   Clients must send `{ "refreshToken": "..." }`.
+5. `/signaling` sockets now require a valid access token in the handshake
+   (`socket.io` `auth: { token: "<accessToken>" }`) and rooms are call-ID
+   participation-checked.
+
 ## Before creating the service
 
 1. Create a Neon PostgreSQL database and keep its connection strings private. Do not run `db push` against an existing database.

@@ -31,6 +31,9 @@ class WebRtcManager @Inject constructor(
     private var audioSource: AudioSource? = null
     private var videoSource: VideoSource? = null
     private var cameraEnumerator: CameraEnumerator? = null
+    private var videoCapturer: VideoCapturer? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var eglBase: EglBase? = null
 
     private var isMuted = false
     private var isCameraEnabled = true
@@ -45,14 +48,22 @@ class WebRtcManager @Inject constructor(
 
     private var listener: Listener? = null
 
+    companion object {
+        @Volatile
+        private var globallyInitialized = false
+    }
+
     fun initialize(listener: Listener) {
         this.listener = listener
 
-        val options = PeerConnectionFactory.InitializationOptions.builder(context)
-            .setEnableInternalTracer(true)
-            .createInitializationOptions()
-
-        PeerConnectionFactory.initialize(options)
+        // PeerConnectionFactory.initialize must run exactly once per process.
+        if (!globallyInitialized) {
+            val options = PeerConnectionFactory.InitializationOptions.builder(context)
+                .setEnableInternalTracer(true)
+                .createInitializationOptions()
+            PeerConnectionFactory.initialize(options)
+            globallyInitialized = true
+        }
 
         peerConnectionFactory = PeerConnectionFactory.builder()
             .setOptions(PeerConnectionFactory.Options())
@@ -119,20 +130,31 @@ class WebRtcManager @Inject constructor(
         localAudioTrack = factory.createAudioTrack("audio0", audioSource)
         localAudioTrack?.setEnabled(!isMuted)
 
-        // Video
-        cameraEnumerator = Camera2Enumerator(context)
-        val cameraName = cameraEnumerator?.deviceNames?.firstOrNull {
-            cameraEnumerator.isFrontFacing(it)
-        }
+        // Video (front camera when available)
+        val enumerator = Camera2Enumerator(context)
+        cameraEnumerator = enumerator
+        val cameraName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+            ?: enumerator.deviceNames.firstOrNull()
 
         if (cameraName != null) {
-            val surfaceTextureHelper = SurfaceTextureHelper.create("CaptureThread", factory.createVideoCapturer(cameraName).eglContext)
-            val videoCapturer = cameraEnumerator!!.createCapturer(cameraName, null)
-            videoSource = factory.createVideoSource(videoCapturer.isScreencast)
-            videoCapturer.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
-            videoCapturer.startCapture(1280, 720, 30)
-            localVideoTrack = factory.createVideoTrack("video0", videoSource)
-            localVideoTrack?.setEnabled(isCameraEnabled)
+            try {
+                val egl = eglBase ?: EglBase.create().also { eglBase = it }
+                val helper = SurfaceTextureHelper.create("CaptureThread", egl.eglBaseContext)
+                surfaceTextureHelper = helper
+
+                val capturer = enumerator.createCapturer(cameraName, null)
+                videoCapturer = capturer
+
+                videoSource = factory.createVideoSource(capturer.isScreencast)
+                capturer.initialize(helper, context, videoSource?.capturerObserver)
+                capturer.startCapture(1280, 720, 30)
+
+                localVideoTrack = factory.createVideoTrack("video0", videoSource)
+                localVideoTrack?.setEnabled(isCameraEnabled)
+            } catch (t: Throwable) {
+                Timber.e(t, "Failed to start camera capture — continuing audio-only")
+                // The call continues with audio only; the 3D avatar still renders.
+            }
         }
     }
 
@@ -177,13 +199,30 @@ class WebRtcManager @Inject constructor(
     }
 
     fun close() {
+        try {
+            videoCapturer?.stopCapture()
+        } catch (t: Throwable) {
+            Timber.w(t, "stopCapture failed")
+        }
+        videoCapturer?.dispose()
+        videoCapturer = null
+        surfaceTextureHelper?.dispose()
+        surfaceTextureHelper = null
+
         localAudioTrack?.dispose()
         localVideoTrack?.dispose()
         remoteAudioTrack?.dispose()
         remoteVideoTrack?.dispose()
+        audioSource?.dispose()
+        audioSource = null
+        videoSource?.dispose()
+        videoSource = null
         peerConnection?.close()
-        peerConnection?.dispose()
+        peerConnection = null
         peerConnectionFactory?.dispose()
+        peerConnectionFactory = null
+        eglBase?.release()
+        eglBase = null
 
         Timber.d("WebRTC closed")
     }

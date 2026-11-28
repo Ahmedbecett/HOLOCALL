@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import * as fs from 'fs';
+import * as path from 'path';
 import { StorageService } from '../../storage/storage.service';
 
 export interface ReconstructionResult {
@@ -11,9 +13,14 @@ export interface ReconstructionResult {
 
 /**
  * Abstract layer for 3D human reconstruction services.
- * This provider acts as an abstraction so we can switch between
- * different reconstruction services (e.g., custom, third-party APIs)
- * without changing the core logic.
+ *
+ * TODAY (free tier): the `placeholder` provider completes every job with the
+ * bundled default humanoid (backend/assets/default_avatar.glb) so the whole
+ * app works end-to-end at zero cost — calls render a real 3D human.
+ *
+ * LATER (when AI keys are provided): set AVATAR_RECON_PROVIDER=<real> and
+ * implement the three methods below against the chosen API; nothing else in
+ * the pipeline changes (queue, statuses, storage, notifications stay as-is).
  */
 @Injectable()
 export class AvatarReconstructionProvider {
@@ -28,33 +35,21 @@ export class AvatarReconstructionProvider {
    * Upload input photos to the reconstruction service.
    * Returns a provider job ID for tracking.
    */
-  async uploadFiles(
-    inputFileKeys: string[],
-    storageService: StorageService,
-  ): Promise<string> {
+  async uploadFiles(inputFileKeys: string[], _storageService: StorageService): Promise<string> {
     this.logger.log(`Uploading ${inputFileKeys.length} files to ${this.provider}`);
 
-    // TODO: Implement actual provider integration
-    // For now, return a placeholder job ID
-    // In production, this would:
-    // 1. Get signed URLs for each input file
-    // 2. Send them to the reconstruction API
-    // 3. Return the tracking job ID
-
-    const providerJobId = `placeholder-job-${Date.now()}`;
+    // Free tier: nothing to upload anywhere — the photos already live in R2.
+    // Real provider: send the input file URLs to the reconstruction API.
+    const providerJobId = `local-job-${Date.now()}`;
     return providerJobId;
   }
 
   /**
    * Poll the reconstruction service until completion.
    */
-  async processAvatar(providerJobId: string): Promise<ReconstructionResult> {
-    this.logger.log(`Processing avatar with provider job: ${providerJobId}`);
-
-    // TODO: Implement polling/completion check
-    // In production, this would poll the provider's API
-    // until the reconstruction is complete
-
+  async processAvatar(_providerJobId: string): Promise<ReconstructionResult> {
+    // Free tier: the default avatar is applied in downloadResult().
+    // Real provider: poll the API until the reconstructed GLB is ready.
     return {
       modelStorageKey: '',
       previewStorageKey: '',
@@ -64,7 +59,8 @@ export class AvatarReconstructionProvider {
   }
 
   /**
-   * Download the reconstruction result and store it.
+   * Free tier: store the bundled default humanoid (GLB + branded preview)
+   * under the user's keys so every user gets a working avatar instantly.
    */
   async downloadResult(
     result: ReconstructionResult,
@@ -72,12 +68,21 @@ export class AvatarReconstructionProvider {
     previewKey: string,
     storageService: StorageService,
   ): Promise<void> {
-    this.logger.log(`Downloading reconstruction result to ${modelKey}`);
+    const assetsDir = path.join(process.cwd(), 'assets');
+    const glbPath = path.join(assetsDir, 'default_avatar.glb');
+    const previewPath = path.join(assetsDir, 'default_avatar_preview.png');
 
-    // TODO: Implement download from provider and upload to our storage
-    // In production, this would:
-    // 1. Download the GLB model from the provider
-    // 2. Download the preview image
-    // 3. Upload both to our S3-compatible storage
+    const glb = fs.readFileSync(glbPath);
+    const preview = fs.readFileSync(previewPath);
+
+    await storageService.putObject(modelKey, glb, 'model/gltf-binary');
+    await storageService.putObject(previewKey, preview, 'image/png');
+
+    result.modelStorageKey = modelKey;
+    result.previewStorageKey = previewKey;
+    result.modelSize = glb.byteLength;
+    result.previewSize = preview.byteLength;
+
+    this.logger.log(`Default avatar stored: ${modelKey} (${glb.byteLength} bytes) — free tier`);
   }
 }
