@@ -6,12 +6,14 @@ import { AvatarReconstructionProvider } from './providers/avatar-reconstruction.
 import { AvatarReconstructionProcessor } from './processors/avatar-reconstruction.processor';
 import { StorageModule } from '../storage/storage.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { AiModule } from '../ai/ai.module';
 
 @Module({
   imports: [
     BullModule.registerQueue({ name: 'avatar-reconstruction' }),
     StorageModule,
     NotificationsModule,
+    AiModule,
   ],
   controllers: [AvatarsController],
   providers: [AvatarsService, AvatarReconstructionProvider, AvatarReconstructionProcessor],

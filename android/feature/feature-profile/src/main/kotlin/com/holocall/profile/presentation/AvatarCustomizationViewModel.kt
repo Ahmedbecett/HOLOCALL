@@ -7,6 +7,7 @@ import com.holocall.network.data.model.AvatarBackground
 import com.holocall.network.data.model.AvatarCustomization
 import com.holocall.network.data.model.AvatarOutfit
 import com.holocall.network.data.model.AvatarPose
+import com.holocall.network.data.model.CreateCustomizationFromDescriptionRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import com.holocall.network.data.model.UpdateAvatarCustomizationRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -116,6 +117,42 @@ class AvatarCustomizationViewModel @Inject constructor(
         customization.appearance?.let { _appearance.value = it }
         customization.pose?.let { _pose.value = it }
         customization.background?.let { _background.value = it }
+    }
+
+    /**
+     * AI feature: describe your look in words (any language) and the server's
+     * Gemini converts it into a customization profile which is applied here.
+     */
+    fun applyFromDescription(description: String) {
+        val trimmed = description.trim()
+        if (trimmed.length < 3) {
+            _state.value = AvatarCustomizationState.Error("Describe your look in a few words first")
+            return
+        }
+
+        _state.value = AvatarCustomizationState.Loading
+        viewModelScope.launch {
+            try {
+                val response = apiClient.applyCustomizationFromDescription(
+                    CreateCustomizationFromDescriptionRequest(description = trimmed),
+                )
+                if (response.isSuccessful) {
+                    response.body()?.customization?.let { customization ->
+                        apply(customization)
+                        _state.value = AvatarCustomizationState.Ready
+                    } ?: run {
+                        _state.value = AvatarCustomizationState.Error("Empty AI response")
+                    }
+                } else if (response.code() == 503) {
+                    _state.value = AvatarCustomizationState.Error("AI features are not enabled on this server")
+                } else {
+                    _state.value = AvatarCustomizationState.Error("AI failed to apply (${response.code()}) — try manual options below")
+                }
+            } catch (t: Throwable) {
+                Timber.w(t, "applyFromDescription failed")
+                _state.value = AvatarCustomizationState.Error("Network error — try manual options below")
+            }
+        }
     }
 
     private fun save() {

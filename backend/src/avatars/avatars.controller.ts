@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AvatarsService } from './avatars.service';
 import { CreateAvatarJobDto } from './dto/create-avatar-job.dto';
 import { UpdateAvatarCustomizationDto } from './dto/update-avatar-customization.dto';
+import { CustomizationFromDescriptionDto } from './dto/customization-from-description.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 
@@ -70,6 +71,20 @@ export class AvatarsController {
     @Body() dto: UpdateAvatarCustomizationDto,
   ) {
     return this.avatarsService.updateCustomization(userId, dto);
+  }
+
+  @Post('me/customization/from-description')
+  @ApiOperation({
+    summary: 'AI: describe your look in words -> applied customization',
+    description:
+      'Gemini converts a free-text description (any language) into a whitelist-locked ' +
+      'customization profile and applies it. 503 when the server has no GEMINI_API_KEY.',
+  })
+  async customizationFromDescription(
+    @CurrentUser('id') userId: string,
+    @Body() dto: CustomizationFromDescriptionDto,
+  ) {
+    return this.avatarsService.applyCustomizationFromDescription(userId, dto.description);
   }
 
   @Patch('me/quality')

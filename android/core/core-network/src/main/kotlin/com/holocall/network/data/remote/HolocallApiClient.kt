@@ -103,6 +103,11 @@ interface HolocallApiClient {
         @Body request: UpdateAvatarCustomizationRequest,
     ): Response<AvatarCustomizationResponse>
 
+    @POST("avatars/me/customization/from-description")
+    suspend fun applyCustomizationFromDescription(
+        @Body request: CreateCustomizationFromDescriptionRequest,
+    ): Response<AvatarCustomizationResponse>
+
     @DELETE("avatars/me")
     suspend fun deleteAvatar(): Response<Unit>
 

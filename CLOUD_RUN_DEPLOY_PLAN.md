@@ -105,6 +105,8 @@ gcloud projects get-iam-policy holocall-d288b \
 | `CORS_ORIGINS` | أثناء الانتقال: أصول العملاء **+ أي أصل تجريبي** مفصولة بفواصل | لا |
 | `STUN_SERVER` / `TURN_SERVER_URL` / `TURN_USERNAME` / `TURN_PASSWORD` | كما في Render | نعم |
 | `AVATAR_RECON_PROVIDER` | `placeholder` | لا |
+| `GEMINI_API_KEY` | مفتاح Google AI Studio (اختياري: تحليل المظهر + وصف مظهرك بالكلام) | لا — بدونها يعمل التطبيق كالمعتاد |
+| `GEMINI_MODEL` | `gemini-2.0-flash` (افتراضي) | لا |
 | `PORT` | **لا تُمرَّر** — Cloud Run يضبطها (8080) تلقائياً | — |
 | `FCM_*` | **تُحذف نهائياً** — تستبدلها ADC | — |
 

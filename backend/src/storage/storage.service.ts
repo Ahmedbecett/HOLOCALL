@@ -91,6 +91,23 @@ export class StorageService {
   }
 
   /**
+   * Read an object back (server-side reads, e.g. AI analysis of uploaded
+   * photos). Not exposed through the public API — clients keep using the
+   * presigned upload/download URLs.
+   */
+  async getObject(fileKey: string): Promise<{ body: Buffer; contentType?: string }> {
+    const response = await this.s3Client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: fileKey }),
+    );
+
+    const bytes = response.Body
+      ? Buffer.from(await (response.Body as { transformToByteArray?: () => Promise<Uint8Array> }).transformToByteArray!())
+      : Buffer.alloc(0);
+
+    return { body: bytes, contentType: response.ContentType };
+  }
+
+  /**
    * Delete a file from storage.
    */
   async deleteFile(fileKey: string): Promise<void> {
