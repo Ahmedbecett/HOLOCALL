@@ -4,6 +4,8 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  ServiceUnavailableException,
+  BadGatewayException,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
@@ -11,6 +13,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { GeminiService } from '../ai/gemini.service';
 import { CreateAvatarJobDto } from './dto/create-avatar-job.dto';
 import { UpdateAvatarCustomizationDto } from './dto/update-avatar-customization.dto';
 
@@ -22,6 +25,7 @@ export class AvatarsService {
     private readonly prisma: PrismaService,
     private readonly storageService: StorageService,
     private readonly configService: ConfigService,
+    private readonly geminiService: GeminiService,
     @InjectQueue('avatar-reconstruction') private readonly avatarQueue: Queue,
   ) {}
 
@@ -244,6 +248,29 @@ export class AvatarsService {
     });
 
     return { customization: updated.customization };
+  }
+
+  /**
+   * AI feature: the user describes their look in words (any language) and
+   * Gemini turns it into a whitelist-locked customization profile which is
+   * applied through the same merge path as PATCH customization.
+   */
+  async applyCustomizationFromDescription(userId: string, description: string) {
+    if (!this.geminiService.isConfigured) {
+      throw new ServiceUnavailableException(
+        'AI features are not configured on this server (GEMINI_API_KEY missing)',
+      );
+    }
+
+    const profile = await this.geminiService.customizationFromDescription(description);
+    if (!profile) {
+      throw new BadGatewayException(
+        'AI analysis failed — try again in a moment, or set the customization manually',
+      );
+    }
+
+    // profile has exactly the four updateCustomization sections (each partial).
+    return this.updateCustomization(userId, profile as UpdateAvatarCustomizationDto);
   }
 
   async deleteAvatar(userId: string) {

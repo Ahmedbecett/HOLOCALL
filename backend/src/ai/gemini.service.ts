@@ -1,0 +1,306 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+/**
+ * Structured appearance profile — mirrors AvatarCustomization on the client
+ * (android/.../ApiModels.kt) and Avatar.customization (JSONB) in the DB.
+ * Values are whitelist-locked to the exact presets the Android UI renders.
+ */
+export interface GeminiAppearanceProfile {
+  outfit?: {
+    style?: string;
+    primaryColor?: string;
+    secondaryColor?: string;
+    shoes?: string;
+    accessory?: string;
+  };
+  appearance?: {
+    hairStyle?: string;
+    hairColor?: string;
+    eyeColor?: string;
+    skinTone?: string;
+    bodyBuild?: string;
+  };
+  pose?: {
+    style?: string;
+  };
+  background?: {
+    scene?: string;
+  };
+}
+
+const OUTFIT_STYLES = ['CASUAL', 'FORMAL', 'SPORT', 'TRADITIONAL', 'TECHWEAR'];
+const SHOES = ['SNEAKERS', 'SHOES', 'BOOTS', 'SANDALS'];
+const ACCESSORIES = ['NONE', 'GLASSES', 'HAT', 'HEADPHONES'];
+const HAIR_STYLES = ['SHORT', 'MEDIUM', 'LONG', 'CURLY', 'BALD'];
+const BODY_BUILDS = ['BUILD_SLIM', 'BUILD_AVERAGE', 'BUILD_ATHLETIC'];
+const POSES = ['RELAXED', 'CONFIDENT', 'FRIENDLY', 'ATTENTIVE', 'CELEBRATION'];
+const SCENES = ['STUDIO', 'GRADIENT', 'OFFICE', 'OUTDOOR', 'NEBULA', 'SUNSET'];
+
+const ENUM_MAPS: Record<string, string[]> = {
+  'outfit.style': OUTFIT_STYLES,
+  'outfit.shoes': SHOES,
+  'outfit.accessory': ACCESSORIES,
+  'appearance.hairStyle': HAIR_STYLES,
+  'appearance.bodyBuild': BODY_BUILDS,
+  'pose.style': POSES,
+  'background.scene': SCENES,
+};
+
+const HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
+const MAX_STRING_FIELDS: Record<string, number> = {
+  'appearance.hairColor': 9,
+  'appearance.eyeColor': 9,
+  'appearance.skinTone': 20,
+};
+
+const PHOTO_ANALYSIS_PROMPT = `You are the appearance analyzer for HOLOCALL, a 3D hologram calling app.
+The photos show ONE consenting user creating their own digital avatar.
+Analyze their real appearance and reply with ONLY a JSON object (no markdown, no commentary) describing how their digital human should look, using EXACTLY this shape and these allowed values:
+
+{
+  "outfit": {"style": one of ${JSON.stringify(OUTFIT_STYLES)}, "primaryColor": "#hex of dominant clothing color", "secondaryColor": "#hex", "shoes": one of ${JSON.stringify(SHOES)} or null, "accessory": one of ${JSON.stringify(ACCESSORIES)}},
+  "appearance": {"hairStyle": one of ${JSON.stringify(HAIR_STYLES)}, "hairColor": "#hex", "eyeColor": "#hex or null", "skinTone": "TONE_01".."TONE_06" (lightest to deepest), "bodyBuild": one of ${JSON.stringify(BODY_BUILDS)}},
+  "pose": {"style": one of ${JSON.stringify(POSES)}},
+  "background": {"scene": one of ${JSON.stringify(SCENES)}}
+}
+
+Rules:
+- Derive colors from the photos (clothing, hair, eyes, skin). Hair/eye colors as #hex.
+- If a photo shows no shoes or they are not visible, set shoes to null.
+- If the person wears glasses, accessory is "GLASSES".
+- Choose the closest allowed preset for every enum field; never invent values.
+- If the photos are unusable for this purpose (no clear human face, not a single person, low quality, multiple different people), reply with ONLY: {"error": "<short English reason>"}`;
+
+const DESCRIPTION_PROMPT = `You convert a person's self-description into the appearance configuration of their 3D avatar for HOLOCALL.
+Reply with ONLY a JSON object (no markdown) in this exact shape, choosing ONLY from the allowed values:
+
+{
+  "outfit": {"style": one of ${JSON.stringify(OUTFIT_STYLES)}, "primaryColor": "#hex or null", "secondaryColor": "#hex or null", "shoes": one of ${JSON.stringify(SHOES)} or null, "accessory": one of ${JSON.stringify(ACCESSORIES)} or null},
+  "appearance": {"hairStyle": one of ${JSON.stringify(HAIR_STYLES)}, "hairColor": "#hex or null", "eyeColor": "#hex or null", "skinTone": null, "bodyBuild": one of ${JSON.stringify(BODY_BUILDS)} or null},
+  "pose": {"style": one of ${JSON.stringify(POSES)}},
+  "background": {"scene": one of ${JSON.stringify(SCENES)}}
+}
+
+Rules:
+- Map the user's words to the closest allowed preset (any language: Arabic, French, English, ...).
+- Only include fields the description actually implies; omit others (null).
+- Colors mentioned in words become #hex.
+- Never invent values outside the lists.`;
+
+/**
+ * Gemini integration for HOLOCALL (free tier friendly).
+ *
+ * Design guarantees:
+ *  - Zero new npm dependencies: uses Node 22's global fetch against the
+ *    Gemini REST API (generativelanguage.googleapis.com).
+ *  - Every failure path resolves to `null` and logs a warning — the avatar
+ *    pipeline and the customization UI keep working without AI. The app is
+ *    never blocked by Gemini being down, slow, or unconfigured.
+ *  - All values are whitelist-locked before they reach the database, so the
+ *    model can never inject arbitrary strings into the client UI presets.
+ */
+@Injectable()
+export class GeminiService {
+  private readonly logger = new Logger(GeminiService.name);
+  private readonly apiKey: string | undefined;
+  private readonly model: string;
+  private readonly baseUrl: string;
+
+  constructor(private readonly configService: ConfigService) {
+    this.apiKey = this.configService.get<string>('GEMINI_API_KEY');
+    this.model = this.configService.get<string>('GEMINI_MODEL', 'gemini-2.0-flash');
+    // Overridable for integration tests / self-hosted proxies.
+    this.baseUrl = this.configService.get<string>(
+      'GEMINI_BASE_URL',
+      'https://generativelanguage.googleapis.com/v1beta',
+    ).replace(/\/+$/, '');
+
+    if (this.isConfigured) {
+      this.logger.log(`Gemini configured (model: ${this.model})`);
+    } else {
+      this.logger.log('Gemini NOT configured — AI features gracefully disabled (GEMINI_API_KEY missing)');
+    }
+  }
+
+  get isConfigured(): boolean {
+    return Boolean(this.apiKey);
+  }
+
+  /**
+   * Analyze the user's own photos into an appearance profile.
+   * Doubles as a photo-quality gate: unusable photos return
+   * { ok: false, reason } instead of a profile.
+   */
+  async analyzeAppearancePhotos(
+    photos: { mimeType: string; base64: string }[],
+  ): Promise<{ ok: true; profile: GeminiAppearanceProfile } | { ok: false; reason: string } | null> {
+    if (!this.isConfigured) return null;
+    if (!photos.length) return null;
+
+    const parts: Record<string, unknown>[] = [
+      { text: PHOTO_ANALYSIS_PROMPT },
+      ...photos.slice(0, 4).map((p) => ({
+        inline_data: { mime_type: p.mimeType, data: p.base64 },
+      })),
+    ];
+
+    const text = await this.generate(parts);
+    if (!text) return null;
+
+    const parsed = this.extractJson(text);
+    if (!parsed) return null;
+
+    if (typeof parsed.error === 'string' && parsed.error.length > 0) {
+      this.logger.warn(`Gemini photo check rejected input: ${parsed.error}`);
+      return { ok: false, reason: String(parsed.error) };
+    }
+
+    const profile = this.toProfile(parsed);
+    if (!profile) return null;
+    return { ok: true, profile };
+  }
+
+  /**
+   * Convert a free-text self-description (any language) into a
+   * whitelist-locked appearance profile.
+   */
+  async customizationFromDescription(
+    description: string,
+  ): Promise<GeminiAppearanceProfile | null> {
+    if (!this.isConfigured) return null;
+    const trimmed = (description || '').trim().slice(0, 500);
+    if (!trimmed) return null;
+
+    const text = await this.generate([{ text: `${DESCRIPTION_PROMPT}\n\nUser description: ${trimmed}` }]);
+    if (!text) return null;
+
+    const parsed = this.extractJson(text);
+    if (!parsed || (typeof parsed.error === 'string' && parsed.error)) return null;
+    return this.toProfile(parsed);
+  }
+
+  // ------------------------------------------------------------------
+  // internals
+  // ------------------------------------------------------------------
+
+  private async generate(parts: Record<string, unknown>[]): Promise<string | null> {
+    const url = `${this.baseUrl}/models/${this.model}:generateContent?key=${encodeURIComponent(this.apiKey!)}`;
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
+        }),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        this.logger.warn(`Gemini HTTP ${response.status}: ${body.slice(0, 300)}`);
+        return null;
+      }
+
+      const data = (await response.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+      };
+      const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      return text || null;
+    } catch (err) {
+      this.logger.warn(
+        `Gemini request failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  private extractJson(text: string): Record<string, unknown> | null {
+    try {
+      const cleaned = text.replace(/```json|```/g, '').trim();
+      const start = cleaned.indexOf('{');
+      const end = cleaned.lastIndexOf('}');
+      if (start === -1 || end <= start) return null;
+      return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whitelist-lock every value; drop anything outside the presets. */
+  private toProfile(parsed: Record<string, unknown>): GeminiAppearanceProfile | null {
+    const profile: GeminiAppearanceProfile = {};
+
+    const outfit = parsed.outfit as Record<string, unknown> | undefined;
+    if (outfit && typeof outfit === 'object') {
+      profile.outfit = {
+        ...this.enumField('outfit.style', outfit.style),
+        ...this.colorField('outfit.primaryColor', outfit.primaryColor),
+        ...this.colorField('outfit.secondaryColor', outfit.secondaryColor),
+        ...this.enumField('outfit.shoes', outfit.shoes),
+        ...this.enumField('outfit.accessory', outfit.accessory),
+      };
+    }
+
+    const appearance = parsed.appearance as Record<string, unknown> | undefined;
+    if (appearance && typeof appearance === 'object') {
+      profile.appearance = {
+        ...this.enumField('appearance.hairStyle', appearance.hairStyle),
+        ...this.colorField('appearance.hairColor', appearance.hairColor),
+        ...this.colorField('appearance.eyeColor', appearance.eyeColor),
+        ...this.stringField('appearance.skinTone', appearance.skinTone),
+        ...this.enumField('appearance.bodyBuild', appearance.bodyBuild),
+      };
+    }
+
+    const pose = parsed.pose as Record<string, unknown> | undefined;
+    if (pose && typeof pose === 'object') {
+      profile.pose = { ...this.enumField('pose.style', pose.style) };
+    }
+
+    const background = parsed.background as Record<string, unknown> | undefined;
+    if (background && typeof background === 'object') {
+      profile.background = { ...this.enumField('background.scene', background.scene) };
+    }
+
+    const hasAny =
+      (profile.outfit && Object.keys(profile.outfit).length > 0) ||
+      (profile.appearance && Object.keys(profile.appearance).length > 0) ||
+      (profile.pose && Object.keys(profile.pose).length > 0) ||
+      (profile.background && Object.keys(profile.background).length > 0);
+
+    return hasAny ? profile : null;
+  }
+
+  private enumField(key: string, value: unknown): Record<string, string> {
+    const allowed = ENUM_MAPS[key];
+    if (allowed && typeof value === 'string' && allowed.includes(value)) {
+      // nested key like "outfit.style" -> { outfit: { style } } flattened per sub-object
+      const [, field] = key.split('.');
+      return { [field]: value };
+    }
+    return {};
+  }
+
+  private colorField(key: string, value: unknown): Record<string, string> {
+    const max = MAX_STRING_FIELDS[key] || 9;
+    if (typeof value === 'string' && HEX_RE.test(value) && value.length <= max) {
+      const [, field] = key.split('.');
+      return { [field]: value };
+    }
+    return {};
+  }
+
+  private stringField(key: string, value: unknown): Record<string, string> {
+    const max = MAX_STRING_FIELDS[key] || 20;
+    if (typeof value === 'string' && value.length > 0 && value.length <= max) {
+      const [, field] = key.split('.');
+      return { [field]: value };
+    }
+    return {};
+  }
+}

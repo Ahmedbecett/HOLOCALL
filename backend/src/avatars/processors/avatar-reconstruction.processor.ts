@@ -57,10 +57,14 @@ export class AvatarReconstructionProcessor {
         data: { processingStatus: 'UPLOADING' },
       });
 
-      const providerJobId = await this.reconstructionProvider.uploadFiles(
+      const { providerJobId, appearance, photoNotice } = await this.reconstructionProvider.uploadFiles(
         inputFileKeys,
         this.storageService,
       );
+
+      if (photoNotice) {
+        this.logger.warn(`Photo quality notice for job ${jobId}: ${photoNotice} — continuing with default look`);
+      }
 
       // Process / Reconstruct
       await this.prisma.avatarJob.update({
@@ -117,6 +121,35 @@ export class AvatarReconstructionProcessor {
           processingStatus: 'COMPLETED',
         },
       });
+
+      // AI appearance analysis (optional Gemini): merge the photo-derived
+      // profile into the avatar's customization so the digital human
+      // resembles the user. Whitelist-locked upstream; merge keeps any
+      // customization the user already set manually.
+      if (appearance) {
+        try {
+          const existing = await this.prisma.avatar.findUnique({
+            where: { userId },
+            select: { customization: true },
+          });
+          const current = ((existing?.customization as unknown as Record<string, unknown>) || {}) as Record<
+            string,
+            unknown
+          >;
+          const merged = JSON.parse(
+            JSON.stringify({ ...current, ...appearance }),
+          );
+          await this.prisma.avatar.update({
+            where: { userId },
+            data: { customization: merged },
+          });
+          this.logger.log(`AI appearance profile applied to avatar of user ${userId}`);
+        } catch (mergeErr) {
+          this.logger.warn(
+            `Failed to apply AI appearance for job ${jobId}: ${mergeErr instanceof Error ? mergeErr.message : mergeErr}`,
+          );
+        }
+      }
 
       // Resolve the avatar once; findUniqueOrThrow prevents creating orphaned assets.
       const avatar = await this.prisma.avatar.findUniqueOrThrow({

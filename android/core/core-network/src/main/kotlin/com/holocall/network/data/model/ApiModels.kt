@@ -221,6 +221,11 @@ data class AvatarCustomizationResponse(
     @SerializedName("customization") val customization: AvatarCustomization,
 )
 
+// AI: free-text look description -> applied customization (POST avatars/me/customization/from-description)
+data class CreateCustomizationFromDescriptionRequest(
+    @SerializedName("description") val description: String,
+)
+
 // ============================================
 // Peer avatar (call screen rendering)
 // ============================================

@@ -43,6 +43,12 @@ export const validationSchema = Joi.object({
   AVATAR_RECON_API_KEY: Joi.string().optional(),
   AVATAR_RECON_API_URL: Joi.string().optional(),
 
+  // Gemini (optional AI layer): without a key the app behaves identically —
+  // appearance analysis and description-to-customization are disabled.
+  GEMINI_API_KEY: Joi.string().optional(),
+  GEMINI_MODEL: Joi.string().optional(),
+  GEMINI_BASE_URL: Joi.string().optional(),
+
   // Email
   SMTP_HOST: Joi.string().optional(),
   SMTP_PORT: Joi.number().default(587),

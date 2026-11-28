@@ -25,6 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -34,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +63,9 @@ fun AvatarCustomizationScreen(
     val appearance by viewModel.appearance.collectAsState()
     val pose by viewModel.pose.collectAsState()
     val background by viewModel.background.collectAsState()
+
+    // AI look-description input ("Describe Your Look" card).
+    var lookDescription by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -96,6 +101,45 @@ fun AvatarCustomizationScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
             }
+
+            // AI: describe your look in words (any language) — Gemini turns it
+            // into outfit/appearance/pose/background presets automatically.
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Describe Your Look (AI)", style = MaterialTheme.typography.titleMedium, color = HolocallColors.PrimaryBlue)
+                    Text(
+                        "مثال: شعري أسود مجعد وألبس جاكيت جلد أسود",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HolocallColors.TextSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = lookDescription,
+                        onValueChange = { lookDescription = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Describe your hair, clothing, style...", color = HolocallColors.TextSecondary) },
+                        minLines = 2,
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    HolocallPrimaryButton(
+                        text = "Apply with AI",
+                        onClick = { viewModel.applyFromDescription(lookDescription) },
+                        enabled = lookDescription.trim().length >= 3 && state !is AvatarCustomizationState.Loading,
+                        isLoading = state is AvatarCustomizationState.Loading,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             CustomizationSection(
                 title = "Clothing",
