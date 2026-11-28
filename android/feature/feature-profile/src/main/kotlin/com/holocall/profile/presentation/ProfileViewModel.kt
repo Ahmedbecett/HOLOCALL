@@ -30,7 +30,7 @@ class ProfileViewModel @Inject constructor(
 
             when (val result = safeApiCall { apiClient.getMe() }) {
                 is Result.Success -> {
-                    val user = result.data.data
+                    val user = result.data.body()
                     if (user != null) {
                         _profileState.value = ProfileState.Success(
                             ProfileData(

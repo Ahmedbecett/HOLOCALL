@@ -28,8 +28,9 @@ class AvatarViewModel @Inject constructor(
             _avatarState.value = AvatarUiState.Loading
             when (val result = safeApiCall { apiClient.getMyAvatar() }) {
                 is Result.Success -> {
-                    if (result.data.data != null) {
-                        _avatarState.value = AvatarUiState.Loaded(result.data.data)
+                    val avatar = result.data.body()
+                    if (avatar != null) {
+                        _avatarState.value = AvatarUiState.Loaded(avatar)
                     } else {
                         _avatarState.value = AvatarUiState.Empty
                     }
@@ -57,7 +58,7 @@ class AvatarViewModel @Inject constructor(
 
             when (val result = safeApiCall { apiClient.createAvatarJob(request) }) {
                 is Result.Success -> {
-                    val job = result.data.data
+                    val job = result.data.body()
                     if (job != null) {
                         _creationState.value = AvatarCreationState.JobCreated(job.id)
                         pollJobStatus(job.id)
@@ -78,7 +79,7 @@ class AvatarViewModel @Inject constructor(
         while (true) {
             when (val result = safeApiCall { apiClient.getAvatarJobStatus(jobId) }) {
                 is Result.Success -> {
-                    val job = result.data.data
+                    val job = result.data.body()
                     if (job != null) {
                         _creationState.value = AvatarCreationState.Processing(
                             "Status: ${job.jobStatus}"

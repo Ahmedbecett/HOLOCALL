@@ -2,7 +2,6 @@ package com.holocall.calls.presentation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,22 +12,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.holocall.calls.data.ActiveCallData
+import com.holocall.avatar.HologramAvatar
+import com.holocall.avatar.HologramLoadState
+import com.holocall.avatar.ViewMode
 import com.holocall.design.theme.HolocallColors
 
 /**
- * Active Call Screen - The core 3D holographic call experience.
+ * Active Call Screen — the holographic call experience.
  *
- * Shows the caller's 3D digital avatar in the center of the screen.
- * User can change camera angle, view mode, background, and access
- * call controls.
+ * The whole screen is the hologram stage: a full-screen GL scene renders the
+ * peer's avatar as a glowing hologram standing on a projection base inside a
+ * light cone, over a nebula gradient. Drag to orbit, pinch to zoom, tap to
+ * toggle the call controls.
  *
- * Key principle: If 3D avatar fails to load, the call continues
- * with audio only - never show a broken experience.
+ * Key principle: if the peer's avatar GLB cannot be loaded, the hologram
+ * falls back to the procedural humanoid — the call NEVER shows a broken or
+ * blank experience.
  */
 @Composable
 fun ActiveCallScreen(
@@ -48,94 +50,57 @@ fun ActiveCallScreen(
     var isSpeakerOn by remember { mutableStateOf(true) }
     var isCameraOn by remember { mutableStateOf(true) }
     var callDuration by remember { mutableStateOf(0L) }
-    var viewMode by remember { mutableStateOf("Half Body") }
+    var viewMode by remember { mutableStateOf(ViewMode.HALF_BODY) }
+    var backgroundStyle by remember { mutableStateOf(0) }
+    var holoState by remember { mutableStateOf(HologramLoadState.LOADING) }
 
-    // Call timer
-    LaunchedEffect(callData) {
+    // Call timer (keyed on callId — callData object is replaced when the
+    // peer's avatar URL arrives and the timer must NOT restart).
+    LaunchedEffect(callData.callId) {
         while (true) {
             kotlinx.coroutines.delay(1000)
             callDuration++
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        HolocallColors.PrimaryBackground,
-                        HolocallColors.SecondaryBackground,
-                        HolocallColors.PrimaryBackground,
-                    ),
-                ),
-            )
-            .pointerInput(Unit) {
-                detectTapGestures {
-                    showControls = !showControls
-                }
-            },
-    ) {
-        // 3D Avatar Area (center of screen)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 120.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            // Ambient glow effect
-            Box(
-                modifier = Modifier
-                    .size(350.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                HolocallColors.PrimaryBlue.copy(alpha = 0.15f),
-                                HolocallColors.PrimaryPurple.copy(alpha = 0.08f),
-                                HolocallColors.PrimaryBackground,
-                            ),
-                        ),
-                    ),
-            )
+    Box(modifier = Modifier.fillMaxSize()) {
+        // ============================================================
+        // Hologram stage (full-screen GL scene, bottom layer)
+        // ============================================================
+        HologramAvatar(
+            modelUrl = callData.remoteAvatarUrl,
+            speaking = false,
+            viewMode = viewMode,
+            backgroundStyle = backgroundStyle,
+            modifier = Modifier.fillMaxSize(),
+            onSingleTap = { showControls = !showControls },
+            onLoadState = { holoState = it },
+        )
 
-            // Avatar display area
-            // In production, this would be replaced with:
-            // - Unity view (Unity as a Library)
-            // - Or 3D model viewer with GLB rendering
-            Card(
-                modifier = Modifier.size(250.dp),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = HolocallColors.SurfaceCard.copy(alpha = 0.5f),
-                ),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Default.Person,
-                            contentDescription = "3D Avatar",
-                            modifier = Modifier.size(100.dp),
-                            tint = HolocallColors.PrimaryBlue.copy(alpha = 0.4f),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "3D Avatar",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = HolocallColors.TextSecondary,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = viewMode,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = HolocallColors.TextSecondary.copy(alpha = 0.7f),
-                        )
-                    }
-                }
+        // ============================================================
+        // Floating hologram HUD chips (under the top bar)
+        // ============================================================
+        AnimatedVisibility(
+            visible = showControls,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 132.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HoloChip(text = "HOLO LINK · P2P")
+                HoloChip(
+                    text = when (holoState) {
+                        HologramLoadState.READY -> "AI AVATAR"
+                        HologramLoadState.LOADING -> "SYNCING…"
+                        HologramLoadState.FALLBACK -> "STANDARD HOLO"
+                    },
+                )
             }
         }
 
-        // Top bar: Caller info + HD badge
+        // ============================================================
+        // Top bar: caller info
+        // ============================================================
         AnimatedVisibility(
             visible = showControls,
             modifier = Modifier
@@ -188,7 +153,9 @@ fun ActiveCallScreen(
             }
         }
 
+        // ============================================================
         // Bottom: Call controls
+        // ============================================================
         AnimatedVisibility(
             visible = showControls,
             modifier = Modifier
@@ -219,12 +186,22 @@ fun ActiveCallScreen(
                     ControlButton(
                         icon = Icons.Default.ViewInAr,
                         label = "Angle",
-                        onClick = onChangeAngle,
+                        onClick = {
+                            viewMode = when (viewMode) {
+                                ViewMode.HALF_BODY -> ViewMode.FULL_BODY
+                                ViewMode.FULL_BODY -> ViewMode.HEAD_ONLY
+                                ViewMode.HEAD_ONLY -> ViewMode.HALF_BODY
+                            }
+                            onChangeAngle()
+                        },
                     )
                     ControlButton(
                         icon = Icons.Default.Wallpaper,
                         label = "Background",
-                        onClick = onChangeBackground,
+                        onClick = {
+                            backgroundStyle = (backgroundStyle + 1) % 3
+                            onChangeBackground()
+                        },
                     )
                     ControlButton(
                         icon = Icons.Default.Chat,
@@ -295,6 +272,38 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
             }
+        }
+    }
+}
+
+/** Translucent floating chip used for the hologram HUD. */
+@Composable
+private fun HoloChip(text: String) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = HolocallColors.SurfaceCard.copy(alpha = 0.75f),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            HolocallColors.PrimaryBlue.copy(alpha = 0.45f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(HolocallColors.PrimaryBlue),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = HolocallColors.PrimaryBlue,
+                letterSpacing = 1.2.sp,
+            )
         }
     }
 }

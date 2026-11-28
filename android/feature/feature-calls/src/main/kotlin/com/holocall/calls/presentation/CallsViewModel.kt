@@ -31,7 +31,7 @@ class CallsViewModel @Inject constructor(
 
             when (val result = safeApiCall { apiClient.getCallHistory() }) {
                 is Result.Success -> {
-                    val data = result.data.data
+                    val data = result.data.body()
                     if (data != null) {
                         val calls = data.items.map { call ->
                             val isOutgoing = call.caller.username == "me" // TODO: compare with current user

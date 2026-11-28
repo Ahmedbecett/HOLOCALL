@@ -9,4 +9,10 @@ data class ActiveCallData(
     val callerAvatarModelKey: String?,
     val callerAvatarPreviewKey: String?,
     val startedAt: Long,
+    /**
+     * Signed GLB URL of the peer's avatar (from GET /users/{id}/avatar).
+     * Fetched asynchronously by CallActivity; null until (or unless) it
+     * resolves — the hologram falls back to the procedural humanoid meanwhile.
+     */
+    val remoteAvatarUrl: String? = null,
 )
