@@ -96,12 +96,12 @@ jobs:
         run: |
           if [ -f /tmp/gradle.log ]; then
             sed -n '/What went wrong/,+10p' /tmp/gradle.log | head -12 | while IFS= read -r line; do echo "::error::$line"; done
-            # Re-run ONLY the failed task with the Kotlin compiler in-process
-            # so the real 'e:' error lines print to the console.
             TASK=$(grep -oP "Execution failed for task '\K[^']+" /tmp/gradle.log | head -1 || true)
             if [ -n "$TASK" ]; then
               cd android && ./gradlew "$TASK" -Pkotlin.compiler.execution.strategy=in-process --console=plain > /tmp/re.log 2>&1 || true
-              grep -E "^e: |^w: file" /tmp/re.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+              echo "::error::RERUN of $TASK done ($(wc -l < /tmp/re.log) lines)"
+              grep -iE "error|e: " /tmp/re.log | head -25 | while IFS= read -r line; do echo "::error::$line"; done
+              tail -45 /tmp/re.log | while IFS= read -r line; do echo "::error::$line"; done
             fi
           else
             echo "::error::gradle.log missing — build step never ran"
