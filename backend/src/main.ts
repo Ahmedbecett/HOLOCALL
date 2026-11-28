@@ -2,7 +2,11 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
-import compression from 'compression';
+// `compression` ships a CJS module.exports (the middleware function itself).
+// A default import compiles to `compression_1.default(...)` and crashes at
+// boot ("compression_1.default is not a function") under this tsconfig —
+// namespace import compiles to `require("compression")` directly.
+import * as compression from 'compression';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
