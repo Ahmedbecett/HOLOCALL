@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
+import { Avatar } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -29,11 +30,12 @@ export class UsersService {
     }
 
     // Never expose password hash or internal avatar fields (consent, keys).
-    const { passwordHash, ...safe } = user;
-    if (safe.avatar) {
-      safe.avatar = this.stripPrivateAvatarFields(safe.avatar);
-    }
-    return safe;
+    const { passwordHash, avatar, ...safe } = user;
+    void passwordHash;
+    return {
+      ...safe,
+      avatar: avatar ? this.stripPrivateAvatarFields(avatar) : null,
+    };
   }
 
   async findByUsername(username: string) {
@@ -49,11 +51,12 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const { passwordHash, ...safe } = user;
-    if (safe.avatar) {
-      safe.avatar = this.stripPrivateAvatarFields(safe.avatar);
-    }
-    return safe;
+    const { passwordHash, avatar, ...safe } = user;
+    void passwordHash;
+    return {
+      ...safe,
+      avatar: avatar ? this.stripPrivateAvatarFields(avatar) : null,
+    };
   }
 
   async update(userId: string, updateUserDto: UpdateUserDto) {
@@ -208,7 +211,7 @@ export class UsersService {
     };
   }
 
-  private stripPrivateAvatarFields(avatar: Record<string, any>): Record<string, any> {
+  private stripPrivateAvatarFields(avatar: Avatar): Record<string, unknown> {
     const { modelStorageKey, previewStorageKey, consentVersion, ...publicAvatar } = avatar;
     void modelStorageKey;
     void previewStorageKey;

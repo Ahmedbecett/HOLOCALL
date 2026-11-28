@@ -8,6 +8,7 @@ import {
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { CreateAvatarJobDto } from './dto/create-avatar-job.dto';
@@ -220,9 +221,12 @@ export class AvatarsService {
       throw new NotFoundException('Avatar not found — create an avatar first');
     }
 
-    const current = (avatar.customization as Record<string, any>) || {};
+    const current = ((avatar.customization as unknown as Record<string, unknown>) || {}) as Record<
+      string,
+      unknown
+    >;
 
-    const merged = {
+    const merged: Record<string, unknown> = {
       ...current,
       ...(dto.outfit !== undefined && { outfit: dto.outfit }),
       ...(dto.appearance !== undefined && { appearance: dto.appearance }),
@@ -230,9 +234,13 @@ export class AvatarsService {
       ...(dto.background !== undefined && { background: dto.background }),
     };
 
+    // Class instances lack index signatures, so serialize to a plain JSON
+    // object that satisfies Prisma's InputJsonValue contract.
+    const mergedJson = JSON.parse(JSON.stringify(merged)) as Prisma.InputJsonValue;
+
     const updated = await this.prisma.avatar.update({
       where: { userId },
-      data: { customization: merged },
+      data: { customization: mergedJson },
     });
 
     return { customization: updated.customization };

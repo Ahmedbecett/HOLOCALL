@@ -109,7 +109,7 @@ export class NotificationsService {
       // other types also show a notification drawer entry.
       ...(notification.notificationType === 'INCOMING_CALL'
         ? {}
-        : { title: notification.title, body: notification.body }),
+        : { title: notification.title ?? undefined, body: notification.body ?? undefined }),
       data: {
         type: notification.notificationType,
         notificationId: notification.id,

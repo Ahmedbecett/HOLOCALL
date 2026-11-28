@@ -1,5 +1,6 @@
 # Debian/glibc is compatible with Prisma and the native argon2/sharp dependencies.
-FROM node:20-bookworm-slim AS build
+# Node 22 is required by firebase-admin >= 14.
+FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
@@ -14,7 +15,7 @@ RUN npx prisma generate
 COPY . .
 RUN npm run build
 
-FROM node:20-bookworm-slim AS production
+FROM node:22-bookworm-slim AS production
 ENV NODE_ENV=production
 WORKDIR /app
 
