@@ -11,5 +11,6 @@ sealed class MainRoutes(val route: String) {
     data object Profile : MainRoutes("profile")
     data object Settings : MainRoutes("settings")
     data object AvatarCreation : MainRoutes("avatar_creation")
+    data object AvatarCustomization : MainRoutes("avatar_customization")
     data object AvatarPreview : MainRoutes("avatar_preview")
 }

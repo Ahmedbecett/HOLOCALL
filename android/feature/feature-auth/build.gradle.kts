@@ -38,6 +38,9 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
     implementation(libs.coil.compose)
+    // FCM token retrieval for device registration right after login/signup
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation(libs.timber)
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

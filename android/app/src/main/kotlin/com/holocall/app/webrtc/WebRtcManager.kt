@@ -1,6 +1,7 @@
 package com.holocall.app.webrtc
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import org.webrtc.*
 import timber.log.Timber
 import javax.inject.Inject
@@ -19,7 +20,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class WebRtcManager @Inject constructor(
-    private val context: Context,
+    @ApplicationContext private val context: Context,
 ) {
     private var peerConnectionFactory: PeerConnectionFactory? = null
     private var peerConnection: PeerConnection? = null

@@ -1,28 +1,39 @@
 package com.holocall.app.presentation.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.holocall.app.presentation.call.CallActivity
 import com.holocall.app.presentation.navigation.route.AuthRoutes
 import com.holocall.app.presentation.navigation.route.MainRoutes
+import com.holocall.app.presentation.splash.SplashScreen
+import com.holocall.app.presentation.welcome.WelcomeScreen
 import com.holocall.auth.presentation.login.LoginScreen
+import com.holocall.auth.presentation.login.LoginViewModel
 import com.holocall.auth.presentation.register.RegisterScreen
+import com.holocall.auth.presentation.register.RegisterViewModel
 import com.holocall.calls.presentation.CallsScreen
+import com.holocall.calls.presentation.CallsViewModel
 import com.holocall.contacts.presentation.ContactsScreen
+import com.holocall.contacts.presentation.ContactsViewModel
 import com.holocall.home.presentation.HomeScreen
+import com.holocall.home.presentation.HomeViewModel
 import com.holocall.messages.presentation.MessagesScreen
+import com.holocall.messages.presentation.MessagesViewModel
 import com.holocall.profile.presentation.AvatarCreationScreen
 import com.holocall.profile.presentation.AvatarCustomizationScreen
 import com.holocall.profile.presentation.ProfileScreen
+import com.holocall.profile.presentation.ProfileViewModel
 import com.holocall.settings.presentation.SettingsScreen
-import com.holocall.app.presentation.splash.SplashScreen
-import com.holocall.app.presentation.welcome.WelcomeScreen
+import com.holocall.settings.presentation.SettingsViewModel
 
 /**
  * Main navigation host for the HOLOCALL application.
- * Manages all navigation between screens.
+ * Manages all navigation between screens. Every screen gets its Hilt
+ * ViewModel injected here so the UI is fully API-backed.
  */
 @Composable
 fun HolocallNavHost(
@@ -64,7 +75,9 @@ fun HolocallNavHost(
         }
 
         composable(AuthRoutes.Register.route) {
+            val registerViewModel: RegisterViewModel = hiltViewModel()
             RegisterScreen(
+                viewModel = registerViewModel,
                 onRegisterSuccess = {
                     navController.navigate(MainRoutes.Home.route) {
                         popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
@@ -77,7 +90,9 @@ fun HolocallNavHost(
         }
 
         composable(AuthRoutes.Login.route) {
+            val loginViewModel: LoginViewModel = hiltViewModel()
             LoginScreen(
+                viewModel = loginViewModel,
                 onLoginSuccess = {
                     navController.navigate(MainRoutes.Home.route) {
                         popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
@@ -94,7 +109,9 @@ fun HolocallNavHost(
 
         // Main app flow
         composable(MainRoutes.Home.route) {
+            val homeViewModel: HomeViewModel = hiltViewModel()
             HomeScreen(
+                viewModel = homeViewModel,
                 onNavigateToContacts = {
                     navController.navigate(MainRoutes.Contacts.route)
                 },
@@ -114,15 +131,29 @@ fun HolocallNavHost(
                     navController.navigate(MainRoutes.AvatarCreation.route)
                 },
                 onStartCall = { contactId ->
-                    // TODO: Navigate to call screen
+                    // Create the call on the backend (row + FCM push to the
+                    // receiver), then open the call screen as the caller.
+                    homeViewModel.startCall(contactId) { call ->
+                        navController.context.startActivity(
+                            CallActivity.createIntent(
+                                context = navController.context,
+                                callId = call.callId,
+                                contactId = contactId,
+                                contactName = "",
+                                callType = call.callType,
+                                isCaller = true,
+                            ),
+                        )
+                    }
                 },
             )
         }
 
         composable(MainRoutes.Contacts.route) {
             ContactsScreen(
+                viewModel = hiltViewModel(),
                 onStartCall = { contactId ->
-                    // TODO: Start call
+                    // TODO: start call from contacts (same flow as Home)
                 },
                 onStartChat = { contactId ->
                     // TODO: Open chat
@@ -141,6 +172,7 @@ fun HolocallNavHost(
 
         composable(MainRoutes.Calls.route) {
             CallsScreen(
+                viewModel = hiltViewModel(),
                 onCallContact = { contactId ->
                     // TODO: Start call
                 },
@@ -149,6 +181,7 @@ fun HolocallNavHost(
 
         composable(MainRoutes.Messages.route) {
             MessagesScreen(
+                viewModel = hiltViewModel(),
                 onOpenConversation = { conversationId ->
                     // TODO: Open conversation
                 },
@@ -160,6 +193,7 @@ fun HolocallNavHost(
 
         composable(MainRoutes.Profile.route) {
             ProfileScreen(
+                viewModel = hiltViewModel(),
                 onEditProfile = {
                     // TODO: Navigate to edit profile
                 },
@@ -180,6 +214,7 @@ fun HolocallNavHost(
 
         composable(MainRoutes.Settings.route) {
             SettingsScreen(
+                viewModel = hiltViewModel(),
                 onBack = {
                     navController.popBackStack()
                 },
@@ -200,6 +235,7 @@ fun HolocallNavHost(
         // Avatar creation flow (photos -> consent -> reconstruction)
         composable(MainRoutes.AvatarCreation.route) {
             AvatarCreationScreen(
+                viewModel = hiltViewModel(),
                 onBack = {
                     navController.popBackStack()
                 },

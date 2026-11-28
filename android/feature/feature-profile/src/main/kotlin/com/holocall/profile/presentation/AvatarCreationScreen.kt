@@ -5,6 +5,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +27,7 @@ import com.holocall.design.theme.HolocallPrimaryButton
  * 4. Consent agreement
  * 5. Processing with status tracking
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AvatarCreationScreen(
     onBack: () -> Unit,
@@ -73,7 +77,7 @@ fun AvatarCreationScreen(
         ) {
             // Progress indicator
             LinearProgressIndicator(
-                progress = { (currentStep + 1) / 4f },
+                progress = (currentStep + 1) / 4f,
                 modifier = Modifier.fillMaxWidth(),
                 color = HolocallColors.PrimaryBlue,
                 trackColor = HolocallColors.Divider,
@@ -236,6 +240,7 @@ private fun PhotoCaptureStep() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PhotoSlot(title: String, description: String) {
     Card(

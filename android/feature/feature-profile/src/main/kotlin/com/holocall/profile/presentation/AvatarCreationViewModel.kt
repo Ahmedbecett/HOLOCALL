@@ -3,7 +3,7 @@ package com.holocall.profile.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.holocall.network.data.model.CreateAvatarJobRequest
-import com.holocall.network.data.model.HolocallApiClient
+import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow

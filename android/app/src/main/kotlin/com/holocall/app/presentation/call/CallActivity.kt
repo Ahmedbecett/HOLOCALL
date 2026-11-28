@@ -3,31 +3,55 @@ package com.holocall.app.presentation.call
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.core.content.ContextCompat
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import com.holocall.app.BuildConfig
 import com.holocall.app.service.CallService
+import com.holocall.app.signaling.SignalingClient
+import com.holocall.app.webrtc.WebRtcManager
 import com.holocall.calls.data.ActiveCallData
 import com.holocall.calls.presentation.ActiveCallScreen
 import com.holocall.design.theme.HolocallTheme
+import com.holocall.network.data.local.TokenManager
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.SessionDescription
+import org.webrtc.SdpObserver
 import timber.log.Timber
+import javax.inject.Inject
 
 /**
- * Active Call Activity
+ * Active Call Activity — the live WebRTC call screen.
  *
- * Shows the 3D avatar during an active call.
- * Requires camera and microphone permissions.
- * Starts CallService for foreground execution.
+ * Flow (matches backend/src/signaling/signaling.gateway.ts):
+ *  1. Caller: POST /calls -> CallActivity(isCaller=true, callId)
+ *     Callee: FCM push -> IncomingCallActivity -> accept -> CallActivity(isCaller=false, callId)
+ *  2. Both: connect Socket.IO (/signaling, JWT auth) -> join-room(callId)
+ *  3. Caller waits for peer-ready, then sends an SDP offer.
+ *  4. Callee sets remote offer, sends an answer.
+ *  5. Both exchange trickle ICE candidates; P2P media flows directly.
+ *
+ * The 3D avatar (Unity) renders the remote side; the raw camera/mic feeds
+ * WebRTC while lip-sync drives the hologram.
  */
 @AndroidEntryPoint
 class CallActivity : ComponentActivity() {
@@ -37,6 +61,7 @@ class CallActivity : ComponentActivity() {
         const val EXTRA_CONTACT_ID = "contactId"
         const val EXTRA_CONTACT_NAME = "contactName"
         const val EXTRA_CALL_TYPE = "callType"
+        const val EXTRA_IS_CALLER = "isCaller"
         const val EXTRA_AVATAR_MODEL_KEY = "avatarModelKey"
         const val EXTRA_AVATAR_PREVIEW_KEY = "avatarPreviewKey"
         const val EXTRA_SESSION_ID = "sessionId"
@@ -47,6 +72,7 @@ class CallActivity : ComponentActivity() {
             contactId: String,
             contactName: String,
             callType: String,
+            isCaller: Boolean = false,
         ): Intent {
             return Intent(context, CallActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -54,72 +80,248 @@ class CallActivity : ComponentActivity() {
                 putExtra(EXTRA_CONTACT_ID, contactId)
                 putExtra(EXTRA_CONTACT_NAME, contactName)
                 putExtra(EXTRA_CALL_TYPE, callType)
+                putExtra(EXTRA_IS_CALLER, isCaller)
             }
         }
     }
 
+    @Inject lateinit var webrtcManager: WebRtcManager
+    @Inject lateinit var tokenManager: TokenManager
+
+    private var signalingClient: SignalingClient? = null
     private var isMicOn = true
     private var isSpeakerOn = true
     private var isCameraOn = true
+    private var offerSent = false
+    private var callEstablished = false
 
-    @OptIn(ExperimentalPermissionsApi::class)
+    private val callId: String? get() = intent.getStringExtra(EXTRA_CALL_ID)
+    private val isCaller: Boolean get() = intent.getBooleanExtra(EXTRA_IS_CALLER, false)
+
+    // Tracks media toggle state for the UI (WebRTC tracks updated directly).
+    private val callEndedSignal = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Request permissions
-        val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
-        val microphonePermissionState = rememberPermissionState(Manifest.permission.RECORD_AUDIO)
-
-        if (!cameraPermissionState.status.isGranted || !microphonePermissionState.status.isGranted) {
-            cameraPermissionState.launchPermissionRequest()
-            microphonePermissionState.launchPermissionRequest()
-        }
-
-        // Start call service
+        // Start call service (foreground notification + process priority)
         startCallService()
 
         setContent {
             HolocallTheme {
-                ActiveCallContent(
-                    callData = getCallDataFromIntent(),
-                    onToggleMic = { handleToggleMic() },
-                    onToggleSpeaker = { handleToggleSpeaker() },
-                    onToggleCamera = { handleToggleCamera() },
-                    onSwitchCamera = { /* TODO: Switch front/back camera */ },
-                    onEndCall = { handleEndCall() },
-                    onChangeAngle = { /* TODO: Change camera angle */ },
-                    onChangeBackground = { /* TODO: Change background */ },
-                    onOpenChat = { /* TODO: Open chat overlay */ },
-                )
+                // Permissions are requested from composition (Composable API).
+                val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
+                val microphonePermissionState = rememberPermissionState(Manifest.permission.RECORD_AUDIO)
+
+                LaunchedEffect(Unit) {
+                    if (!cameraPermissionState.status.isGranted) {
+                        cameraPermissionState.launchPermissionRequest()
+                    }
+                    if (!microphonePermissionState.status.isGranted) {
+                        microphonePermissionState.launchPermissionRequest()
+                    }
+                }
+
+                LaunchedEffect(callEndedSignal.value) {
+                    if (callEndedSignal.value) finish()
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    ActiveCallScreen(
+                        callData = getCallDataFromIntent(),
+                        onToggleMic = { handleToggleMic() },
+                        onToggleSpeaker = { handleToggleSpeaker() },
+                        onToggleCamera = { handleToggleCamera() },
+                        onSwitchCamera = { /* TODO: Switch front/back camera */ },
+                        onEndCall = { handleEndCall() },
+                        onChangeAngle = { /* TODO: Change camera angle */ },
+                        onChangeBackground = { /* TODO: Change background */ },
+                        onOpenChat = { /* TODO: Open chat overlay */ },
+                    )
+                }
             }
         }
+
+        // Bring up WebRTC + signaling after the composition is set.
+        lifecycleScope.launch { setupCall() }
     }
 
+    // ============================================================
+    // WebRTC + Signaling
+    // ============================================================
+
+    private suspend fun setupCall() {
+        val id = callId ?: run {
+            Timber.w("CallActivity started without callId")
+            finish()
+            return
+        }
+
+        val accessToken = tokenManager.getAccessToken() ?: run {
+            Timber.w("No access token — cannot join signaling room")
+            finish()
+            return
+        }
+
+        // 1) WebRTC engine (process-wide init is handled inside the manager)
+        webrtcManager.initialize(object : WebRtcManager.Listener {
+            override fun onIceCandidate(candidate: IceCandidate) {
+                signalingClient?.sendIceCandidate(id, candidateToJson(candidate))
+            }
+
+            override fun onTrackAdded(track: MediaStreamTrack) {
+                Timber.d("Remote track added: ${track.kind()}")
+            }
+
+            override fun onConnectionStateChange(state: PeerConnection.PeerConnectionState) {
+                Timber.d("Peer connection state: $state")
+                if (state == PeerConnection.PeerConnectionState.CONNECTED) {
+                    callEstablished = true
+                }
+            }
+
+            override fun onCallEnded() {
+                runOnUiThread { callEndedSignal.value = true }
+            }
+        })
+
+        val stunServer = PeerConnection.IceServer.builder(BuildConfig.STUN_SERVER).createIceServer()
+        val rtcConfig = PeerConnection.RTCConfiguration(listOf(stunServer)).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        }
+        webrtcManager.createPeerConnection(listOf(stunServer), rtcConfig)
+        webrtcManager.createLocalTracks()
+
+        // 2) Signaling
+        val client = SignalingClient(BuildConfig.WS_SIGNALING_URL, accessToken)
+        signalingClient = client
+        client.connect(object : SignalingClient.Listener {
+            override fun onPeerReady(from: String) {
+                Timber.d("Peer ready: $from (isCaller=$isCaller)")
+                // The CALLER initiates the SDP negotiation once both sides sit in the room.
+                if (isCaller && !offerSent) {
+                    offerSent = true
+                    createAndSendOffer(id)
+                }
+            }
+
+            override fun onOffer(type: String, sdp: String, from: String) {
+                // Callee path: set the remote offer, then answer.
+                val remoteSdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
+                webrtcManager.setRemoteDescription(remoteSdp, simpleObserver(
+                    onSetSuccess = { createAndSendAnswer(id) },
+                    onSetFailure = { Timber.w("setRemoteDescription failed: $it") },
+                ))
+            }
+
+            override fun onAnswer(type: String, sdp: String, from: String) {
+                // Caller path: apply the callee's answer.
+                val remoteSdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
+                webrtcManager.setRemoteDescription(remoteSdp, simpleObserver(
+                    onSetSuccess = { Timber.d("Remote answer applied — call establishing") },
+                    onSetFailure = { Timber.w("setRemoteDescription(answer) failed: $it") },
+                ))
+            }
+
+            override fun onIceCandidate(candidate: JSONObject, from: String) {
+                val ice = IceCandidate(
+                    candidate.optString("sdpMid", "0"),
+                    candidate.optInt("sdpMLineIndex", 0),
+                    candidate.optString("candidate"),
+                )
+                webrtcManager.addIceCandidate(ice)
+            }
+
+            override fun onCallEnded(from: String) {
+                runOnUiThread { callEndedSignal.value = true }
+            }
+
+            override fun onAuthError(message: String) {
+                Timber.w("Signaling auth error: $message")
+                runOnUiThread { callEndedSignal.value = true }
+            }
+
+            override fun onDisconnected(reason: String) {
+                Timber.w("Signaling disconnected: $reason")
+            }
+        })
+
+        client.joinRoom(id)
+    }
+
+    private fun createAndSendOffer(id: String) {
+        webrtcManager.createOffer(MediaConstraints(), simpleObserver(
+            onCreateSuccess = { sdp ->
+                webrtcManager.setLocalDescription(sdp, simpleObserver())
+                signalingClient?.sendOffer(id, sdp.type.canonicalForm(), sdp.description)
+                Timber.d("Offer sent")
+            },
+            onCreateFailure = { Timber.w("createOffer failed: $it") },
+        ))
+    }
+
+    private fun createAndSendAnswer(id: String) {
+        webrtcManager.createAnswer(MediaConstraints(), simpleObserver(
+            onCreateSuccess = { sdp ->
+                webrtcManager.setLocalDescription(sdp, simpleObserver())
+                signalingClient?.sendAnswer(id, sdp.type.canonicalForm(), sdp.description)
+                Timber.d("Answer sent")
+            },
+            onCreateFailure = { Timber.w("createAnswer failed: $it") },
+        ))
+    }
+
+    private fun simpleObserver(
+        onCreateSuccess: (SessionDescription) -> Unit = {},
+        onCreateFailure: (String) -> Unit = {},
+        onSetSuccess: () -> Unit = {},
+        onSetFailure: (String) -> Unit = {},
+    ): SdpObserver = object : SdpObserver {
+        override fun onCreateSuccess(sdp: SessionDescription?) {
+            sdp?.let(onCreateSuccess)
+        }
+
+        override fun onSetSuccess() = onSetSuccess()
+
+        override fun onCreateFailure(error: String?) = onCreateFailure(error ?: "create failed")
+
+        override fun onSetFailure(error: String?) = onSetFailure(error ?: "set failed")
+    }
+
+    private fun candidateToJson(candidate: IceCandidate): JSONObject = JSONObject().apply {
+        put("candidate", candidate.sdp)
+        put("sdpMid", candidate.sdpMid ?: "0")
+        put("sdpMLineIndex", candidate.sdpMLineIndex)
+    }
+
+    // ============================================================
+    // UI handlers
+    // ============================================================
+
     private fun startCallService() {
-        val callId = intent.getStringExtra(EXTRA_CALL_ID) ?: return
-        val contactId = intent.getStringExtra(EXTRA_CONTACT_ID) ?: return
+        val id = callId ?: return
+        val contactId = intent.getStringExtra(EXTRA_CONTACT_ID) ?: ""
         val contactName = intent.getStringExtra(EXTRA_CONTACT_NAME) ?: "Unknown"
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
 
         val serviceIntent = Intent(this, CallService::class.java).apply {
             action = CallService.ACTION_START_CALL
-            putExtra(CallService.EXTRA_CALL_ID, callId)
+            putExtra(CallService.EXTRA_CALL_ID, id)
             putExtra(CallService.EXTRA_CONTACT_ID, contactId)
             putExtra(CallService.EXTRA_CONTACT_NAME, contactName)
             putExtra(CallService.EXTRA_CALL_TYPE, callType)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(serviceIntent)
-        } else {
-            startService(serviceIntent)
-        }
+        startForegroundService(serviceIntent)
     }
 
     private fun getCallDataFromIntent(): ActiveCallData {
         return ActiveCallData(
-            callId = intent.getStringExtra(EXTRA_CALL_ID) ?: "",
+            callId = callId ?: "",
             sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: "",
             contactId = intent.getStringExtra(EXTRA_CONTACT_ID) ?: "",
             contactName = intent.getStringExtra(EXTRA_CONTACT_NAME) ?: "Unknown",
@@ -132,37 +334,43 @@ class CallActivity : ComponentActivity() {
 
     private fun handleToggleMic() {
         isMicOn = !isMicOn
-        Timber.d("Microphone: ${if (isMicOn) "ON" else "OFF"}")
-        // TODO: Update WebRTC audio track
+        webrtcManager.toggleMic(!isMicOn)
     }
 
     private fun handleToggleSpeaker() {
         isSpeakerOn = !isSpeakerOn
-        Timber.d("Speaker: ${if (isSpeakerOn) "ON" else "OFF"}")
-        // TODO: Update audio routing
+        webrtcManager.toggleSpeaker(isSpeakerOn)
     }
 
     private fun handleToggleCamera() {
         isCameraOn = !isCameraOn
-        Timber.d("Camera: ${if (isCameraOn) "ON" else "OFF"}")
-        // TODO: Update WebRTC video track
+        webrtcManager.toggleCamera(isCameraOn)
     }
 
     private fun handleEndCall() {
-        val callId = intent.getStringExtra(EXTRA_CALL_ID)
+        val id = callId
+        if (id != null) {
+            signalingClient?.sendCallEnded(id)
+            signalingClient?.leaveRoom(id)
+        }
+        signalingClient?.disconnect()
 
-        // Stop call service
         val serviceIntent = Intent(this, CallService::class.java).apply {
             action = CallService.ACTION_END_CALL
         }
         startService(serviceIntent)
 
-        Timber.d("Call ended: $callId")
         finish()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        Timber.d("CallActivity destroyed")
+        // Only tear down media when the user really leaves (not on rotation —
+        // configChanges handles orientation; this activity only dies on finish).
+        if (isFinishing) {
+            signalingClient?.disconnect()
+            signalingClient = null
+            webrtcManager.close()
+        }
     }
 }

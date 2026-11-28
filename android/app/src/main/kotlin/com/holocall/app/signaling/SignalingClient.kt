@@ -1,0 +1,180 @@
+package com.holocall.app.signaling
+
+import io.socket.client.Ack
+import io.socket.client.IO
+import io.socket.client.Socket
+import org.json.JSONObject
+import timber.log.Timber
+
+/**
+ * Socket.IO signaling client for HOLOCALL calls.
+ *
+ * Mirrors backend/src/signaling/signaling.gateway.ts exactly:
+ *  - Namespace: /signaling
+ *  - Handshake auth: { token: <accessToken> } — the gateway verifies the JWT
+ *    on connection and rejects/disconnects without it (event: "auth-error").
+ *  - Rooms are call IDs; only the caller/receiver of that call may join.
+ *
+ * client -> server: join-room {roomId}, leave-room {roomId},
+ *                   offer {roomId, offer:{type,sdp}},
+ *                   answer {roomId, answer:{type,sdp}},
+ *                   ice-candidate {roomId, candidate},
+ *                   call-ended {roomId}
+ * server -> client: peer-ready {from}, peer-left {from},
+ *                   offer {offer, from}, answer {answer, from},
+ *                   ice-candidate {candidate, from}, call-ended {from}
+ */
+class SignalingClient(
+    serverUrl: String,
+    private val accessToken: String,
+) {
+
+    interface Listener {
+        /** The other participant joined the room (peer-ready {from}). */
+        fun onPeerReady(from: String)
+
+        /** Callee receives the caller's SDP offer. */
+        fun onOffer(type: String, sdp: String, from: String)
+
+        /** Caller receives the callee's SDP answer. */
+        fun onAnswer(type: String, sdp: String, from: String)
+
+        /** Trickle ICE candidate from the peer (raw JSON, gateway-relayed). */
+        fun onIceCandidate(candidate: JSONObject, from: String)
+
+        /** The peer hung up (call-ended {from}). */
+        fun onCallEnded(from: String)
+
+        /** JWT invalid/missing — the server will disconnect us. */
+        fun onAuthError(message: String)
+
+        /** Transport disconnected. */
+        fun onDisconnected(reason: String)
+    }
+
+    private val socket: Socket
+    private var listener: Listener? = null
+    private val handlers = mutableListOf<io.socket.emitter.Emitter.Listener>()
+
+    init {
+        // The gateway is mounted on the /signaling namespace.
+        val namespaceUrl = if (serverUrl.endsWith("/signaling")) {
+            serverUrl.trimEnd('/')
+        } else {
+            serverUrl.trimEnd('/') + "/signaling"
+        }
+
+        socket = IO.socket(namespaceUrl, IO.Options().apply {
+            // Backend reads client.handshake.auth.token to authenticate.
+            auth = mapOf("token" to accessToken)
+        })
+    }
+
+    fun connect(listener: Listener) {
+        this.listener = listener
+
+        on(Socket.EVENT_CONNECT) {
+            Timber.d("Signaling connected")
+        }
+        on(Socket.EVENT_DISCONNECT) { args ->
+            val reason = args?.firstOrNull()?.toString() ?: "unknown"
+            Timber.w("Signaling disconnected: $reason")
+            listener.onDisconnected(reason)
+        }
+        on(Socket.EVENT_CONNECT_ERROR) { args ->
+            Timber.w("Signaling connect error: ${args?.firstOrNull()}")
+        }
+        on("auth-error") { args ->
+            val data = args?.firstOrNull() as? JSONObject
+            listener.onAuthError(data?.optString("message") ?: "Authentication error")
+        }
+        on("peer-ready") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            listener.onPeerReady(data.optString("from"))
+        }
+        on("peer-left") { _ ->
+            // Informational only; call-ended drives teardown.
+        }
+        on("offer") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            val offer = data.optJSONObject("offer") ?: return@on
+            listener.onOffer(offer.optString("type"), offer.optString("sdp"), data.optString("from"))
+        }
+        on("answer") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            val answer = data.optJSONObject("answer") ?: return@on
+            listener.onAnswer(answer.optString("type"), answer.optString("sdp"), data.optString("from"))
+        }
+        on("ice-candidate") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            val candidate = data.optJSONObject("candidate") ?: return@on
+            listener.onIceCandidate(candidate, data.optString("from"))
+        }
+        on("call-ended") { args ->
+            val data = args?.firstOrNull() as? JSONObject
+            listener.onCallEnded(data?.optString("from") ?: "")
+        }
+
+        socket.connect()
+    }
+
+    fun joinRoom(roomId: String) {
+        emit("join-room", roomId, ack = { args ->
+            Timber.d("join-room ack: ${args?.firstOrNull()}")
+        })
+    }
+
+    fun leaveRoom(roomId: String) {
+        emit("leave-room", roomId)
+    }
+
+    fun sendOffer(roomId: String, type: String, sdp: String) {
+        emit("offer", roomId, "offer" to JSONObject().apply {
+            put("type", type)
+            put("sdp", sdp)
+        })
+    }
+
+    fun sendAnswer(roomId: String, type: String, sdp: String) {
+        emit("answer", roomId, "answer" to JSONObject().apply {
+            put("type", type)
+            put("sdp", sdp)
+        })
+    }
+
+    fun sendIceCandidate(roomId: String, candidate: JSONObject) {
+        emit("ice-candidate", roomId, "candidate" to candidate)
+    }
+
+    fun sendCallEnded(roomId: String) {
+        emit("call-ended", roomId)
+    }
+
+    fun disconnect() {
+        try {
+            handlers.forEach(socket::off)
+            handlers.clear()
+            socket.disconnect()
+        } catch (t: Throwable) {
+            Timber.w(t, "Signaling disconnect failed")
+        }
+    }
+
+    private fun on(event: String, handler: (args: Array<Any>?) -> Unit) {
+        val emitterListener = io.socket.emitter.Emitter.Listener { args -> handler(args) }
+        handlers.add(emitterListener)
+        socket.on(event, emitterListener)
+    }
+
+    private fun emit(event: String, roomId: String, vararg payload: Pair<String, Any>, ack: Ack? = null) {
+        val json = JSONObject().apply {
+            put("roomId", roomId)
+            payload.forEach { (key, value) -> put(key, value) }
+        }
+        if (ack != null) {
+            socket.emit(event, json, ack)
+        } else {
+            socket.emit(event, json)
+        }
+    }
+}
