@@ -22,10 +22,16 @@ The repository-root `render.yaml` defines a Docker web service with `rootDir: ba
 ## Before creating the service
 
 1. Create a Neon PostgreSQL database and keep its connection strings private. Do not run `db push` against an existing database.
-2. Create an Upstash **Redis** database (not Upstash Box). Set the TLS Redis host, port, username, and password in Render.
-3. Create a Cloudflare R2 bucket and scoped credentials. The API currently requires `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `S3_BUCKET` at startup.
+2. Create an Upstash **Redis** database (not Upstash Box). Set the TLS Redis host, port, username, and password in Render. The app speaks the plain Redis TCP protocol (Bull/ioredis) — the REST variables (`UPSTASH_REDIS_REST_*`) are NOT used and can be omitted.
+3. **Object storage — Supabase Storage (free tier, no card required):**
+   - Create a free Supabase project, then **Storage → New bucket** named `holocall-assets` and keep it **Private** (all downloads go through short-lived signed URLs).
+   - Open **Storage → S3 Access → Generate key** and copy the Access Key, Secret, and the project Region.
+   - Set in Render: `S3_ENDPOINT=https://<project-ref>.supabase.co/storage/v1/s3`, `S3_REGION=<region>`, `S3_ACCESS_KEY=<key>`, `S3_SECRET_KEY=<secret>`, `S3_BUCKET=holocall-assets`.
+   - The S3 client is configured with `forcePathStyle: true` (required by Supabase; also compatible with Cloudflare R2 / MinIO if you ever switch).
+   - Free-tier limits: 1 GB storage, 5 GB egress, 50 MB max upload — matches the API's avatar upload cap exactly.
+   - (Alternative: Cloudflare R2 also works with the same variable names; it requires a billing account to activate, which is why Supabase is the default.)
 4. Generate independent, high-entropy `JWT_SECRET` and `JWT_REFRESH_SECRET` values. Set `CORS_ORIGINS` to the actual client origin(s).
-5. Set the `DATABASE_URL`, Redis, R2, and JWT values in Render's environment-variable dashboard. Add FCM and TURN values only after their providers and integrations are configured.
+5. Set the `DATABASE_URL`, Redis, Supabase S3, and JWT values in Render's environment-variable dashboard. Add FCM and TURN values only after their providers and integrations are configured.
 
 ## Database safety gate
 

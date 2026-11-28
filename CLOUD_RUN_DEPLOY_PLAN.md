@@ -12,7 +12,7 @@
 |---|---|---|
 | قاعدة البيانات | Prisma + Neon (Postgres) عبر `DATABASE_URL` | يكفي تمرير المتغير كما هو — **لا تغيير على Neon أو Prisma أو migrations** |
 | الطوابير | Bull + ioredis → Redis خارجي (Upstash) عبر `REDIS_*` | يعمل من Cloud Run كما هو، متغيرات بيئة فقط |
-| التخزين | Cloudflare R2 عبر AWS S3 SDK (`S3_*`) — **ليس Firebase Storage** | لا حاجة لأي Bucket في GCP ولا أي صلاحيات Storage |
+| التخزين | Supabase Storage عبر بوابة S3 (`S3_*` + `forcePathStyle`) — **ليس Firebase Storage** | لا حاجة لأي Bucket في GCP ولا أي صلاحيات Storage |
 | المصادقة | JWT خاص داخل NestJS (`JWT_SECRET`, `JWT_REFRESH_SECRET`) | Firebase Auth غير مستخدم → لا حاجة لأدوار Auth ولا custom tokens |
 | إشعارات FCM | المتغيرات `FCM_*` معرّفة في `validation.schema.ts` لكن **الإرسال TODO** في `notifications.service.ts`، ولا يوجد `firebase-admin` في `package.json`، ولا endpoint لتسجيل `pushToken` (جدول `Device` جاهز في schema لكنه غير مستخدم) | **تُنفَّذ لاحقاً عبر ADC** — انظر القسم 5 |
 | تطبيق Android | يوجد `HOLOCALLFirebaseMessagingService.kt` (TODO: إرسال التوكن للباكند)، ولا يوجد `google-services.json` ولا اعتماد firebase-messaging في Gradle | تجهيزات مجانية — انظر القسم 5 |
@@ -32,7 +32,7 @@
   - الطبقة المجانية لـ Cloud Run في مناطق Tier 1 (ومنها `europe-west1` بلجيكا — الأقرب للجزائر): **180,000 vCPU-ثانية + 360,000 GiB-ثانية + 2 مليون طلب شهرياً مجاناً**.
   - يُبقي على `min-instances = 0` (النسخ النشطة دائماً لا تدخل ضمن المجاني).
   - إنشاء ميزانية (Budget) بحد 1$ مع تنبيهات بريدية — توقفك من أي فاتورة غير متوقعة.
-  - الملفات الكبيرة تُنقل مباشرة من/إلى R2 عبر Presigned URLs ولا تمر عبر Cloud Run → بقاء الحركة الصادرة صغيرة جداً.
+  - الملفات الكبيرة تُنقل مباشرة من/إلى التخزين (Supabase/R2) عبر Presigned URLs ولا تمر عبر Cloud Run → بقاء الحركة الصادرة صغيرة جداً.
   - النتيجة: ضمن هذه الحدود الفاتورة = **0$**.
 - **إن كانت البطاقة غير مقبولة نهائياً:** يبقى Render شغالاً كما هو، وكل التحضير أدناه يُنجز، ويصبح النشر على Cloud Run «أمراً واحداً» متى اتُّخذ القرار. لا توجد طريقة لنشر Cloud Run بدون ربط فوترة إطلاقاً.
 - ربط الفوترة يتم داخل Google Cloud Console فقط. **لا تُرسل أي بيانات دفع أو مفاتيح في هذه المحادثة.**
@@ -50,7 +50,7 @@
 
 ### 3.2 ما لا يُمنح أبداً
 - `roles/firebase.admin` (أوسع من الحاجة بكثير)، `Editor`، `Owner`.
-- أي دور Storage/GCS — الكود يستخدم R2 وليس Firebase Storage.
+- أي دور Storage/GCS — الكود يستخدم Supabase Storage وليس Firebase Storage.
 - أي دور Firestore/Database — لا يستخدم المشروع Firestore.
 
 ### 3.3 متطلبات Firebase Storage / FCM / signBlob تحديداً (الطلب رقم 5)
@@ -58,7 +58,7 @@
 |---|---|---|
 | **FCM** (إرسال إشعارات Push) | `roles/firebasecloudmessaging.admin` على المشروع + تفعيل "Firebase Cloud Messaging API (V1)" (مفعّل افتراضياً لمشاريع Firebase الجديدة — يُتحقق منه في Firebase Console → Project settings → Cloud Messaging) | نعم — يُمنح الآن |
 | **signBlob / signJwt** | `roles/iam.serviceAccountTokenCreator` على الحساب نفسه + تفعيل `iamcredentials.googleapis.com` | نعم — يُمنح الآن (بديل المفتاح JSON عند استخدام ADC) |
-| **Firebase Storage** | لا شيء — **الكود لا يستخدمه** (R2 بدلاً منه). إن تُبنِّي إليه مستقبلاً: `roles/storage.objectAdmin` **على الـ Bucket فقط** + `signBlob` مغطى أصلاً بـ TokenCreator لإنشاء Signed URLs | لا — لا bucket ولا صلاحيات الآن |
+| **Firebase Storage** | لا شيء — **الكود لا يستخدمه** (Supabase Storage بدلاً منه). إن تُبنِّي إليه مستقبلاً: `roles/storage.objectAdmin` **على الـ Bucket فقط** + `signBlob` مغطى أصلاً بـ TokenCreator لإنشاء Signed URLs | لا — لا bucket ولا صلاحيات الآن |
 
 ### 3.4 أدوار مَن ينشر (حسابك الشخصي) — للمرجعية فقط
 إن كنت مالك المشروع فأنت تملكها غالباً: `roles/run.admin`، `roles/iam.serviceAccountUser` على `holocall-runtime`، `roles/artifactregistry.writer`، `roles/cloudbuild.builds.builder` + `roles/storage.objectAdmin` (حاوية بناء Cloud Build).
@@ -100,7 +100,7 @@ gcloud projects get-iam-policy holocall-d288b \
 | `DATABASE_URL` | نفس قيمة Neon الحالية دون أي تعديل | نعم |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_TLS` | نفس قيم Upstash | كلمة المرور نعم |
 | `JWT_SECRET` / `JWT_REFRESH_SECRET` | نفس القيم | نعم |
-| `S3_ENDPOINT` / `S3_REGION` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | نفس قيم R2 | نعم |
+| `S3_ENDPOINT` / `S3_REGION` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | نفس قيم Supabase Storage (S3 gateway) | نعم |
 | `S3_PRESIGNED_URL_EXPIRES` | `3600` | لا |
 | `CORS_ORIGINS` | أثناء الانتقال: أصول العملاء **+ أي أصل تجريبي** مفصولة بفواصل | لا |
 | `STUN_SERVER` / `TURN_SERVER_URL` / `TURN_USERNAME` / `TURN_PASSWORD` | كما في Render | نعم |

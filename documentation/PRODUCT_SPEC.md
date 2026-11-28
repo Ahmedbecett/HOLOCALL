@@ -15,8 +15,8 @@
 | الاتصال | WebRTC (صوت/فيديو) عبر Socket.IO signaling |
 | الخادم | Node.js (NestJS) |
 | قاعدة البيانات | PostgreSQL (Neon) |
-| التخزين | Cloudflare R2 (S3-compatible) للصور والنماذج |
-| الإشعارات | FCM HTTP v1 عبر ADC (بدون مفتاح JSON) |
+| التخزين | **Supabase Storage** بوابة S3 (`forcePathStyle`) — مجاني بالكامل بلا بطاقة؛ متوافق أيضاً مع R2/MinIO بنفس المتغيرات |
+| الإشعارات | FCM HTTP v1 (ADC على Cloud Run، أو Service Account JSON سراً على Render) |
 | نموذج العمل | مجاني أولاً مع خيارات مدفوعة لاحقاً |
 
 ## 2) الشكل والتجربة
@@ -87,9 +87,18 @@ HOLOCALL/
 |---|---|---|
 | الخادم | Render (Docker free) | 0$ |
 | قاعدة البيانات | Neon free | 0$ |
-| التخزين | Cloudflare R2 free (10GB) | 0$ |
+| التخزين | Supabase Storage free (1GB / 5GB egress / 50MB per upload، بلا بطاقة) | 0$ |
 | الإشعارات | Firebase FCM (Spark) | 0$ |
 | الأفاتار | **الأفاتار الافتراضي المدمج** حتى وصول مفاتيح AI | 0$ |
+
+**إعداد Supabase Storage في 4 خطوات**: أنشئ مشروعاً مجانياً → Storage → New bucket باسم `holocall-assets` **Private** → Storage → S3 Access → Generate key → ضع في Render:
+```
+S3_ENDPOINT=https://<project-ref>.supabase.co/storage/v1/s3
+S3_REGION=<region من صفحة S3 Access>
+S3_ACCESS_KEY=<access key>
+S3_SECRET_KEY=<secret>
+S3_BUCKET=holocall-assets
+```
 
 **الأفاتار الافتراضي المجاني**: كل عملية إنشاء شخصية تكتمل اليوم بمجسم بشري افتراضي جاهز (`backend/assets/default_avatar.glb`, glTF 2.0 صالح ~10KB بملابس مطابقة للهوية البصرية) + معاينة PNG — يُخزَّن في R2 بمفاتيح المستخدم ويظهر فعلياً في المكالمات عبر `GET /users/:id/avatar` (للأصدقاء المقبولين، روابط موقعة صالحة ساعة).
 **عند وصول مفاتيح AI**: ننفّذ فقط الدوال الثلاث في `AvatarReconstructionProvider` (uploadFiles/processAvatar/downloadResult) — لا يتغير أي شيء آخر (الطابور، الحالات، التخزين، الإشعارات، الواجهات).

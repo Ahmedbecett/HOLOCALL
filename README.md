@@ -110,7 +110,7 @@ HOLOCALL/
 | **Backend** | Node.js, TypeScript, NestJS, Prisma, PostgreSQL, Redis |
 | **Avatar Engine** | Unity 3D, URP, GLB/GLTF, Blendshapes |
 | **Calling** | WebRTC, Socket.IO, Firebase Cloud Messaging |
-| **Storage** | S3-compatible (Cloudflare R2) |
+| **Storage** | S3-compatible (Supabase Storage — free, no card; R2/MinIO compatible) |
 | **API Docs** | OpenAPI/Swagger |
 
 ## 📋 Prerequisites
