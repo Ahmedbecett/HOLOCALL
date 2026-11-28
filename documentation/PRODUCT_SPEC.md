@@ -72,14 +72,34 @@ HOLOCALL/
 - **الحذف**: `DELETE /avatars/me` (يحذف الملفات من R2 + السجلات) و`DELETE /users/me` (حذف ناعم للحساب).
 - **التشفير**: WebRTC مشفّر بالتصميم (DTLS-SRTP)؛ signaling محمي بـ JWT.
 
-## 6) تطبيق FCM عبر ADC (بدون مفتاح JSON)
+## 6) تطبيق FCM — يعمل الآن على Render (مجاني) وعلى Cloud Run (ADC)
 
-- `FcmService` يستخدم `firebase-admin` + `applicationDefault()`.
-- على Cloud Run: الهوية `holocall-runtime@…` تُكتشف تلقائياً؛ الأدوار المطلوبة: `roles/firebasecloudmessaging.admin` (مشروع) + `roles/iam.serviceAccountTokenCreator` (على الحساب نفسه).
-- أماكن أخرى بدون ADC (مثل Render حالياً): الإرسال يتخطى بهدوء ولا يكسر الطلبات.
+- `FcmService` بثلاث أنماط مصادقة بالترتيب، بلا أي مفتاح في Git:
+  1. **Render (الآن)**: الصق ملف Firebase **Service Account** JSON في متغير `FIREBASE_SERVICE_ACCOUNT_JSON` من لوحة Render → Environment (أو صيغته Base64 في `FIREBASE_SERVICE_ACCOUNT_JSON_BASE64`). FCM نفسه مجاني بلا تكلفة لكل رسالة.
+  2. `GOOGLE_APPLICATION_CREDENTIALS` لملف مركّب.
+  3. **Cloud Run**: ADC بهوية `holocall-runtime` تلقائياً (الأدوار: `firebasecloudmessaging.admin` + `serviceAccountTokenCreator`).
+- ملف **`google-services.json` للعميل (أندرويد) مُضمّن في المستودع** (`android/app/google-services.json`, مشروع `holocall-d288b`) — هذا ملف إعدادات عميل عام وليس مفتاحاً سرياً؛ إضافة google-services مفعّلة، والإشعارات تعمل عند أول تشغيل للتطبيق.
 - تسجيل التوكنات: `PUT /devices` (يستدعيه Android عند كل `onNewToken` وبعد الدخول).
 
-## 7) ترتيب تطبيق تغيير قاعدة البيانات (عمود واحد جديد)
+## 7) الخطة المجانية 100% — كيف يعمل كل شيء بصفر تكلفة
+
+| المكوّن | الخدمة | التكلفة |
+|---|---|---|
+| الخادم | Render (Docker free) | 0$ |
+| قاعدة البيانات | Neon free | 0$ |
+| التخزين | Cloudflare R2 free (10GB) | 0$ |
+| الإشعارات | Firebase FCM (Spark) | 0$ |
+| الأفاتار | **الأفاتار الافتراضي المدمج** حتى وصول مفاتيح AI | 0$ |
+
+**الأفاتار الافتراضي المجاني**: كل عملية إنشاء شخصية تكتمل اليوم بمجسم بشري افتراضي جاهز (`backend/assets/default_avatar.glb`, glTF 2.0 صالح ~10KB بملابس مطابقة للهوية البصرية) + معاينة PNG — يُخزَّن في R2 بمفاتيح المستخدم ويظهر فعلياً في المكالمات عبر `GET /users/:id/avatar` (للأصدقاء المقبولين، روابط موقعة صالحة ساعة).
+**عند وصول مفاتيح AI**: ننفّذ فقط الدوال الثلاث في `AvatarReconstructionProvider` (uploadFiles/processAvatar/downloadResult) — لا يتغير أي شيء آخر (الطابور، الحالات، التخزين، الإشعارات، الواجهات).
+
+## 8) الحساب مثل أي تطبيق اجتماعي
+
+- التسجيل: اسم كامل (Full Name) + username + بريد + كلمة مرور — حقل الاسم مضاف الآن في شاشة أندرويد ويُخزَّن كـ `displayName`.
+- صورة الملف الشخصي: رفع عبر `POST storage/upload-url` (رابط PUT موقّع إلى R2 داخل مساحة المستخدم) ثم `PATCH profiles/me` بـ `profileImageKey` — نموذج أندرويد يدعمه الآن.
+
+## 9) ترتيب تطبيق تغيير قاعدة البيانات (عمود واحد جديد)
 
 `Avatar.customization` (JSONB) — **إضافي فقط**، ولا يُطبَّق على Neon إلا عبر:
 ```bash
@@ -87,8 +107,8 @@ psql "$DATABASE_URL" -f backend/prisma/sql/0001_avatar_customization.sql
 ```
 ثم نشر الكود الجديد. لا `db push` ولا migrations جديدة على الإنتاج — راجع `backend/RENDER_DEPLOY.md`.
 
-## 8) خطة التطوير المرحلية
+## 10) خطة التطوير المرحلية
 
-1. **المرحلة الحالية**: API كامل (auth, contacts, calls, avatars, devices, FCM) + تطبيق Android بواجهات كاملة + محرك Unity.
-2. **التالية**: كاميرا/رفع صور حقيقي داخل `AvatarCreationScreen`، موفّر إعادة بناء AI فعلي (بدل placeholder)، TURN server للمكالمات عبر NAT الصارم، اختبار جودة النماذج على أجهزة Android.
+1. **المرحلة الحالية**: API كامل (auth, contacts, calls, avatars, devices, FCM) + تطبيق Android بواجهات كاملة + محرك Unity + أفاتار افتراضي يعمل + إشعارات FCM حية.
+2. **التالية**: كاميرا/رفع صور فعلي داخل `AvatarCreationScreen`، رفع صورة الملف الشخصي في الواجهة، موفّر إعادة بناء AI عند وصول المفاتيح، TURN server مجاني (coturn على أي VPS أو MetaRTC) للمكالمات عبر NAT الصارم.
 3. **الإطلاق**: اختبار أمان/خصوصية، أداء وبطارية، نسخة تجريبية، ثم نشر أول إصدار.

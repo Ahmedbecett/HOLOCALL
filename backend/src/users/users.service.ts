@@ -168,6 +168,7 @@ export class UsersService {
         processingStatus: true,
         qualityLevel: true,
         previewStorageKey: true,
+        modelStorageKey: true,
         consentVersion: true,
         customization: true,
         modelVersion: true,
@@ -182,8 +183,14 @@ export class UsersService {
       };
     }
 
+    // Short-lived signed URLs for the call screen: accepted contacts (or the
+    // owner) may render the avatar; the URLs expire in 1 hour and never work
+    // for blocked/removed contacts once they expire.
     const previewUrl = avatar.previewStorageKey
       ? await this.storageService.getSignedUrl(avatar.previewStorageKey)
+      : null;
+    const modelUrl = avatar.modelStorageKey
+      ? await this.storageService.getSignedUrl(avatar.modelStorageKey, 3600)
       : null;
 
     return {
@@ -195,6 +202,7 @@ export class UsersService {
         customization: avatar.customization,
         consentOnFile: Boolean(avatar.consentVersion),
         previewUrl,
+        modelUrl,
       },
       aiGenerated: true,
     };

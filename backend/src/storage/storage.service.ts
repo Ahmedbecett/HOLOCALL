@@ -69,6 +69,20 @@ export class StorageService {
   }
 
   /**
+   * Server-side upload of a buffer (used by the default avatar pipeline).
+   */
+  async putObject(fileKey: string, body: Buffer | Uint8Array, contentType: string): Promise<void> {
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: fileKey,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  /**
    * Delete a file from storage.
    */
   async deleteFile(fileKey: string): Promise<void> {

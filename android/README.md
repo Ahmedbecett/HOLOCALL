@@ -20,24 +20,12 @@
 | `:feature:feature-settings` | الإعدادات |
 | `:avatar-sdk` | جسر عرض المجسم ثلاثي الأبعاد |
 
-## الإعداد المطلوب لتفعيل الإشعارات (FCM)
+## الإشعارات (FCM) — جاهزة ومضمّنة ✅
 
-المشروع يُبنى بدون Firebase config، لكن لاستقبال المكالمات الواردة (Push):
-
-1. أنشئ مشروع Firebase وأضف تطبيق Android بالحزمة `com.holocall.app`.
-2. نزّل `google-services.json` وضعه في `android/app/google-services.json` (لا يُرفع إلى Git).
-3. فعّل الإضافة في `android/app/build.gradle.kts`:
-   ```kotlin
-   plugins {
-       // ... الموجود
-       id("com.google.gms.google-services")
-   }
-   ```
-   وأضف في `android/build.gradle.kts` ضمن `plugins`:
-   ```kotlin
-   id("com.google.gms.google-services") version "4.4.0" apply false
-   ```
-4. خدمات الإشعارات تعمل عبر `HOLOCALLFirebaseMessagingService` وتسجّل توكن الجهاز تلقائياً في `PUT /devices`.
+- `android/app/google-services.json` (مشروع `holocall-d288b`) **مُضمّن في المستودع** — هذا ملف إعدادات عميل عام وليس مفتاحاً سرياً، وإضافة `com.google.gms.google-services` مفعّلة.
+- `HOLOCALLFirebaseMessagingService` يسجل توكن الجهاز تلقائياً في `PUT /devices` عند أول تشغيل وعند كل تجديد توكن.
+- **الخادم**: لتفعيل الإرسال على Render، الصق ملف Firebase *Service Account* (Firebase Console → Project settings → Service accounts → Generate new private key) في متغير البيئة `FIREBASE_SERVICE_ACCOUNT_JSON` من لوحة Render → Environment. لا ترسله أبداً في المحادثة أو Git.
+- أزرار المكالمات تعمل حتى بدون إشعارات (حالة التطبيق المفتوح تستقبل عبر Socket.IO).
 
 ## عنوان الخادم (API)
 

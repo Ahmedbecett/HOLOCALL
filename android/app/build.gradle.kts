@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    // FCM push is live: android/app/google-services.json (project holocall-d288b) is committed.
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -128,8 +130,8 @@ dependencies {
     implementation(libs.timber)
 
     // Firebase Cloud Messaging (push notifications)
-    // NOTE: add android/app/google-services.json + the com.google.gms.google-services
-    // plugin to actually receive pushes. The dependency alone lets the project build.
+    // google-services.json is committed + the google-services plugin is applied,
+    // so incoming-call pushes work out of the box (project holocall-d288b).
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
 

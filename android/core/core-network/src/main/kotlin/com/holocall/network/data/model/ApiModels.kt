@@ -109,6 +109,9 @@ data class UpdateProfileRequest(
     @SerializedName("countryCode") val countryCode: String?,
     @SerializedName("language") val language: String?,
     @SerializedName("privacySettings") val privacySettings: Map<String, Any>?,
+    // Facebook-style profile picture: upload via POST storage/upload-url
+    // (presigned PUT to R2), then reference the returned fileKey here.
+    @SerializedName("profileImageKey") val profileImageKey: String? = null,
 )
 
 // ============================================
@@ -235,6 +238,7 @@ data class PeerAvatarDetail(
     @SerializedName("customization") val customization: AvatarCustomization?,
     @SerializedName("consentOnFile") val consentOnFile: Boolean,
     @SerializedName("previewUrl") val previewUrl: String?,
+    @SerializedName("modelUrl") val modelUrl: String?,
 )
 
 // ============================================

@@ -8,17 +8,21 @@ interface PushMessage {
 }
 
 /**
- * Firebase Cloud Messaging service that authenticates through
- * Application Default Credentials (ADC) — NO JSON private key is used.
+ * Firebase Cloud Messaging service with three credential modes, tried in
+ * order — NO key is ever hardcoded or committed to Git:
  *
- * How it authenticates:
- *  - Cloud Run / GCP: the runtime identity (holocall-runtime) is discovered
- *    automatically from the metadata server; remote signing is done by the
- *    IAM Credentials API (requires roles/iam.serviceAccountTokenCreator on
- *    the runtime SA itself, and roles/firebasecloudmessaging.admin for send).
- *  - Local dev (optional): `gcloud auth application-default login`.
- *  - Without any ADC environment (e.g. Render today): the service stays
- *    constructed but every send fails softly and is logged — nothing crashes.
+ * 1. FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_SERVICE_ACCOUNT_JSON_BASE64)
+ *    env var holding a Firebase *service account* JSON — set it as a secret
+ *    in the Render dashboard ("Environment" tab). This makes push work on
+ *    Render TODAY, free (FCM itself has no per-send cost).
+ * 2. GOOGLE_APPLICATION_CREDENTIALS pointing at a mounted key file.
+ * 3. Application Default Credentials (ADC) — the Cloud Run path: the
+ *    holocall-runtime identity is discovered from the metadata server and
+ *    signs remotely via IAM Credentials (roles/iam.serviceAccountTokenCreator
+ *    + roles/firebasecloudmessaging.admin).
+ *
+ * Without any of these, the service stays constructed but every send fails
+ * softly and is logged — nothing crashes and the API keeps working.
  */
 @Injectable()
 export class FcmService {
@@ -34,22 +38,37 @@ export class FcmService {
   private init(): void {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { initializeApp, applicationDefault, getApps } = require('firebase-admin/app');
+      const { initializeApp, applicationDefault, cert, getApps } = require('firebase-admin/app');
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { getMessaging } = require('firebase-admin/messaging');
 
       const projectId = this.configService.get<string>('FCM_PROJECT_ID');
+      let credential: any;
+      let mode = 'ADC';
+
+      const rawJson = this.configService.get<string>('FIREBASE_SERVICE_ACCOUNT_JSON');
+      const b64Json = this.configService.get<string>('FIREBASE_SERVICE_ACCOUNT_JSON_BASE64');
+
+      if (rawJson || b64Json) {
+        const json = JSON.parse(
+          b64Json ? Buffer.from(b64Json, 'base64').toString('utf8') : (rawJson as string),
+        );
+        credential = cert(json);
+        mode = 'service-account-json (env secret)';
+      } else {
+        credential = applicationDefault();
+      }
 
       if (getApps().length === 0) {
         initializeApp({
-          credential: applicationDefault(),
+          credential,
           ...(projectId ? { projectId } : {}),
         });
       }
 
       this.messaging = getMessaging();
       this.initialized = true;
-      this.logger.log('FCM initialized via applicationDefault() (ADC, no JSON key)');
+      this.logger.log(`FCM initialized via ${mode}`);
     } catch (error) {
       this.messaging = null;
       this.initialized = false;

@@ -33,6 +33,10 @@ export const validationSchema = Joi.object({
   FCM_PROJECT_ID: Joi.string().optional(),
   FCM_PRIVATE_KEY: Joi.string().optional(),
   FCM_CLIENT_EMAIL: Joi.string().optional(),
+  // Service-account JSON for push on hosts without ADC (Render).
+  // Provide either the raw JSON or its base64 form — never commit it.
+  FIREBASE_SERVICE_ACCOUNT_JSON: Joi.string().optional(),
+  FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: Joi.string().optional(),
 
   // Avatar Reconstruction
   AVATAR_RECON_PROVIDER: Joi.string().optional(),

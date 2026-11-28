@@ -26,7 +26,7 @@ class RegisterViewModel @Inject constructor(
     private val _registerResult = MutableSharedFlow<RegisterResult>()
     val registerResult: SharedFlow<RegisterResult> = _registerResult.asSharedFlow()
 
-    fun register(username: String, email: String, password: String) {
+    fun register(username: String, email: String, password: String, displayName: String? = null) {
         // Validate inputs
         if (!username.isValidUsername()) {
             viewModelScope.launch {
@@ -58,6 +58,7 @@ class RegisterViewModel @Inject constructor(
                         username = username,
                         email = email,
                         password = password,
+                        displayName = displayName,
                     )
                 )
             }) {
