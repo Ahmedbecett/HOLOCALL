@@ -20,6 +20,11 @@ export class StorageService {
     this.s3Client = new S3Client({
       region: this.configService.get<string>('S3_REGION', 'auto'),
       endpoint: this.configService.get<string>('S3_ENDPOINT'),
+      // Supabase Storage's S3 gateway (https://<ref>.supabase.co/storage/v1/s3)
+      // serves buckets under the endpoint path only — path-style addressing is
+      // required. R2 and other S3-compatible providers support both styles, so
+      // this stays compatible with them too.
+      forcePathStyle: true,
       credentials: {
         accessKeyId: this.configService.get<string>('S3_ACCESS_KEY', ''),
         secretAccessKey: this.configService.get<string>('S3_SECRET_KEY', ''),
@@ -56,11 +61,14 @@ export class StorageService {
 
   /**
    * Get a presigned URL for downloading a file.
+   * Works with private buckets (Supabase/R2): access is granted only through
+   * these short-lived signed URLs — there are no public objects.
    */
   async getSignedUrl(fileKey: string, expires?: number): Promise<string> {
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: fileKey,
+      ResponseContentDisposition: 'inline',
     });
 
     return getSignedUrl(this.s3Client, command, {
