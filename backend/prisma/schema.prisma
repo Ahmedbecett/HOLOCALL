@@ -3,6 +3,11 @@
 
 generator client {
   provider = "prisma-client-js"
+  // Render runs Debian Bookworm (OpenSSL 3): pin the 3.0.x engine explicitly so
+  // the generated client always contains it, even if build-time detection
+  // misbehaves. "native" keeps local development (macOS/Windows/WSL) working.
+  // Runtime images install openssl so runtime detection resolves to 3.0.x too.
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {
