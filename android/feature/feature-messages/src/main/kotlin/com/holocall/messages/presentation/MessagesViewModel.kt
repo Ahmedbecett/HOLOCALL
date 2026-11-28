@@ -31,7 +31,7 @@ class MessagesViewModel @Inject constructor(
 
             when (val result = safeApiCall { apiClient.getConversations() }) {
                 is Result.Success -> {
-                    val data = result.data.data
+                    val data = result.data.body()
                     if (data != null) {
                         val conversations = data.map { c ->
                             ConversationItem(

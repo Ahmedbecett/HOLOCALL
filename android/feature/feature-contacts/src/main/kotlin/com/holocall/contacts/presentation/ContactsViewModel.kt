@@ -31,7 +31,7 @@ class ContactsViewModel @Inject constructor(
 
             when (val result = safeApiCall { apiClient.getContacts() }) {
                 is Result.Success -> {
-                    val contactsData = result.data.data
+                    val contactsData = result.data.body()
                     if (contactsData != null) {
                         val contacts = contactsData.items.map { c ->
                             ContactItem(

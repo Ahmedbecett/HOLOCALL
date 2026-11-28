@@ -34,7 +34,7 @@ class HomeViewModel @Inject constructor(
 
             when (val result = safeApiCall { apiClient.getMe() }) {
                 is Result.Success -> {
-                    val user = result.data.data
+                    val user = result.data.body()
                     if (user != null) {
                         _homeState.value = HomeState.Success(
                             HomeData(
@@ -67,7 +67,7 @@ class HomeViewModel @Inject constructor(
                 apiClient.createCall(CreateCallRequest(receiverId = contactId, callType = callType))
             }) {
                 is Result.Success -> {
-                    val call = result.data.data
+                    val call = result.data.body()
                     if (call != null) {
                         onCallReady(call)
                     } else {

@@ -55,7 +55,7 @@ class LoginViewModel @Inject constructor(
                 apiClient.login(LoginRequest(email = email, password = password))
             }) {
                 is Result.Success -> {
-                    val authResponse = result.data.data
+                    val authResponse = result.data.body()
                     if (authResponse != null) {
                         // Save tokens
                         tokenManager.saveTokens(

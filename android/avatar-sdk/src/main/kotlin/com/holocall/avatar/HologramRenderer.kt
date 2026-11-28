@@ -1,0 +1,653 @@
+package com.holocall.avatar
+
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * The HOLOCALL hologram renderer (OpenGL ES 2.0, zero dependencies).
+ *
+ * Scene layers, drawn back-to-front:
+ *   1. Background quad      — vertical gradient + soft radial glow + sweep
+ *   2. Projection base ring — glowing ellipse the avatar "stands" on
+ *   3. Light cone           — translucent beam above the base (slow swirl)
+ *   4. Rising particles     — floating energy motes inside the cone
+ *   5. Avatar mesh          — additive hologram material (fresnel rim glow,
+ *                             horizontal scanlines, fine bands, flicker,
+ *                             mouth glow band while the peer is speaking)
+ *
+ * Everything is additive over the background so the silhouette looks like
+ * light, not plastic — matching the HOLOCALL concept renders.
+ *
+ * Thread-safety: UI-thread setters only write @Volatile fields; the GL thread
+ * reads them each frame. Buffer uploads happen on the GL thread only.
+ */
+class HologramRenderer : GLSurfaceView.Renderer {
+
+    // ------------------------------------------------------------------
+    // Public (UI thread) state
+    // ------------------------------------------------------------------
+
+    @Volatile var autoRotate: Boolean = true
+
+    @Volatile var speaking: Boolean = false
+        set(value) {
+            field = value
+            speakingLevel = if (value) 1f else 0f
+        }
+
+    @Volatile private var speakingLevel = 0f
+
+    /** Background palette index (cycled by the Background call button). */
+    @Volatile var backgroundStyle: Int = 0
+
+    /** Orbit state (radians for yaw/pitch, world units for distance). */
+    @Volatile var yaw: Float = 0f
+
+    @Volatile var pitch: Float = 0.12f
+
+    @Volatile var distance: Float = DEFAULT_DISTANCE
+
+    @Volatile private var pendingModel: GlbParser.Model? = null
+    @Volatile private var modelDirty = false
+    @Volatile var hasRealModel: Boolean = false
+        private set
+
+    @Volatile private var lastTouchTime = System.currentTimeMillis()
+
+    /** View mode presets (camera framing). */
+    fun setViewMode(mode: ViewMode) {
+        val preset = when (mode) {
+            ViewMode.FULL_BODY -> Framing(0.85f, 3.4f)
+            ViewMode.HALF_BODY -> Framing(1.20f, 2.05f)
+            ViewMode.HEAD_ONLY -> Framing(1.60f, 1.15f)
+        }
+        targetY = preset.targetY
+        distance = preset.distance
+        targetDistance = preset.distance
+    }
+
+    fun setOrbit(yawDegrees: Float, pitchDegrees: Float, dist: Float) {
+        yaw = Math.toRadians(yawDegrees.toDouble()).toFloat()
+        pitch = Math.toRadians(pitchDegrees.toDouble()).toFloat().coerceIn(-0.35f, 1.1f)
+        distance = dist.coerceIn(MIN_DISTANCE, MAX_DISTANCE)
+        targetDistance = distance
+        touch()
+    }
+
+    fun orbitBy(yawDegreesDelta: Float, pitchDegreesDelta: Float) {
+        yaw += Math.toRadians(yawDegreesDelta.toDouble()).toFloat()
+        pitch = (pitch + Math.toRadians(pitchDegreesDelta.toDouble()).toFloat()).coerceIn(-0.35f, 1.1f)
+        touch()
+    }
+
+    /** Pinch zoom helper: pass the inverse of the scale factor. */
+    fun adjustDistance(scaleInverse: Float) {
+        targetDistance = (targetDistance * scaleInverse).coerceIn(MIN_DISTANCE, MAX_DISTANCE)
+        touch()
+    }
+
+    fun touch() {
+        lastTouchTime = System.currentTimeMillis()
+    }
+
+    /**
+     * Swap the avatar mesh. Pass `null` to (re)load the procedural fallback
+     * humanoid — the hologram NEVER shows a broken experience.
+     */
+    fun setModel(model: GlbParser.Model?) {
+        pendingModel = model ?: GlbParser.buildFallbackHumanoid()
+        hasRealModel = model != null
+        modelDirty = true
+    }
+
+    // ------------------------------------------------------------------
+    // GL state
+    // ------------------------------------------------------------------
+
+    private var bgProgram = -1
+    private var glowProgram = -1
+    private var particleProgram = -1
+    private var hologramProgram = -1
+
+    private var bgQuadBuffer: FloatBuffer? = null
+    private var ringBuffer: FloatBuffer? = null
+    private var coneBuffer: FloatBuffer? = null
+    private var particleSeedBuffer: FloatBuffer? = null
+    private var particleSizeBuffer: FloatBuffer? = null
+    private var modelBuffer: FloatBuffer? = null
+    private var modelVertexCount = 0
+
+    private val projection = FloatArray(16)
+    private val view = FloatArray(16)
+    private val viewProjection = FloatArray(16)
+    private val modelFix = FloatArray(16)
+    private val modelRotate = FloatArray(16)
+    private val model = FloatArray(16)
+    private val modelView = FloatArray(16)
+    private val mvp = FloatArray(16)
+    private val normalMat = FloatArray(9)
+
+    private var targetY = 0.85f
+    private var targetDistance = DEFAULT_DISTANCE
+    private var modelScale = 1f
+    private var aspect = 1f
+    private var timeSeconds = 0f
+    private var lastFrameTime = System.nanoTime()
+
+    private var ringColor: FloatArray = PALETTES[0].accent
+    private var coneColor: FloatArray = PALETTES[0].accent
+    private var bgColorTop: FloatArray = PALETTES[0].top
+    private var bgColorBottom: FloatArray = PALETTES[0].bottom
+    private var glowColor: FloatArray = PALETTES[0].accent
+
+    // Model tint (slightly different from the base glow so the figure pops).
+    private val colorLow = FloatArray(3)
+    private val colorHigh = FloatArray(3)
+    private val rimColor = FloatArray(3)
+
+    private data class Framing(val targetY: Float, val distance: Float)
+    private data class Palette(val top: FloatArray, val bottom: FloatArray, val accent: FloatArray)
+
+    companion object {
+        private const val TARGET_HEIGHT = 1.8f
+        private const val DEFAULT_DISTANCE = 2.05f
+        private const val MIN_DISTANCE = 1.0f
+        private const val MAX_DISTANCE = 5.0f
+        private const val PARTICLE_COUNT = 90
+
+        // Same visual identity as HolocallColors (#397BFF blue / #875BFF purple).
+        private val PALETTES = arrayOf(
+            Palette(floatArrayOf(0.043f, 0.066f, 0.125f), floatArrayOf(0.118f, 0.106f, 0.294f), floatArrayOf(0.224f, 0.482f, 1.0f)),
+            Palette(floatArrayOf(0.020f, 0.039f, 0.078f), floatArrayOf(0.063f, 0.149f, 0.231f), floatArrayOf(0.0f, 0.898f, 1.0f)),
+            Palette(floatArrayOf(0.078f, 0.043f, 0.133f), floatArrayOf(0.165f, 0.071f, 0.251f), floatArrayOf(0.698f, 0.420f, 1.0f)),
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Lifecycle
+    // ------------------------------------------------------------------
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthMask(false)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+
+        bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
+        glowProgram = linkProgram(GLOW_VERTEX, GLOW_FRAGMENT)
+        particleProgram = linkProgram(PARTICLE_VERTEX, PARTICLE_FRAGMENT)
+        hologramProgram = linkProgram(HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
+
+        bgQuadBuffer = floatBufferOf(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, -1f, 1f, 1f, -1f, 1f, 1f))
+        ringBuffer = floatBufferOf(buildRing(64))
+        coneBuffer = floatBufferOf(buildCone(48))
+        val seeds = buildParticles(90)
+        particleSeedBuffer = floatBufferOf(seeds.first)
+        particleSizeBuffer = floatBufferOf(seeds.second)
+
+        modelDirty = true
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        GLES20.glViewport(0, 0, width, height)
+        aspect = if (height > 0) width.toFloat() / height.toFloat() else 1f
+        Matrix.perspectiveM(projection, 0, 32f, aspect, 0.05f, 60f)
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        val now = System.nanoTime()
+        val dt = ((now - lastFrameTime) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        lastFrameTime = now
+        timeSeconds += dt
+
+        // Apply a pending model swap on the GL thread.
+        if (modelDirty) {
+            pendingModel?.let { applyModel(it) }
+            modelDirty = false
+        }
+
+        // Idle auto-rotation (only after a few seconds without touch).
+        if (autoRotate && System.currentTimeMillis() - lastTouchTime > 3_000) {
+            yaw += dt * 0.22f
+        }
+        // Smooth zoom.
+        distance += (targetDistance - distance) * (dt * 6f).coerceIn(0f, 1f)
+
+        // Palette (apply instantly when cycled).
+        val palette = PALETTES[backgroundStyle.coerceIn(0, PALETTES.size - 1)]
+        bgColorTop = palette.top
+        bgColorBottom = palette.bottom
+        glowColor = palette.accent
+        ringColor = palette.accent
+        coneColor = palette.accent
+        colorLow[0] = palette.accent[0] * 0.55f + 0.04f
+        colorLow[1] = palette.accent[1] * 0.55f + 0.06f
+        colorLow[2] = palette.accent[2] * 0.55f + 0.14f
+        colorHigh[0] = palette.accent[0] * 0.85f + 0.15f
+        colorHigh[1] = palette.accent[1] * 0.85f + 0.17f
+        colorHigh[2] = palette.accent[2] * 0.85f + 0.22f
+        rimColor[0] = palette.accent[0] * 0.9f + 0.25f
+        rimColor[1] = palette.accent[1] * 0.9f + 0.28f
+        rimColor[2] = palette.accent[2] * 0.9f + 0.30f
+
+        // Camera (spherical orbit around the model).
+        val cosPitch = cos(pitch)
+        val eyeX = sin(yaw) * cosPitch * distance
+        val eyeY = targetY + sin(pitch) * distance * 0.6f + 0.05f
+        val eyeZ = cos(yaw) * cosPitch * distance
+        Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, 0f, targetY, 0f, 0f, 1f, 0f)
+        Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
+
+        GLES20.glClearColor(bgColorTop[0] * 0.5f, bgColorTop[1] * 0.5f, bgColorTop[2] * 0.5f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+
+        // ---- 1) Background (no blending — fully replaces the clear color) --
+        GLES20.glDisable(GLES20.GL_BLEND)
+        drawBackground()
+        GLES20.glEnable(GLES20.GL_BLEND)
+
+        // ---- 2/3/4) Base ring, light cone, particles ------------------------
+        drawGlow(ringBuffer, 384, ringColor, 0.85f, viewProjection)
+        Matrix.setIdentityM(modelRotate, 0)
+        Matrix.rotateM(modelRotate, 0, timeSeconds * 12f, 0f, 1f, 0f)
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
+        drawGlow(coneBuffer, 288, coneColor, 1.0f, mvp)
+        drawParticles()
+
+        // ---- 5) Avatar hologram ---------------------------------------------
+        drawModel()
+    }
+
+    // ------------------------------------------------------------------
+    // Layer draws
+    // ------------------------------------------------------------------
+
+    private fun drawBackground() {
+        GLES20.glUseProgram(bgProgram)
+        bindQuad(bgProgram, "aPos", bgQuadBuffer, 2)
+        GLES20.glUniform3f(uniform(bgProgram, "uTop"), bgColorTop[0], bgColorTop[1], bgColorTop[2])
+        GLES20.glUniform3f(uniform(bgProgram, "uBottom"), bgColorBottom[0], bgColorBottom[1], bgColorBottom[2])
+        GLES20.glUniform3f(uniform(bgProgram, "uGlow"), glowColor[0], glowColor[1], glowColor[2])
+        GLES20.glUniform1f(uniform(bgProgram, "uTime"), timeSeconds)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+    }
+
+    private fun drawGlow(buffer: FloatBuffer?, vertexCount: Int, color: FloatArray, alpha: Float, mvpMatrix: FloatArray) {
+        val buf = buffer ?: return
+        GLES20.glUseProgram(glowProgram)
+        val posLoc = attribute(glowProgram, "aPos")
+        val alphaLoc = attribute(glowProgram, "aAlpha")
+        buf.position(0)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 16, buf)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        buf.position(3)
+        GLES20.glVertexAttribPointer(alphaLoc, 1, GLES20.GL_FLOAT, false, 16, buf)
+        GLES20.glEnableVertexAttribArray(alphaLoc)
+        GLES20.glUniformMatrix4fv(uniform(glowProgram, "uMVP"), 1, false, mvpMatrix, 0)
+        GLES20.glUniform3f(uniform(glowProgram, "uColor"), color[0], color[1], color[2])
+        GLES20.glUniform1f(uniform(glowProgram, "uAlpha"), alpha)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+    }
+
+    private fun drawParticles() {
+        val seeds = particleSeedBuffer ?: return
+        val sizes = particleSizeBuffer ?: return
+        GLES20.glUseProgram(particleProgram)
+        val seedLoc = attribute(particleProgram, "aSeed")
+        val sizeLoc = attribute(particleProgram, "aSize")
+        seeds.position(0)
+        GLES20.glVertexAttribPointer(seedLoc, 4, GLES20.GL_FLOAT, false, 0, seeds)
+        GLES20.glEnableVertexAttribArray(seedLoc)
+        sizes.position(0)
+        GLES20.glVertexAttribPointer(sizeLoc, 1, GLES20.GL_FLOAT, false, 0, sizes)
+        GLES20.glEnableVertexAttribArray(sizeLoc)
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
+        GLES20.glUniformMatrix4fv(uniform(particleProgram, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniform1f(uniform(particleProgram, "uTime"), timeSeconds)
+        GLES20.glUniform1f(uniform(particleProgram, "uHeight"), TARGET_HEIGHT)
+        GLES20.glUniform1f(uniform(particleProgram, "uTopRadius"), 0.3f)
+        GLES20.glUniform3f(uniform(particleProgram, "uColor"), glowColor[0], glowColor[1], glowColor[2])
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, PARTICLE_COUNT)
+    }
+
+    private fun drawModel() {
+        val buf = modelBuffer ?: return
+        GLES20.glUseProgram(hologramProgram)
+
+        // model = rotY(yaw) * fix  (fix centers the mesh and scales it to ~1.8u)
+        Matrix.setIdentityM(modelRotate, 0)
+        Matrix.rotateM(modelRotate, 0, Math.toDegrees(yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+        Matrix.multiplyMM(model, 0, modelRotate, 0, modelFix, 0)
+        Matrix.multiplyMM(modelView, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, projection, 0, modelView, 0)
+        // Normal matrix: upper-left 3x3 of modelView (rigid + uniform scale).
+        normalMat[0] = modelView[0]; normalMat[1] = modelView[1]; normalMat[2] = modelView[2]
+        normalMat[3] = modelView[4]; normalMat[4] = modelView[5]; normalMat[5] = modelView[6]
+        normalMat[6] = modelView[8]; normalMat[7] = modelView[9]; normalMat[8] = modelView[10]
+
+        val posLoc = attribute(hologramProgram, "aPos")
+        val norLoc = attribute(hologramProgram, "aNormal")
+        buf.position(0)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 24, buf)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        buf.position(3)
+        GLES20.glVertexAttribPointer(norLoc, 3, GLES20.GL_FLOAT, false, 24, buf)
+        GLES20.glEnableVertexAttribArray(norLoc)
+
+        GLES20.glUniformMatrix4fv(uniform(hologramProgram, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(uniform(hologramProgram, "uMV"), 1, false, modelView, 0)
+        GLES20.glUniformMatrix3fv(uniform(hologramProgram, "uNormalMat"), 1, false, normalMat, 0)
+        GLES20.glUniform1f(uniform(hologramProgram, "uMinY"), 0f)
+        GLES20.glUniform1f(uniform(hologramProgram, "uInvHeight"), 1f / TARGET_HEIGHT)
+        GLES20.glUniform3f(uniform(hologramProgram, "uColorLow"), colorLow[0], colorLow[1], colorLow[2])
+        GLES20.glUniform3f(uniform(hologramProgram, "uColorHigh"), colorHigh[0], colorHigh[1], colorHigh[2])
+        GLES20.glUniform3f(uniform(hologramProgram, "uRimColor"), rimColor[0], rimColor[1], rimColor[2])
+        GLES20.glUniform1f(uniform(hologramProgram, "uTime"), timeSeconds)
+        GLES20.glUniform1f(uniform(hologramProgram, "uScanDensity"), 14f)
+        GLES20.glUniform1f(uniform(hologramProgram, "uPulse"), speakingLevel)
+        GLES20.glUniform1f(uniform(hologramProgram, "uSpeaking"), speakingLevel)
+        GLES20.glUniform1f(uniform(hologramProgram, "uAlpha"), 1f)
+
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glCullFace(GLES20.GL_BACK)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+    }
+
+    /** Upload the parsed/fallback mesh (GL thread only) and precompute the fit matrix. */
+    private fun applyModel(parsed: GlbParser.Model) {
+        var total = 0
+        for (p in parsed.primitives) total += p.positions.size / 3
+        val interleaved = FloatArray(total * 6)
+        var k = 0
+        for (p in parsed.primitives) {
+            val n = p.positions.size / 3
+            for (v in 0 until n) {
+                interleaved[k++] = p.positions[v * 3]
+                interleaved[k++] = p.positions[v * 3 + 1]
+                interleaved[k++] = p.positions[v * 3 + 2]
+                interleaved[k++] = p.normals[v * 3]
+                interleaved[k++] = p.normals[v * 3 + 1]
+                interleaved[k++] = p.normals[v * 3 + 2]
+            }
+        }
+        modelBuffer = floatBufferOf(interleaved)
+        modelVertexCount = total
+
+        val height = parsed.height
+        modelScale = if (height > 1e-4f) TARGET_HEIGHT / height else 1f
+        // fix = translate(-cx, -minY, -cz) * scale(s): feet at y=0, centered on origin.
+        val translate = FloatArray(16)
+        Matrix.setIdentityM(translate, 0)
+        translate[12] = -parsed.centerX
+        translate[13] = -parsed.minY
+        translate[14] = -parsed.centerZ
+        val scale = FloatArray(16)
+        Matrix.setIdentityM(scale, 0)
+        scale[0] = modelScale; scale[5] = modelScale; scale[10] = modelScale
+        // fix = scale * translate: p' = s * (p - pivot) → feet at y=0, centered.
+        Matrix.multiplyMM(modelFix, 0, scale, 0, translate, 0)
+    }
+
+    // ------------------------------------------------------------------
+    // Procedural geometry (base ring / cone / particles)
+    // ------------------------------------------------------------------
+
+    /** Ring layout: interleave [pos(3), alpha(1)] per vertex, 2 triangles per segment. */
+    private fun buildRing(segments: Int): FloatArray {
+        val verts = ArrayList<Float>(segments * 6 * 4)
+        val rInner = 0.30f
+        val rOuter = 0.56f
+        val y = 0.004f
+        for (s in 0 until segments) {
+            val a0 = (s.toFloat() / segments) * 2f * Math.PI.toFloat()
+            val a1 = ((s + 1).toFloat() / segments) * 2f * Math.PI.toFloat()
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val i0 = floatArrayOf(rInner * c0, y, rInner * s0, 1.0f)
+            val i1 = floatArrayOf(rInner * c1, y, rInner * s1, 1.0f)
+            val o0 = floatArrayOf(rOuter * c0, y, rOuter * s0, 0.0f)
+            val o1 = floatArrayOf(rOuter * c1, y, rOuter * s1, 0.0f)
+            // Two triangles: (i0, o0, o1) and (i0, o1, i1)
+            listOf(i0, o0, o1, i0, o1, i1).forEach { v ->
+                verts.add(v[0]); verts.add(v[1]); verts.add(v[2]); verts.add(v[3])
+            }
+        }
+        return verts.toFloatArray()
+    }
+
+    /** Cone layout: [pos(3), alpha(1)], alpha fades from base to top. */
+    private fun buildCone(segments: Int): FloatArray {
+        val verts = ArrayList<Float>(segments * 6 * 4)
+        val rBottom = 0.52f
+        val rTop = 0.16f
+        val yBottom = 0.0f
+        val yTop = TARGET_HEIGHT
+        for (s in 0 until segments) {
+            val a0 = (s.toFloat() / segments) * 2f * Math.PI.toFloat()
+            val a1 = ((s + 1).toFloat() / segments) * 2f * Math.PI.toFloat()
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val b0 = floatArrayOf(rBottom * c0, yBottom, rBottom * s0, 0.16f)
+            val b1 = floatArrayOf(rBottom * c1, yBottom, rBottom * s1, 0.16f)
+            val t0 = floatArrayOf(rTop * c0, yTop, rTop * s0, 0.30f)
+            val t1 = floatArrayOf(rTop * c1, yTop, rTop * s1, 0.30f)
+            listOf(b0, t0, t1, b0, t1, b1).forEach { v ->
+                verts.add(v[0]); verts.add(v[1]); verts.add(v[2]); verts.add(v[3])
+            }
+        }
+        return verts.toFloatArray()
+    }
+
+    /** Particle seeds: [angle, radius, speed, phase] + point sizes. */
+    private fun buildParticles(count: Int): Pair<FloatArray, FloatArray> {
+        val seeds = FloatArray(count * 4)
+        val sizes = FloatArray(count)
+        val rand = java.util.Random(20261) // deterministic scene
+        for (i in 0 until count) {
+            seeds[i * 4] = rand.nextFloat() * 2f * Math.PI.toFloat()
+            seeds[i * 4 + 1] = 0.08f + rand.nextFloat() * 0.34f
+            seeds[i * 4 + 2] = 0.05f + rand.nextFloat() * 0.12f
+            seeds[i * 4 + 3] = rand.nextFloat()
+            sizes[i] = 6f + rand.nextFloat() * 10f
+        }
+        return Pair(seeds, sizes)
+    }
+
+    // ------------------------------------------------------------------
+    // GL helpers
+    // ------------------------------------------------------------------
+
+    private fun floatBufferOf(array: FloatArray): FloatBuffer =
+        ByteBuffer.allocateDirect(array.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply { put(array); position(0) }
+
+    private fun linkProgram(vertexSource: String, fragmentSource: String): Int {
+        val vs = compileShader(GLES20.GL_VERTEX_SHADER, vertexSource)
+        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentSource)
+        val program = GLES20.glCreateProgram()
+        GLES20.glAttachShader(program, vs)
+        GLES20.glAttachShader(program, fs)
+        GLES20.glLinkProgram(program)
+        val linked = IntArray(1)
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0)
+        if (linked[0] == 0) {
+            val log = GLES20.glGetProgramInfoLog(program)
+            GLES20.glDeleteProgram(program)
+            throw IllegalStateException("Program link failed: $log")
+        }
+        return program
+    }
+
+    private fun compileShader(type: Int, source: String): Int {
+        val shader = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(shader, source)
+        GLES20.glCompileShader(shader)
+        val compiled = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
+        if (compiled[0] == 0) {
+            val log = GLES20.glGetShaderInfoLog(shader)
+            GLES20.glDeleteShader(shader)
+            throw IllegalStateException("Shader compile failed: $log")
+        }
+        return shader
+    }
+
+    private fun uniform(program: Int, name: String): Int = GLES20.glGetUniformLocation(program, name)
+    private fun attribute(program: Int, name: String): Int = GLES20.glGetAttribLocation(program, name)
+
+    private fun bindQuad(program: Int, attrName: String, buffer: FloatBuffer?, components: Int) {
+        val buf = buffer ?: return
+        val loc = attribute(program, attrName)
+        buf.position(0)
+        GLES20.glVertexAttribPointer(loc, components, GLES20.GL_FLOAT, false, 0, buf)
+        GLES20.glEnableVertexAttribArray(loc)
+    }
+
+    // ------------------------------------------------------------------
+    // Shaders (GLSL ES 1.00)
+    // ------------------------------------------------------------------
+
+    private const val BG_VERTEX = """
+        attribute vec2 aPos;
+        varying vec2 vUv;
+        void main() {
+            vUv = aPos * 0.5 + vec2(0.5);
+            gl_Position = vec4(aPos, 0.0, 1.0);
+        }
+    """
+
+    private const val BG_FRAGMENT = """
+        precision mediump float;
+        varying vec2 vUv;
+        uniform vec3 uTop;
+        uniform vec3 uBottom;
+        uniform vec3 uGlow;
+        uniform float uTime;
+        void main() {
+            vec3 col = mix(uBottom, uTop, vUv.y);
+            vec2 d = vUv - vec2(0.5, 0.40);
+            float glow = exp(-dot(d, d) * 6.5);
+            col += uGlow * glow * 0.42;
+            float sweep = 0.030 * sin(vUv.y * 6.0 - uTime * 0.35);
+            col += uGlow * sweep;
+            float vig = 1.0 - 0.40 * length(vUv - vec2(0.5));
+            gl_FragColor = vec4(col * vig, 1.0);
+        }
+    """
+
+    private const val GLOW_VERTEX = """
+        attribute vec3 aPos;
+        attribute float aAlpha;
+        uniform mat4 uMVP;
+        varying float vAlpha;
+        void main() {
+            vAlpha = aAlpha;
+            gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    private const val GLOW_FRAGMENT = """
+        precision mediump float;
+        varying float vAlpha;
+        uniform vec3 uColor;
+        uniform float uAlpha;
+        void main() {
+            gl_FragColor = vec4(uColor, vAlpha * uAlpha);
+        }
+    """
+
+    private const val PARTICLE_VERTEX = """
+        attribute vec4 aSeed;
+        attribute float aSize;
+        uniform mat4 uMVP;
+        uniform float uTime;
+        uniform float uHeight;
+        uniform float uTopRadius;
+        varying float vFade;
+        void main() {
+            float t = fract(aSeed.w + uTime * aSeed.z);
+            float shrink = mix(1.0, uTopRadius, t);
+            vec3 p = vec3(
+                cos(aSeed.x + t * 3.0) * aSeed.y * shrink,
+                t * uHeight,
+                sin(aSeed.x + t * 3.0) * aSeed.y * shrink
+            );
+            vFade = (1.0 - t) * (0.4 + 0.6 * t);
+            gl_PointSize = aSize;
+            gl_Position = uMVP * vec4(p, 1.0);
+        }
+    """
+
+    private const val PARTICLE_FRAGMENT = """
+        precision mediump float;
+        varying float vFade;
+        uniform vec3 uColor;
+        void main() {
+            float d = length(gl_PointCoord - vec2(0.5));
+            float a = smoothstep(0.5, 0.05, d) * vFade;
+            gl_FragColor = vec4(uColor, a * 0.65);
+        }
+    """
+
+    private const val HOLOGRAM_VERTEX = """
+        attribute vec3 aPos;
+        attribute vec3 aNormal;
+        uniform mat4 uMVP;
+        uniform mat4 uMV;
+        uniform mat3 uNormalMat;
+        uniform float uMinY;
+        uniform float uInvHeight;
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        varying float vH;
+        void main() {
+            vec4 viewPos = uMV * vec4(aPos, 1.0);
+            vViewPos = viewPos.xyz;
+            vNormal = uNormalMat * aNormal;
+            vH = clamp((aPos.y - uMinY) * uInvHeight, 0.0, 1.0);
+            gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    private const val HOLOGRAM_FRAGMENT = """
+        precision mediump float;
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        varying float vH;
+        uniform vec3 uColorLow;
+        uniform vec3 uColorHigh;
+        uniform vec3 uRimColor;
+        uniform float uTime;
+        uniform float uScanDensity;
+        uniform float uPulse;
+        uniform float uSpeaking;
+        uniform float uAlpha;
+        void main() {
+            vec3 n = normalize(vNormal);
+            vec3 v = normalize(-vViewPos);
+            float fres = pow(1.0 - abs(dot(n, v)), 1.8);
+            vec3 base = mix(uColorLow, uColorHigh, vH);
+            float scan = 0.70 + 0.30 * sin(vH * uScanDensity - uTime * (2.6 + uSpeaking * 3.5));
+            float bands = 0.90 + 0.10 * sin(vH * 42.0 + uTime * 1.1);
+            float flicker = 0.93 + 0.05 * sin(uTime * 41.0) + 0.02 * sin(uTime * 7.7);
+            float body = (0.34 + 0.66 * scan) * bands * flicker;
+            vec3 col = base * body + uRimColor * (fres * (0.85 + uPulse * 0.5));
+            float mouth = smoothstep(0.84, 0.90, vH) * smoothstep(0.99, 0.93, vH);
+            col += uRimColor * uSpeaking * mouth * (0.30 + 0.30 * sin(uTime * 16.0));
+            float alpha = uAlpha * flicker * (0.30 + 0.45 * fres + 0.25 * scan);
+            gl_FragColor = vec4(col, alpha);
+        }
+    """
+}

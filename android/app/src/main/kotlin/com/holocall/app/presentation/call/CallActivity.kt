@@ -14,8 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
@@ -25,8 +27,11 @@ import com.holocall.app.signaling.SignalingClient
 import com.holocall.app.webrtc.WebRtcManager
 import com.holocall.calls.data.ActiveCallData
 import com.holocall.calls.presentation.ActiveCallScreen
+import com.holocall.common.util.Result
+import com.holocall.common.util.safeApiCall
 import com.holocall.design.theme.HolocallTheme
 import com.holocall.network.data.local.TokenManager
+import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -87,6 +92,7 @@ class CallActivity : ComponentActivity() {
 
     @Inject lateinit var webrtcManager: WebRtcManager
     @Inject lateinit var tokenManager: TokenManager
+    @Inject lateinit var apiClient: HolocallApiClient
 
     private var signalingClient: SignalingClient? = null
     private var isMicOn = true
@@ -104,6 +110,13 @@ class CallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // The hologram stage is a full-screen GLSurfaceView: its surface is
+        // composited BELOW the window, so the window background must be
+        // transparent or it would paint over the GL scene.
+        window.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
+        )
 
         // Start call service (foreground notification + process priority)
         startCallService()
@@ -129,17 +142,40 @@ class CallActivity : ComponentActivity() {
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
+                    // Transparent: the hologram stage (GLSurfaceView) renders
+                    // its own full-screen scene underneath and must not be
+                    // covered by an opaque window background.
+                    color = Color.Transparent,
                 ) {
+                    var callData by remember { mutableStateOf(getCallDataFromIntent()) }
+
+                    // Fetch the peer's avatar GLB (signed URL) for the hologram.
+                    LaunchedEffect(callData.contactId) {
+                        if (callData.contactId.isNotBlank()) {
+                            when (val res = safeApiCall { apiClient.getPeerAvatar(callData.contactId) }) {
+                                is Result.Success -> {
+                                    val url = res.data.body()?.avatar?.modelUrl
+                                    if (!url.isNullOrBlank()) {
+                                        callData = callData.copy(remoteAvatarUrl = url)
+                                    } else {
+                                        Timber.d("Peer avatar has no model URL — hologram uses fallback")
+                                    }
+                                }
+                                is Result.Error -> Timber.w("Peer avatar fetch failed — hologram uses fallback")
+                                is Result.Loading -> Unit
+                            }
+                        }
+                    }
+
                     ActiveCallScreen(
-                        callData = getCallDataFromIntent(),
+                        callData = callData,
                         onToggleMic = { handleToggleMic() },
                         onToggleSpeaker = { handleToggleSpeaker() },
                         onToggleCamera = { handleToggleCamera() },
                         onSwitchCamera = { /* TODO: Switch front/back camera */ },
                         onEndCall = { handleEndCall() },
-                        onChangeAngle = { /* TODO: Change camera angle */ },
-                        onChangeBackground = { /* TODO: Change background */ },
+                        onChangeAngle = { /* handled inside the hologram stage */ },
+                        onChangeBackground = { /* handled inside the hologram stage */ },
                         onOpenChat = { /* TODO: Open chat overlay */ },
                     )
                 }

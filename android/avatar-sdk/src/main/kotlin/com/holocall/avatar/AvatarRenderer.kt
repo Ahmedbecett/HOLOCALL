@@ -34,19 +34,27 @@ class AvatarRenderer(
         Timber.d("Loading avatar model from: $modelUrl")
         callback.onProgress(0f)
 
-        // Simulate loading process
-        // In production, this would use Unity's GLB loader or a native 3D renderer
-        callback.onProgress(0.5f)
-
-        // TODO: Implement actual GLB model loading
-        // Options:
-        // 1. Unity as a Library - load GLB in Unity runtime
-        // 2. Android SceneView (API 33+) for basic 3D display
-        // 3. Custom OpenGL ES renderer with glTF parser
-
-        callback.onProgress(1.0f)
-        isLoaded = true
-        callback.onSuccess()
+        // Real GLB pipeline (no Unity, no 3rd-party SDK):
+        // download -> validate by parsing -> report success.
+        // The actual RENDERING happens in HologramAvatarView/HologramAvatar
+        // (Compose); this engine API exists for non-UI orchestration.
+        Thread {
+            try {
+                val bytes = GlbFetcher.fetch(modelUrl)
+                callback.onProgress(0.6f)
+                GlbParser.parse(bytes) // throws when unusable
+                callback.onProgress(1f)
+                isLoaded = true
+                callback.onSuccess()
+            } catch (t: Throwable) {
+                Timber.w(t, "Avatar model load failed: $modelUrl")
+                isLoaded = false
+                callback.onError(t.message ?: "Model load failed")
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun startLipSync(audioData: ByteArray, sampleRate: Int) {

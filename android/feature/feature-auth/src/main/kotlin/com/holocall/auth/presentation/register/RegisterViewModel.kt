@@ -71,7 +71,7 @@ class RegisterViewModel @Inject constructor(
                 )
             }) {
                 is Result.Success -> {
-                    val authResponse = result.data.data
+                    val authResponse = result.data.body()
                     if (authResponse != null) {
                         tokenManager.saveTokens(
                             accessToken = authResponse.accessToken,

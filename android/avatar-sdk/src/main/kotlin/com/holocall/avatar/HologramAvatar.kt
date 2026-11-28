@@ -1,0 +1,76 @@
+package com.holocall.avatar
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+
+/** Simplified hologram load state for Compose callers. */
+enum class HologramLoadState { LOADING, READY, FALLBACK }
+
+/**
+ * Compose entry point for the hologram stage.
+ *
+ * Renders the avatar GLB (from a signed URL) as a glowing interactive
+ * hologram. When the URL is null/unreachable the procedural humanoid is
+ * shown instead — the stage is never blank.
+ *
+ * @param modelUrl   signed GLB url (peer's during calls, own in preview)
+ * @param speaking   drives the mouth-glow band + faster scanlines
+ * @param viewMode   camera framing preset (HALF_BODY / FULL_BODY / HEAD_ONLY)
+ * @param backgroundStyle  palette index 0..2 (cycled by the Background button)
+ * @param onSingleTap  called for taps on the stage (toggle call controls)
+ * @param onLoadState  loading lifecycle updates
+ */
+@Composable
+fun HologramAvatar(
+    modelUrl: String?,
+    modifier: Modifier = Modifier,
+    speaking: Boolean = false,
+    viewMode: ViewMode = ViewMode.HALF_BODY,
+    backgroundStyle: Int = 0,
+    autoRotate: Boolean = true,
+    onSingleTap: (() -> Unit)? = null,
+    onLoadState: ((HologramLoadState) -> Unit)? = null,
+) {
+    val currentOnTap by rememberUpdatedState(onSingleTap)
+    val currentOnState by rememberUpdatedState(onLoadState)
+
+    AndroidView(
+        factory = { context ->
+            HologramAvatarView(context).apply {
+                listener = object : HologramLoadListener {
+                    override fun onLoading(modelUrl: String?) {
+                        currentOnState?.invoke(HologramLoadState.LOADING)
+                    }
+
+                    override fun onReady(usedRealModel: Boolean) {
+                        currentOnState?.invoke(HologramLoadState.READY)
+                    }
+
+                    override fun onFallback(reason: String) {
+                        currentOnState?.invoke(HologramLoadState.FALLBACK)
+                    }
+                }
+                setAutoRotate(autoRotate)
+                setSpeaking(speaking)
+                setViewMode(viewMode)
+                setBackgroundStyle(backgroundStyle)
+                setModelUrl(modelUrl)
+            }
+        },
+        onRelease = { it.dispose() },
+        update = { view ->
+            view.onSingleTap = { currentOnTap?.invoke() }
+            view.setAutoRotate(autoRotate)
+            view.setSpeaking(speaking)
+            view.setViewMode(viewMode)
+            view.setBackgroundStyle(backgroundStyle)
+            if (view.currentUrl != modelUrl) {
+                view.setModelUrl(modelUrl)
+            }
+        },
+        modifier = modifier,
+    )
+}
