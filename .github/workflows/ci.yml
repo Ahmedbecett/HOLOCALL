@@ -95,12 +95,11 @@ jobs:
         if: failure()
         run: |
           if [ -f /tmp/gradle.log ]; then
-            grep -E "^e: |error:|FAILURE|What went wrong|Caused by|SDK location|A problem occurred" /tmp/gradle.log | tail -25 | while IFS= read -r line; do echo "::error::$line"; done
-            tail -5 /tmp/gradle.log | while IFS= read -r line; do echo "::error::$line"; done
+            sed -n '/What went wrong/,+18p' /tmp/gradle.log | tail -20 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E "^e: |error:|FAILURE|Caused by" /tmp/gradle.log | tail -15 | while IFS= read -r line; do echo "::error::$line"; done
           else
             echo "::error::gradle.log missing — build step never ran"
           fi
-          echo "::error::ANDROID_HOME=${ANDROID_HOME:-unset} cmdline-tools=$(ls "$HOME/android-sdk/cmdline-tools" 2>/dev/null | tr '\n' ' ')"
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
