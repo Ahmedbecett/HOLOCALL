@@ -123,7 +123,7 @@ for (const [fname, content] of [
   ['default.d.ts', `export * from './index';\nexport { default } from './index';\n`],
   [
     'index.js',
-    `'use strict';\n/* Local stub — real generated client replaces this in CI/production. */\nfunction delegateStub(name) {\n  const handler = { get: () => async () => { throw new Error('Local Prisma stub: ' + name + ' is not connected to a database (sandbox build only)'); } };\n  return new Proxy({}, handler);\n}\nclass PrismaClient {\n  constructor() {\n    return new Proxy(this, { get: (target, prop) => target[prop] || delegateStub(String(prop)) });\n  }\n}\nmodule.exports = PrismaClient;\nmodule.exports.default = PrismaClient;\nObject.assign(module.exports, { Prisma: { JsonValue: null } });\n`,
+    `'use strict';\n/* Local stub — real generated client replaces this in CI/production. */\nfunction delegateStub(name) {\n  const handler = { get: () => async () => { throw new Error('Local Prisma stub: ' + name + ' is not connected to a database (sandbox build only)'); } };\n  return new Proxy({}, handler);\n}\nclass PrismaClient {\n  constructor() {\n    return new Proxy(this, { get: (target, prop) => target[prop] || delegateStub(String(prop)) });\n  }\n}\nmodule.exports = PrismaClient;\nmodule.exports.default = PrismaClient;\nObject.assign(module.exports, { Prisma: { JsonValue: null, ModelName: {} }, PrismaClient });\n`,
   ],
   ['default.js', `module.exports = require('./index');\n`],
 ]) {
