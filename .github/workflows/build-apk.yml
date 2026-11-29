@@ -41,7 +41,12 @@ jobs:
 
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1 && find android/app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do echo "APK produced: $f ($(wc -c < "$f") bytes)"; done
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
+          echo "=== APK check ==="
+          find android/app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
+            echo "APK produced: $f ($(wc -c < "$f") bytes)"
+          done
 
       - name: Publish gradle failure details (as annotations)
         if: failure()
