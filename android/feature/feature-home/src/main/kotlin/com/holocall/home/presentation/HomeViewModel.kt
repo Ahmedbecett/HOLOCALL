@@ -33,7 +33,8 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = safeApiCall { apiClient.getMe() }) {
                 is Result.Success -> {
-                    val user = result.data.body()
+                    val resp = result.data
+                    val user = if (resp.isSuccessful) resp.body() else null
                     if (user != null) {
                         try {
                             userCache.saveUser(com.google.gson.Gson().toJson(user))
@@ -48,7 +49,8 @@ class HomeViewModel @Inject constructor(
                             ),
                         )
                     } else {
-                        loadFromCacheOrError()
+                        // Surface the REAL HTTP status — never mask it.
+                        loadFromCacheOrError("Server error HTTP ${resp.code()}")
                     }
                 }
                 is Result.Error -> {

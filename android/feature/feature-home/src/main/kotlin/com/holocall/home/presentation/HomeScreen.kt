@@ -29,12 +29,15 @@ fun HomeScreen(
     onNavigateToProfile: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToAvatarCreation: () -> Unit,
-    onStartCall: (contactId: String) -> Unit,
+    onStartCall: (contactId: String, callMode: String) -> Unit,
     viewModel: HomeViewModel? = null,
 ) {
     val homeState by viewModel?.homeState?.collectAsState() ?: remember {
         mutableStateOf(HomeState.Loading)
     }
+    // Call-mode chooser (product requirement): the caller picks Standard
+    // Video / 3D Human / AR Presence per call — never forced.
+    var pendingContactId by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -240,7 +243,7 @@ fun HomeScreen(
                     items(data.recentContacts) { contact ->
                         ContactListItem(
                             contact = contact,
-                            onCallClick = { onStartCall(contact.id) },
+                            onCallClick = { pendingContactId = contact.id },
                             onMessageClick = { /* Navigate to conversation */ },
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -248,6 +251,72 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    // ---- Call-mode chooser dialog (product requirement #2) ----
+    pendingContactId?.let { contactId ->
+        AlertDialog(
+            onDismissRequest = { pendingContactId = null },
+            containerColor = HolocallColors.SurfaceCard,
+            title = {
+                Text("Choose call mode", color = HolocallColors.TextPrimary)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(
+                        onClick = { pendingContactId = null; onStartCall(contactId, "STANDARD") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = null, tint = HolocallColors.TextPrimary)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text("Standard Video Call", color = HolocallColors.TextPrimary)
+                            Text(
+                                "Classic camera + mic call",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HolocallColors.TextSecondary,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { pendingContactId = null; onStartCall(contactId, "HOLOGRAM") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.ViewInAr, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text("3D Human Call", color = HolocallColors.PrimaryBlue)
+                            Text(
+                                "Live hologram: follows head, voice, smile",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HolocallColors.TextSecondary,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { pendingContactId = null; onStartCall(contactId, "AR") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.ViewInAr, contentDescription = null, tint = HolocallColors.PrimaryPurple)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text("AR Presence Call", color = HolocallColors.PrimaryPurple)
+                            Text(
+                                "Hologram in your real room (ARCore)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HolocallColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingContactId = null }) {
+                    Text("Cancel", color = HolocallColors.TextSecondary)
+                }
+            },
+        )
     }
 }
 
