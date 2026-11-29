@@ -26,7 +26,8 @@ class HomeViewModel @Inject constructor(
     val homeState: StateFlow<HomeState> = _homeState.asStateFlow()
 
     /** Call-start failures surface as a Toast — never a silent dead button. */
-    private val _callError = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private val _callError =
+        kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
     val callError: kotlinx.coroutines.flow.SharedFlow<String> = _callError.asSharedFlow()
 
     init {
