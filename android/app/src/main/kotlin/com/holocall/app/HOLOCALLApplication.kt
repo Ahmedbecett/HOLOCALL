@@ -13,9 +13,8 @@ import timber.log.Timber
 class HOLOCALLApplication : Application() {
 
     override fun onCreate() {
-        // CrashCatcher FIRST — before anything that could itself crash, so a
-        // device-only bring-up failure is captured as a shareable report
-        // (shown by CrashReportActivity when the report file exists).
+        // CrashCatcher is installed even earlier by StartupCatcherProvider
+        // (before Firebase/Hilt providers). Installing again is idempotent.
         CrashCatcher.install(this)
 
         super.onCreate()
