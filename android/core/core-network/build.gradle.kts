@@ -37,9 +37,12 @@ android {
 }
 
 dependencies {
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.gson)
-    implementation(libs.okhttp)
+    // api() — not implementation(): HolocallApiClient's public surface returns
+    // retrofit2.Response<T>, so every consumer (avatar-sdk, feature modules)
+    // needs retrofit + okhttp on their compile classpath.
+    api(libs.retrofit)
+    api(libs.retrofit.converter.gson)
+    api(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.coroutines.core)
     implementation(libs.coroutines.android)
