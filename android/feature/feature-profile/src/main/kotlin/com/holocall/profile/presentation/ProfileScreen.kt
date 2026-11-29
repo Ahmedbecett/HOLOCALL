@@ -194,6 +194,15 @@ fun ProfileScreen(
                         text = (profileState as ProfileState.Error).message,
                         color = HolocallColors.Error,
                     )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = { viewModel?.loadProfile() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HolocallColors.PrimaryBlue,
+                        ),
+                    ) {
+                        Text("Retry")
+                    }
                 }
             }
         }

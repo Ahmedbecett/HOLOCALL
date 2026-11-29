@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.holocall.avatar.HologramAvatar
+import com.holocall.avatar.ViewMode
 import com.holocall.calls.data.IncomingCallData
 import com.holocall.design.theme.HolocallColors
 
@@ -47,19 +49,20 @@ fun IncomingCallScreen(
     )
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        HolocallColors.PrimaryBackground,
-                        HolocallColors.SecondaryBackground,
-                        HolocallColors.PrimaryBackground,
-                    ),
-                ),
-            ),
+        modifier = Modifier.fillMaxSize(),
     ) {
-        // Ambient glow behind avatar
+        // The caller's hologram IS the background (concept-style incoming
+        // call): full-screen GL scene — projection base, light cone, rising
+        // particles. Falls back to the procedural humanoid when no avatar.
+        com.holocall.avatar.HologramAvatar(
+            modelUrl = callData.remoteAvatarUrl,
+            modifier = Modifier.fillMaxSize(),
+            speaking = false,
+            viewMode = com.holocall.avatar.ViewMode.FULL_BODY,
+            backgroundStyle = 0,
+        )
+
+        // Ambient glow behind the info panel
         Box(
             modifier = Modifier
                 .size(300.dp)

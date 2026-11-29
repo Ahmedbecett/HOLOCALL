@@ -9,13 +9,19 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.holocall.app.presentation.navigation.route.MainRoutes
 import com.holocall.calls.data.IncomingCallData
 import com.holocall.calls.presentation.IncomingCallScreen
 import com.holocall.design.theme.HolocallTheme
 import com.holocall.network.data.remote.HolocallApiClient
+import com.holocall.common.util.Result
+import com.holocall.common.util.safeApiCall
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -84,8 +90,26 @@ class IncomingCallActivity : ComponentActivity() {
 
         setContent {
             HolocallTheme {
+                // Fetch the caller's avatar GLB (signed URL) so the incoming
+                // screen shows THEIR hologram; fallback humanoid otherwise.
+                var callData by remember { mutableStateOf(getCallDataFromIntent()) }
+
+                LaunchedEffect(callData.callerId) {
+                    if (callData.callerId.isNotBlank()) {
+                        when (val res = safeApiCall { apiClient.getPeerAvatar(callData.callerId) }) {
+                            is Result.Success -> {
+                                val url = res.data.body()?.avatar?.modelUrl
+                                if (!url.isNullOrBlank()) {
+                                    callData = callData.copy(remoteAvatarUrl = url)
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+
                 IncomingCallScreen(
-                    callData = getCallDataFromIntent(),
+                    callData = callData,
                     onAccept = { handleAccept() },
                     onDecline = { handleDecline() },
                     onMuteRingtone = { /* Mute ringtone */ },

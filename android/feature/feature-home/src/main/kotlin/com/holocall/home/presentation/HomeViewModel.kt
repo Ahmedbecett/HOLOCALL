@@ -19,6 +19,7 @@ import javax.inject.Inject
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
+    private val userCache: com.holocall.network.data.local.UserCache,
 ) : ViewModel() {
 
     private val _homeState = MutableStateFlow<HomeState>(HomeState.Loading)
@@ -30,29 +31,64 @@ class HomeViewModel @Inject constructor(
 
     fun loadHomeData() {
         viewModelScope.launch {
-            _homeState.value = HomeState.Loading
-
             when (val result = safeApiCall { apiClient.getMe() }) {
                 is Result.Success -> {
                     val user = result.data.body()
                     if (user != null) {
+                        try {
+                            userCache.saveUser(com.google.gson.Gson().toJson(user))
+                        } catch (_: Throwable) {
+                        }
                         _homeState.value = HomeState.Success(
                             HomeData(
                                 userId = user.id,
                                 username = user.username,
                                 displayName = user.displayName,
                                 recentContacts = emptyList(), // TODO: Load from contacts
-                            )
+                            ),
                         )
                     } else {
-                        _homeState.value = HomeState.Error("Failed to load user data")
+                        loadFromCacheOrError()
                     }
                 }
                 is Result.Error -> {
-                    _homeState.value = HomeState.Error(result.message ?: "Failed to load home data")
+                    loadFromCacheOrError(result.message)
                 }
                 is Result.Loading -> {}
             }
+        }
+    }
+
+    /**
+     * Free-hosting cold start / flaky network: show the cached user at once
+     * (flagged) instead of a dead-end error screen.
+     */
+    private suspend fun loadFromCacheOrError(networkMessage: String? = null) {
+        val cachedJson = try {
+            userCache.readUser()
+        } catch (_: Throwable) {
+            null
+        }
+        val cached = cachedJson?.let {
+            try {
+                com.google.gson.Gson().fromJson(it, com.holocall.network.data.model.UserResponse::class.java)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (cached != null) {
+            _homeState.value = HomeState.Success(
+                HomeData(
+                    userId = cached.id,
+                    username = cached.username,
+                    displayName = cached.displayName,
+                    recentContacts = emptyList(),
+                    fromCache = true,
+                ),
+            )
+        } else {
+            val hint = "Server may be waking up (free hosting) — tap Retry"
+            _homeState.value = HomeState.Error(networkMessage?.takeIf { it.isNotBlank() } ?: hint)
         }
     }
 
@@ -88,6 +124,8 @@ data class HomeData(
     val username: String,
     val displayName: String?,
     val recentContacts: List<ContactItem>,
+    /** True when shown from the local cache because the network failed. */
+    val fromCache: Boolean = false,
 )
 
 sealed class HomeState {

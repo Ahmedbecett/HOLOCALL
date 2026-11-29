@@ -1,9 +1,9 @@
 package com.holocall.app.presentation.splash
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -11,16 +11,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.holocall.app.BuildConfig
+import com.holocall.app.R
 import com.holocall.design.theme.HolocallColors
 import kotlinx.coroutines.delay
 
 /**
- * Splash Screen - First screen shown when app launches.
- * Shows HOLOCALL logo with light animation effect.
+ * Splash Screen (v1.1.0 redesign, per the product concept):
+ *  - glowing HOLOCALL hologram logo (the launcher concept icon)
+ *  - "Welcome to HOLOCALL" with a soft neon glow
+ *  - app version pinned at the bottom
+ *  - short (~0.9s): the app must feel FAST
  */
 @Composable
 fun SplashScreen(
@@ -28,18 +36,26 @@ fun SplashScreen(
     onNavigateToHome: () -> Unit,
     checkSession: suspend () -> Boolean,
 ) {
-    val infiniteTransition = rememberInfiniteTransition()
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.5f,
+    val pulse = rememberInfiniteTransition()
+    val glowAlpha by pulse.animateFloat(
+        initialValue = 0.55f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = EaseInOut),
+            animation = tween(900, easing = EaseInOut),
+            repeatMode = RepeatMode.Reverse,
+        ),
+    )
+    val glowSize by pulse.animateFloat(
+        initialValue = 138f,
+        targetValue = 154f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = EaseInOut),
             repeatMode = RepeatMode.Reverse,
         ),
     )
 
     LaunchedEffect(Unit) {
-        delay(2000) // Show splash for 2 seconds
+        delay(900)
         val hasSession = checkSession()
         if (hasSession) {
             onNavigateToHome()
@@ -65,49 +81,55 @@ fun SplashScreen(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Logo placeholder (will be replaced with actual logo)
+            // Glowing hologram logo
             Box(
-                modifier = Modifier
-                    .size(120.dp)
-                    .alpha(alpha),
+                modifier = Modifier.size(glowSize.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "H",
-                    fontSize = 60.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = HolocallColors.PrimaryBlue,
+                Image(
+                    painter = painterResource(id = R.drawable.splash_logo),
+                    contentDescription = "HOLOCALL logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(glowAlpha),
                 )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // App name
             Text(
-                text = "HOLOCALL",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = HolocallColors.PrimaryBlue,
+                text = "Welcome to HOLOCALL",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    shadow = Shadow(
+                        color = HolocallColors.PrimaryBlue.copy(alpha = glowAlpha),
+                        blurRadius = 24f,
+                    ),
+                ),
                 textAlign = TextAlign.Center,
+                modifier = Modifier.alpha(glowAlpha),
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Tagline
             Text(
                 text = "See the person. Feel the presence.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = HolocallColors.TextSecondary,
                 textAlign = TextAlign.Center,
             )
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            // Loading indicator
-            CircularProgressIndicator(
-                color = HolocallColors.PrimaryBlue,
-                strokeWidth = 3.dp,
-            )
         }
+
+        // Version number — bottom center
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.labelMedium,
+            color = HolocallColors.TextSecondary.copy(alpha = 0.7f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 28.dp),
+        )
     }
 }

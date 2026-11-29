@@ -154,6 +154,15 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = TextAlign.Center,
                     )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = { viewModel?.loadHomeData() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HolocallColors.PrimaryBlue,
+                        ),
+                    ) {
+                        Text("Retry")
+                    }
                 }
             }
             is HomeState.Success -> {
