@@ -156,7 +156,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
-                        onClick = { viewModel.loadHomeData() },
+                        onClick = { viewModel?.loadHomeData() },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = HolocallColors.PrimaryBlue,
                         ),
