@@ -98,9 +98,9 @@ class FaceTrackingSink(
                 detector.process(InputImage.fromBitmap(rotated, 0))
                     .addOnSuccessListener { faces ->
                         val face = faces.firstOrNull() ?: return@addOnSuccessListener
-                        val yaw = (face.eulerY ?: 0).toFloat().coerceIn(-35f, 35f)
-                        val roll = (face.eulerZ ?: 0).toFloat().coerceIn(-35f, 35f)
-                        val smile = face.smilingProbability.coerceIn(0f, 1f)
+                        val yaw = face.headEulerAngleY.coerceIn(-35f, 35f)
+                        val roll = face.headEulerAngleZ.coerceIn(-35f, 35f)
+                        val smile = (face.smilingProbability ?: 0f).coerceIn(0f, 1f)
                         onPresence(yaw, roll, smile)
                     }
                     .addOnFailureListener { Timber.w("FaceTracking: ${it.message}") }
