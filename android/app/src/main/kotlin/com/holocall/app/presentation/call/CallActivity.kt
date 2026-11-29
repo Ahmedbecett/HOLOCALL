@@ -184,6 +184,16 @@ class CallActivity : ComponentActivity() {
                         }
                     }
 
+                    // Standard Video mode: attach the LOCAL camera track for
+                    // the self-view PIP (tracks exist after setupCall).
+                    LaunchedEffect(callEstablished) {
+                        if (callData.localVideoTrack == null) {
+                            webrtcManager.localVideoTrack()?.let {
+                                callData = callData.copy(localVideoTrack = it)
+                            }
+                        }
+                    }
+
                     ActiveCallScreen(
                         callData = callData,
                         peerSpeakingLevel = peerSpeakingLevel.value,

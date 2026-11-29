@@ -176,6 +176,9 @@ class WebRtcManager @Inject constructor(
     /** The peer's video track once negotiated (null until the call connects). */
     fun remoteVideoTrack(): VideoTrack? = remoteVideoTrack
 
+    /** The LOCAL camera track (self-view for the Standard Video mode). */
+    fun localVideoTrack(): VideoTrack? = localVideoTrack
+
     /** Shared EGL context for any extra renderers (e.g. the video PIP). */
     fun eglContext(): EglBase.Context? = eglBase?.eglBaseContext
 

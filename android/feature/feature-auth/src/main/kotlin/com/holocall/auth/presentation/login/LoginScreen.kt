@@ -62,10 +62,12 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(modifier = Modifier.height(80.dp))
+        Spacer(modifier = Modifier.weight(0.16f))
 
         // Logo / App Name
         Text(
@@ -83,7 +85,7 @@ fun LoginScreen(
             textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(48.dp))
+        Spacer(modifier = Modifier.weight(0.10f))
 
         // Email Field
         OutlinedTextField(
@@ -158,7 +160,7 @@ fun LoginScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Forgot Password
         TextButton(
@@ -171,7 +173,7 @@ fun LoginScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Login Button
         HolocallPrimaryButton(
@@ -184,12 +186,35 @@ fun LoginScreen(
             isLoading = isLoading,
         )
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.weight(0.10f))
+
+        // OR divider (Instagram-style)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            androidx.compose.material3.HorizontalDivider(
+                modifier = Modifier.weight(1f),
+                color = HolocallColors.Divider,
+            )
+            Text(
+                text = "  OR  ",
+                style = MaterialTheme.typography.labelMedium,
+                color = HolocallColors.TextSecondary,
+            )
+            androidx.compose.material3.HorizontalDivider(
+                modifier = Modifier.weight(1f),
+                color = HolocallColors.Divider,
+            )
+        }
+
+        Spacer(modifier = Modifier.weight(0.16f))
 
         // Register link
         Row(
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(bottom = 32.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 24.dp),
         ) {
             Text(
                 text = "Don't have an account? ",

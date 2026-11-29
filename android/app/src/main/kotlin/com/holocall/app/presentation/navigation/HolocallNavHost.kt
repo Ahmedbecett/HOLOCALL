@@ -130,17 +130,18 @@ fun HolocallNavHost(
                 onNavigateToAvatarCreation = {
                     navController.navigate(MainRoutes.AvatarCreation.route)
                 },
-                onStartCall = { contactId ->
+                onStartCall = { contactId, callMode ->
                     // Create the call on the backend (row + FCM push to the
-                    // receiver), then open the call screen as the caller.
-                    homeViewModel.startCall(contactId) { call ->
+                    // receiver), then open the call screen as the caller in
+                    // the chosen mode (STANDARD / HOLOGRAM / AR).
+                    homeViewModel.startCall(contactId, callMode) { call ->
                         navController.context.startActivity(
                             CallActivity.createIntent(
                                 context = navController.context,
                                 callId = call.callId,
                                 contactId = contactId,
                                 contactName = "",
-                                callType = call.callType,
+                                callType = callMode,
                                 isCaller = true,
                             ),
                         )

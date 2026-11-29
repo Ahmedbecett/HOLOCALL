@@ -63,6 +63,40 @@ fun ActiveCallScreen(
     // camera in a PIP window over the stage.
     var showRealVideo by remember { mutableStateOf(false) }
 
+    // AR Presence mode (product spec): check the device for ARCore support.
+    // Unsupported devices get a notice + the 3D fallback per the spec; and
+    // until full AR scenes ship (Phase D), supported devices also run the
+    // 3D stage with an honest notice.
+    var arNotice by remember { mutableStateOf<String?>(null) }
+    if (callData.callType == "AR") {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(Unit) {
+            val arInstalled = try {
+                context.packageManager.getPackageInfo("com.google.ar.core", 0) != null
+            } catch (_: Exception) {
+                false
+            }
+            arNotice = if (arInstalled) {
+                "AR Presence is rolling out — starting 3D Human mode for now (ARCore detected on this device)."
+            } else {
+                "This device has no ARCore (Play Services for AR). Starting 3D Human mode instead — install Google Play Services for AR to unlock AR soon."
+            }
+        }
+    }
+    arNotice?.let { notice ->
+        AlertDialog(
+            onDismissRequest = { arNotice = null },
+            containerColor = HolocallColors.SurfaceCard,
+            title = { Text("AR Presence", color = HolocallColors.TextPrimary) },
+            text = { Text(notice, color = HolocallColors.TextSecondary) },
+            confirmButton = {
+                TextButton(onClick = { arNotice = null }) {
+                    Text("Continue in 3D", color = HolocallColors.PrimaryBlue)
+                }
+            },
+        )
+    }
+
     // Call timer (keyed on callId — callData object is replaced when the
     // peer's avatar URL arrives and the timer must NOT restart).
     LaunchedEffect(callData.callId) {
@@ -74,8 +108,27 @@ fun ActiveCallScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // ============================================================
-        // Hologram stage (full-screen GL scene, bottom layer)
+        // Stage — depends on the chosen call mode:
+        //  STANDARD: the peer's real camera fills the screen (+ local PIP)
+        //  HOLOGRAM/AR: the hologram stage (full-screen GL scene)
         // ============================================================
+        val standardMode = callData.callType == "STANDARD"
+        if (standardMode && remoteVideoTrack != null && eglContext != null) {
+            RemoteVideoPip(
+                track = remoteVideoTrack,
+                eglContext = eglContext,
+                fillScreen = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+            LocalVideoPip(
+                track = callData.localVideoTrack,
+                eglContext = eglContext,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 132.dp, end = 12.dp)
+                    .size(width = 110.dp, height = 150.dp),
+            )
+        } else {
         HologramAvatar(
             modelUrl = callData.remoteAvatarUrl,
             speaking = peerSpeakingLevel > 0.04f,
@@ -89,6 +142,7 @@ fun ActiveCallScreen(
             onSingleTap = { showControls = !showControls },
             onLoadState = { holoState = it },
         )
+        }
 
         // Real-video PIP over the hologram stage (user toggle, Phase B2).
         if (showRealVideo && remoteVideoTrack != null && eglContext != null) {
@@ -388,7 +442,30 @@ private fun RemoteVideoPip(
     track: org.webrtc.VideoTrack,
     eglContext: org.webrtc.EglBase.Context,
     modifier: Modifier = Modifier,
+    fillScreen: Boolean = false,
 ) {
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            org.webrtc.SurfaceViewRenderer(ctx).apply {
+                init(eglContext, null)
+                if (!fillScreen) setZOrderMediaOverlay(true)
+                setEnableHardwareScaler(true)
+                track.addSink(this)
+            }
+        },
+        onRelease = { it.release() },
+        modifier = modifier,
+    )
+}
+
+/** Self-view PIP for the Standard Video mode. */
+@Composable
+private fun LocalVideoPip(
+    track: org.webrtc.VideoTrack?,
+    eglContext: org.webrtc.EglBase.Context,
+    modifier: Modifier = Modifier,
+) {
+    if (track == null) return
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
             org.webrtc.SurfaceViewRenderer(ctx).apply {

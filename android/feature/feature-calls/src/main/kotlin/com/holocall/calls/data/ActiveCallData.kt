@@ -15,4 +15,8 @@ data class ActiveCallData(
      * resolves — the hologram falls back to the procedural humanoid meanwhile.
      */
     val remoteAvatarUrl: String? = null,
+    /**
+     * The LOCAL camera track — self-view PIP in the Standard Video mode.
+     */
+    val localVideoTrack: org.webrtc.VideoTrack? = null,
 )

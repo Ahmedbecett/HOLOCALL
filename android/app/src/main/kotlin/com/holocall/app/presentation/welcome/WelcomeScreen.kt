@@ -35,7 +35,9 @@ fun WelcomeScreen(
                         HolocallColors.PrimaryBackground,
                     ),
                 ),
-            ),
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
         Column(
             modifier = Modifier
@@ -91,15 +93,7 @@ fun WelcomeScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Language selector (simplified)
-            Text(
-                text = "🌍 English | العربية | Français",
-                style = MaterialTheme.typography.labelMedium,
-                color = HolocallColors.TextSecondary,
-                modifier = Modifier.padding(bottom = 24.dp),
-            )
-
-            // Action buttons
+            // Action buttons (language follows the phone; default English)
             HolocallPrimaryButton(
                 text = "Create Account",
                 onClick = onRegister,
