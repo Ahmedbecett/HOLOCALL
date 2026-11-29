@@ -229,10 +229,9 @@ fun ActiveCallScreen(
                         },
                     )
                     ControlButton(
-                        icon = if (showRealVideo) Icons.Default.ViewInAr else Icons.Default.Videocam,
-                        label = if (showRealVideo) "Holo" else "Video",
-                        isActive = showRealVideo,
-                        onClick = { showRealVideo = !showRealVideo },
+                        icon = Icons.Default.Cameraswitch,
+                        label = "Switch",
+                        onClick = onSwitchCamera,
                     )
                     ControlButton(
                         icon = Icons.Default.Chat,
@@ -289,9 +288,10 @@ fun ActiveCallScreen(
                     }
 
                     ControlButton(
-                        icon = Icons.Default.Cameraswitch,
-                        label = "Switch",
-                        onClick = onSwitchCamera,
+                        icon = if (showRealVideo) Icons.Default.ViewInAr else Icons.Default.Videocam,
+                        label = if (showRealVideo) "Holo" else "Video",
+                        isActive = showRealVideo,
+                        onClick = { showRealVideo = !showRealVideo },
                     )
 
                     ControlButton(

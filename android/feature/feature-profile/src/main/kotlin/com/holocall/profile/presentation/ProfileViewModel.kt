@@ -15,6 +15,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
+    private val userCache: com.holocall.network.data.local.UserCache,
 ) : ViewModel() {
 
     private val _profileState = MutableStateFlow<ProfileState>(ProfileState.Loading)
@@ -32,6 +33,10 @@ class ProfileViewModel @Inject constructor(
                 is Result.Success -> {
                     val user = result.data.body()
                     if (user != null) {
+                        try {
+                            userCache.saveUser(com.google.gson.Gson().toJson(user))
+                        } catch (_: Throwable) {
+                        }
                         _profileState.value = ProfileState.Success(
                             ProfileData(
                                 userId = user.id,
@@ -40,17 +45,53 @@ class ProfileViewModel @Inject constructor(
                                 bio = user.profile?.bio,
                                 avatarStatus = user.avatar?.processingStatus ?: "Not Created",
                                 friendCount = 0, // TODO
+                                fromCache = false,
                             )
                         )
                     } else {
-                        _profileState.value = ProfileState.Error("Failed to load profile")
+                        loadFromCacheOrError()
                     }
                 }
                 is Result.Error -> {
-                    _profileState.value = ProfileState.Error(result.message ?: "Failed to load profile")
+                    loadFromCacheOrError(result.message)
                 }
                 is Result.Loading -> {}
             }
+        }
+    }
+
+    /**
+     * Free-hosting cold start / flaky network: show the cached profile at
+     * once (flagged) instead of a dead-end error screen.
+     */
+    private suspend fun loadFromCacheOrError(networkMessage: String? = null) {
+        val cachedJson = try {
+            userCache.readUser()
+        } catch (_: Throwable) {
+            null
+        }
+        val cached = cachedJson?.let {
+            try {
+                com.google.gson.Gson().fromJson(it, com.holocall.network.data.model.UserResponse::class.java)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (cached != null) {
+            _profileState.value = ProfileState.Success(
+                ProfileData(
+                    userId = cached.id,
+                    username = cached.username,
+                    displayName = cached.displayName,
+                    bio = cached.profile?.bio,
+                    avatarStatus = cached.avatar?.processingStatus ?: "Not Created",
+                    friendCount = 0,
+                    fromCache = true,
+                )
+            )
+        } else {
+            val hint = "Server may be waking up (free hosting) — tap Retry"
+            _profileState.value = ProfileState.Error(networkMessage?.takeIf { it.isNotBlank() } ?: hint)
         }
     }
 }
@@ -62,6 +103,8 @@ data class ProfileData(
     val bio: String?,
     val avatarStatus: String,
     val friendCount: Int,
+    /** True when shown from the local cache because the network failed. */
+    val fromCache: Boolean = false,
 )
 
 sealed class ProfileState {

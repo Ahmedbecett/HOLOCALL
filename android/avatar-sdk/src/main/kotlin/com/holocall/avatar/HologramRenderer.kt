@@ -164,6 +164,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private var aspect = 1f
     private var timeSeconds = 0f
     private var lastFrameTime = System.nanoTime()
+    private var lastDrawNanos = 0L
 
     private var ringColor: FloatArray = PALETTES[0].accent
     private var coneColor: FloatArray = PALETTES[0].accent
@@ -228,6 +229,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
+        // Frame pacing cap (~30fps): full-tilt 60fps rendering overheats
+        // low-end devices and drains battery. The scene is slow-moving
+        // (orbit + shimmer) so 30fps is visually indistinguishable here.
+        if (now - lastDrawNanos < 32_000_000L) return
+        lastDrawNanos = now
         val dt = ((now - lastFrameTime) / 1_000_000_000f).coerceIn(0f, 0.1f)
         lastFrameTime = now
         timeSeconds += dt

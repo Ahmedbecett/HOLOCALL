@@ -28,6 +28,12 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideUserCache(@ApplicationContext context: Context): com.holocall.network.data.local.UserCache {
+        return com.holocall.network.data.local.UserCache(context)
+    }
+
+    @Provides
+    @Singleton
     fun provideAuthInterceptor(tokenManager: TokenManager): AuthInterceptor {
         return AuthInterceptor(tokenManager)
     }
@@ -42,9 +48,11 @@ object NetworkModule {
         return OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
             .addInterceptor(loggingInterceptor)
+            // Free-hosting cold starts can exceed a minute; a short read
+            // timeout produced "Failed to load" on Home/Profile.
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(75, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
             .build()
     }
 
