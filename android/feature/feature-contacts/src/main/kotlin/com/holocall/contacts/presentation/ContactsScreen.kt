@@ -22,7 +22,7 @@ import com.holocall.design.theme.HolocallColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsScreen(
-    onStartCall: (contactId: String) -> Unit,
+    onStartCall: (contactId: String, callMode: String) -> Unit,
     onStartChat: (contactId: String) -> Unit,
     onAddFriend: () -> Unit,
     onFriendRequestClick: () -> Unit,
@@ -34,6 +34,8 @@ fun ContactsScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    // Call-mode chooser state (product spec: mode chosen per call).
+    var pendingContactId by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -144,7 +146,7 @@ fun ContactsScreen(
                             items(contacts) { contact ->
                                 ContactCard(
                                     contact = contact,
-                                    onCallClick = { onStartCall(contact.id) },
+                                    onCallClick = { pendingContactId = contact.id },
                                     onMessageClick = { onStartChat(contact.id) },
                                     onContactClick = { onContactClick(contact.id) },
                                 )
@@ -154,6 +156,17 @@ fun ContactsScreen(
                 }
             }
         }
+    }
+
+    // Call-mode chooser (product spec) — Standard / 3D Human / AR per call.
+    pendingContactId?.let { contactId ->
+        com.holocall.design.components.CallModeChooserDialog(
+            onDismiss = { pendingContactId = null },
+            onSelect = { mode ->
+                pendingContactId = null
+                onStartCall(contactId, mode)
+            },
+        )
     }
 }
 

@@ -25,6 +25,10 @@ class HomeViewModel @Inject constructor(
     private val _homeState = MutableStateFlow<HomeState>(HomeState.Loading)
     val homeState: StateFlow<HomeState> = _homeState.asStateFlow()
 
+    /** Call-start failures surface as a Toast — never a silent dead button. */
+    private val _callError = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val callError: kotlinx.coroutines.flow.SharedFlow<String> = _callError.asSharedFlow()
+
     init {
         loadHomeData()
     }
@@ -114,6 +118,7 @@ class HomeViewModel @Inject constructor(
                 }
                 is Result.Error -> {
                     Timber.w("createCall failed: ${result.message}")
+                    _callError.tryEmit("Couldn't start call: ${result.message ?: "network error"}")
                 }
                 is Result.Loading -> {}
             }

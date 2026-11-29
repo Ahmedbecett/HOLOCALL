@@ -3,6 +3,7 @@ package com.holocall.network.data.remote
 import com.holocall.network.BuildConfig
 import com.holocall.network.data.local.SessionManager
 import com.holocall.network.data.local.TokenManager
+import com.holocall.network.data.local.UserCache
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,6 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.Route
 import org.json.JSONObject
+import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
@@ -19,17 +21,15 @@ import javax.inject.Inject
  * ROOT FIX for "Server error HTTP 401":
  *
  * The backend issues access tokens that expire after 15 minutes
- * (JWT_EXPIRES_IN '15m') plus a 7-day refresh token. Until now the app
- * had NO refresh flow — so 15 minutes after every login, ALL requests
- * started returning 401 forever (Home/Profile dead-end screens).
- *
- * This OkHttp Authenticator makes every 401 transparent:
+ * (JWT_EXPIRES_IN '15m') plus a 7-day refresh token. This OkHttp
+ * Authenticator makes every 401 transparent:
  *   1. POST /auth/refresh with the refresh token (bare client — no
  *      interceptor/authenticator loop).
  *   2. Save the fresh token pair and REPLAY the original request once.
- *   3. If the refresh token is dead too: clear the session and fire
- *      SessionManager.sessionExpired → the app returns to Welcome with
- *      a notice instead of a permanent error screen.
+ *   3. Sign out ONLY when the backend definitively rejects the refresh
+ *      token (HTTP 400/401). Transient failures — Render free-tier cold
+ *      start 502/503, rate limits — must NEVER kill the session: the
+ *      original 401 surfaces instead and Retry refreshes again.
  *
  * Concurrent 401s are deduplicated: threads re-check whether the stored
  * access token already changed before refreshing again.
@@ -37,6 +37,7 @@ import javax.inject.Inject
 class TokenAuthenticator @Inject constructor(
     private val tokenManager: TokenManager,
     private val sessionManager: SessionManager,
+    private val userCache: UserCache,
 ) : Authenticator {
 
     /** Bare client for the refresh call — must never recurse into this authenticator. */
@@ -70,7 +71,7 @@ class TokenAuthenticator @Inject constructor(
             }
 
             val refreshToken = runBlocking { tokenManager.getRefreshToken() }
-                ?: return signOut()
+                ?: return signOut("no refresh token stored")
 
             val refreshRequest = try {
                 Request.Builder()
@@ -82,29 +83,43 @@ class TokenAuthenticator @Inject constructor(
                     )
                     .build()
             } catch (_: Exception) {
-                return signOut()
+                return signOut("could not build refresh request")
             }
 
             val refreshed = try {
                 refreshClient.newCall(refreshRequest).execute()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // Network failure while refreshing — do NOT kill the session
-                // (the refresh token may still be valid); just surface the 401.
+                // (the refresh token may still be valid); surface the 401.
+                Timber.w(e, "Token refresh network failure — keeping session")
                 return null
             }
 
             refreshed.use { resp ->
-                if (!resp.isSuccessful) return signOut()
+                val code = resp.code
+                when {
+                    // Definitive rejection: refresh token is malformed/expired.
+                    code == 400 || code == 401 -> return signOut("refresh rejected HTTP $code")
 
-                val body = resp.body?.string() ?: return signOut()
+                    // Transient (Render cold start 502/503, rate limits...):
+                    // keep the session; the original 401 goes to the UI and
+                    // Retry will refresh again once the server is up.
+                    !resp.isSuccessful -> {
+                        Timber.w("Token refresh transient failure HTTP %d — keeping session", code)
+                        return null
+                    }
+                }
+
+                val body = resp.body?.string() ?: return signOut("empty refresh body")
                 val json = runCatching { JSONObject(body) }.getOrNull()
-                    ?: return signOut()
+                    ?: return signOut("unparseable refresh body")
                 val newAccess = json.optString("accessToken").takeIf { it.isNotBlank() }
-                    ?: return signOut()
+                    ?: return signOut("refresh body missing accessToken")
                 val newRefresh = json.optString("refreshToken")
                     .takeIf { it.isNotBlank() } ?: refreshToken
 
                 runBlocking { tokenManager.saveTokens(newAccess, newRefresh) }
+                Timber.i("Access token refreshed transparently (HTTP %d)", code)
 
                 return response.request.newBuilder()
                     .header("Authorization", "Bearer $newAccess")
@@ -113,8 +128,12 @@ class TokenAuthenticator @Inject constructor(
         }
     }
 
-    private fun signOut(): Request? {
-        runBlocking { tokenManager.clearTokens() }
+    private fun signOut(reason: String): Request? {
+        Timber.w("Session signed out: %s", reason)
+        runBlocking {
+            tokenManager.clearTokens()
+            userCache.clear()
+        }
         sessionManager.expireSession()
         return null
     }
