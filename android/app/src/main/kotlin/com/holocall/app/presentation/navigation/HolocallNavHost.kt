@@ -39,6 +39,23 @@ import com.holocall.settings.presentation.SettingsViewModel
 fun HolocallNavHost(
     navController: NavHostController = rememberNavController(),
 ) {
+    // Root-cause fix companion: when the token refresh chain decides the
+    // session is truly dead, sign out to Welcome with a friendly notice.
+    val sessionViewModel: SessionViewModel = hiltViewModel()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        sessionViewModel.sessionExpired.collect {
+            android.widget.Toast.makeText(
+                context,
+                "Session expired — please sign in again",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            navController.navigate(AuthRoutes.Welcome.route) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = AuthRoutes.Splash.route,

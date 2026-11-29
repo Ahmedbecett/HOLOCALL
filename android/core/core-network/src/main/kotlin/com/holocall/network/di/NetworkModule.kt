@@ -4,6 +4,7 @@ import android.content.Context
 import com.holocall.network.data.local.TokenManager
 import com.holocall.network.data.remote.AuthInterceptor
 import com.holocall.network.data.remote.HolocallApiClient
+import com.holocall.network.data.remote.TokenAuthenticator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -40,12 +41,16 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(authInterceptor: AuthInterceptor): OkHttpClient {
+    fun provideOkHttpClient(
+        authInterceptor: AuthInterceptor,
+        tokenAuthenticator: TokenAuthenticator,
+    ): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BODY
         }
 
         return OkHttpClient.Builder()
+            .authenticator(tokenAuthenticator)
             .addInterceptor(authInterceptor)
             .addInterceptor(loggingInterceptor)
             // Free-hosting cold starts can exceed a minute; a short read
