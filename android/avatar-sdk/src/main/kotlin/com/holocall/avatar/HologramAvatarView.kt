@@ -138,6 +138,11 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.speaking = active
     }
 
+    /** Live mouth amplitude 0..1 — drives the hologram's lip-sync. */
+    fun setSpeakingLevel(level: Float) {
+        renderer.setSpeakingLevel(level)
+    }
+
     fun setViewMode(mode: ViewMode) {
         renderer.setViewMode(mode)
     }

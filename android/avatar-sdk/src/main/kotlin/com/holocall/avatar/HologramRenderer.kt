@@ -45,6 +45,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     @Volatile private var speakingLevel = 0f
 
+    /** Live mouth amplitude 0..1 (audio-driven lip-sync, Phase B1). */
+    fun setSpeakingLevel(level: Float) {
+        speakingLevel = level.coerceIn(0f, 1f)
+    }
+
     /** Background palette index (cycled by the Background call button). */
     @Volatile var backgroundStyle: Int = 0
 

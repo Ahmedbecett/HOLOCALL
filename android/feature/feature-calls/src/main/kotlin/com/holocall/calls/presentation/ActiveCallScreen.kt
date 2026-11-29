@@ -35,6 +35,7 @@ import com.holocall.design.theme.HolocallColors
 @Composable
 fun ActiveCallScreen(
     callData: ActiveCallData,
+    peerSpeakingLevel: Float = 0f,
     onToggleMic: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
@@ -69,7 +70,8 @@ fun ActiveCallScreen(
         // ============================================================
         HologramAvatar(
             modelUrl = callData.remoteAvatarUrl,
-            speaking = false,
+            speaking = peerSpeakingLevel > 0.04f,
+            speakingLevel = peerSpeakingLevel,
             viewMode = viewMode,
             backgroundStyle = backgroundStyle,
             modifier = Modifier.fillMaxSize(),

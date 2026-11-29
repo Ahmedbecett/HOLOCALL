@@ -45,6 +45,9 @@ class SignalingClient(
         /** The peer hung up (call-ended {from}). */
         fun onCallEnded(from: String)
 
+        /** Peer's live microphone level 0..1 (drives the hologram lip-sync). */
+        fun onSpeakingLevel(level: Float) {}
+
         /** JWT invalid/missing — the server will disconnect us. */
         fun onAuthError(message: String)
 
@@ -114,6 +117,10 @@ class SignalingClient(
             val data = args?.firstOrNull() as? JSONObject
             listener.onCallEnded(data?.optString("from") ?: "")
         }
+        on("speaking-level") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            listener.onSpeakingLevel(data.optDouble("level", 0.0).toFloat())
+        }
 
         socket.connect()
     }
@@ -148,6 +155,11 @@ class SignalingClient(
 
     fun sendCallEnded(roomId: String) {
         emit("call-ended", roomId)
+    }
+
+    /** Live mouth amplitude 0..1 — powers the remote hologram's lip-sync. */
+    fun sendSpeakingLevel(roomId: String, level: Float) {
+        emit("speaking-level", roomId, "level" to level.toDouble())
     }
 
     fun disconnect() {
