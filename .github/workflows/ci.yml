@@ -93,15 +93,29 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
       - name: Publish gradle failure details (as annotations)
         if: failure()
+        working-directory: android
         run: |
-          if [ -f /tmp/gradle.log ]; then
-            sed -n '/What went wrong/,+10p' /tmp/gradle.log | head -12 | while IFS= read -r line; do echo "::error::$line"; done
-            TASK=$(grep -oP "Execution failed for task '\K[^']+" /tmp/gradle.log | head -1 || true)
+          set +e
+          set +o pipefail
+          LOG=/tmp/gradle.log
+          echo "::error::diag-started log-exists=$([ -f "$LOG" ] && echo yes || echo no)"
+          if [ -f "$LOG" ]; then
+            echo "::error::log-lines=$(wc -l < "$LOG") grepP=$(grep -oP "Execution failed for task '\K[^']+" "$LOG" | head -1)"
+            # 1) Kotlin compiler error lines (any prefix/anchor)
+            grep -nE "e: file|error: " "$LOG" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            # 2) Kotlin daemon logs (hold real compiler output when workers hide it)
+            for f in $(find "$HOME/.kotlin" /tmp -type f \( -iname "*daemon*.log" -o -iname "kotlin-daemon*" \) 2>/dev/null | sort -u | head -2); do
+              echo "::error::=== kotlin-daemon-log: $f ==="
+              grep -iE "error|e: " "$f" | head -12 | while IFS= read -r line; do echo "::error::$line"; done
+            done
+            # 3) What went wrong block
+            sed -n '/What went wrong/,+10p' "$LOG" | head -12 | while IFS= read -r line; do echo "::error::$line"; done
+            # 4) Re-run the failing task in-process; sed-based TASK extraction (no -P)
+            TASK=$(sed -n "s/^.*Execution failed for task '\([^']*\)'.*$/\1/p" "$LOG" | head -1)
             if [ -n "$TASK" ]; then
-              cd android && ./gradlew "$TASK" -Pkotlin.compiler.execution.strategy=in-process --console=plain > /tmp/re.log 2>&1 || true
-              echo "::error::RERUN of $TASK done ($(wc -l < /tmp/re.log) lines)"
-              grep -iE "error|e: " /tmp/re.log | head -25 | while IFS= read -r line; do echo "::error::$line"; done
-              tail -45 /tmp/re.log | while IFS= read -r line; do echo "::error::$line"; done
+              ./gradlew "$TASK" --console=plain > /tmp/re.log 2>&1
+              echo "::error::RERUN-of-$TASK-exit=$? lines=$(wc -l < /tmp/re.log)"
+              grep -nE "e: file|error: " /tmp/re.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
             fi
           else
             echo "::error::gradle.log missing — build step never ran"
