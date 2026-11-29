@@ -1,43 +1,24 @@
 package com.holocall.app.util
 
+import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.holocall.design.theme.HolocallTheme
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 
 /**
- * Shows the saved crash report in monospace with a one-tap share button —
- * the user sends the report through ANY app (WhatsApp / Telegram / email…)
- * so the exact device-only crash reaches the developer.
+ * Shows the saved crash report with a one-tap share button.
  *
- * Deliberately NOT Hilt-injected: it must render even when DI is broken.
+ * DELIBERATELY built with classic Views only — no Compose, no Hilt, no
+ * injected members. If Compose or DI is what crashes the app, this screen
+ * still renders and the user can still send us the exact report.
  */
-class CrashReportActivity : ComponentActivity() {
+class CrashReportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,73 +30,76 @@ class CrashReportActivity : ComponentActivity() {
             "Could not read the crash report: ${t.message}"
         }
 
-        setContent {
-            HolocallTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    val scroll = rememberScrollState()
-                    var sharedReport by remember { mutableStateOf(report) }
+        val title = TextView(this).apply {
+            text = "HOLOCALL — تقرير العطل"
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 24, 0, 8)
+        }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            "HOLOCALL — تقرير العطل",
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
-                        Text(
-                            "شارك التقرير التالي مع فريق التطوير لتحديد سبب العطل بدقة.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+        val subtitle = TextView(this).apply {
+            text = "شارك التقرير التالي مع فريق التطوير لمعرفة سبب العطل بدقة."
+            textSize = 13f
+            setTextColor(Color.rgb(170, 178, 200))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 16)
+        }
 
-                        Text(
-                            sharedReport,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(scroll),
-                        )
+        val reportView = TextView(this).apply {
+            text = report
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            setPadding(24, 24, 24, 24)
+        }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = {
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "HOLOCALL crash report")
-                                        putExtra(Intent.EXTRA_TEXT, sharedReport)
-                                    }
-                                    startActivity(
-                                        Intent.createChooser(send, "Share crash report"),
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("مشاركة التقرير")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    try {
-                                        CrashCatcher.reportFile(this@CrashReportActivity).delete()
-                                    } catch (_: Throwable) {
-                                    }
-                                    startActivity(
-                                        Intent(this@CrashReportActivity, com.holocall.app.presentation.MainActivity::class.java),
-                                    )
-                                    finish()
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("حذف ومتابعة")
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
+        val scroller = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(14, 18, 30))
+            addView(reportView)
+        }
+
+        val shareButton = Button(this).apply {
+            text = "مشاركة التقرير"
+            setOnClickListener {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "HOLOCALL crash report")
+                    putExtra(Intent.EXTRA_TEXT, report)
                 }
+                startActivity(Intent.createChooser(send, "Share crash report"))
             }
         }
+
+        val continueButton = Button(this).apply {
+            text = "حذف ومتابعة"
+            setOnClickListener {
+                CrashCatcher.clearReport(this@CrashReportActivity)
+                startActivity(
+                    Intent(this@CrashReportActivity, com.holocall.app.presentation.MainActivity::class.java),
+                )
+                finish()
+            }
+        }
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(16, 8, 16, 16)
+            gravity = Gravity.CENTER
+            addView(shareButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(continueButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(9, 11, 18))
+            addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(subtitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(scroller, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+
+        setContentView(root)
     }
 }

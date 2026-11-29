@@ -65,11 +65,29 @@
             android:configChanges="orientation|screenSize|screenLayout"
             android:theme="@style/Theme.HOLOCALL" />
 
-        <!-- Call Service (Foreground) -->
+        <!-- Startup diagnostics: installs the crash handler BEFORE Firebase's
+             provider (initOrder higher = earlier) and marks the boot time. -->
+        <provider
+            android:name=".util.StartupCatcherProvider"
+            android:authorities="${applicationId}.startup-catcher"
+            android:exported="false"
+            android:initOrder="100" />
+
+        <!-- Firebase's init provider forced to run AFTER ours. -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            android:initOrder="-10"
+            tools:node="merge"
+            tools:replace="android:initOrder" />
+
+        <!-- Crash report screen (classic Views — no Compose/Hilt). -->
         <activity
             android:name=".util.CrashReportActivity"
             android:exported="false"
             android:theme="@style/Theme.HOLOCALL" />
+
+        <!-- Call Service (Foreground) -->
         <service
             android:name=".service.CallService"
             android:foregroundServiceType="camera|microphone|phoneCall"

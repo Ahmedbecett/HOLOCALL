@@ -12,42 +12,113 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Phase: bring-up diagnostics.
+ * Layered bring-up diagnostics (v1.0.3).
  *
- * Catches every uncaught exception, saves a full report (device, Android
- * version, stack trace + all causes) and lets [CrashReportActivity] show /
- * share it on the next launch — so a device-only crash reaches the developer
- * as text, without ADB.
+ * Problem being solved: on the user's device the app dies instantly and no
+ * Java exception was ever captured. Layers:
  *
- * Works even when Hilt is broken: [CrashReportActivity] is NOT
- * @AndroidEntryPoint (plain ComponentActivity, no injected members).
+ *  1. [StartupCatcherProvider] (initOrder=100) installs the handler BEFORE
+ *     any other ContentProvider (Firebase runs at the default order 0) — so
+ *     even a provider-init crash is captured.
+ *  2. [install] wraps the default UncaughtExceptionHandler: full report
+ *     saved, then the system dialog/kill proceeds normally.
+ *  3. Death markers: boot/UI timestamps detect "process died before
+ *     reaching the UI" (native kill / hard kill with NO Java throwable) and
+ *     synthesize a report for it.
+ *  4. [CrashReportActivity] is plain classic Views (NO Compose, NO Hilt) so
+ *     it renders even when Compose/DI is what's broken; MainActivity checks
+ *     for a report BEFORE super.onCreate() — before its own Hilt injection.
  */
 object CrashCatcher {
 
     private const val REPORT_FILE = "last-crash.txt"
+    private const val BOOT_FILE = "boot-marker.txt"
+    private const val UI_FILE = "ui-marker.txt"
 
-    fun reportFile(context: Context): File =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, REPORT_FILE)
+    @Volatile
+    private var installed = false
 
-    /** Install FIRST in Application.onCreate — before anything that can crash. */
+    private fun dir(context: Context): File =
+        context.getExternalFilesDir(null) ?: context.filesDir
+
+    fun reportFile(context: Context): File = File(dir(context), REPORT_FILE)
+    private fun bootFile(context: Context): File = File(dir(context), BOOT_FILE)
+    private fun uiFile(context: Context): File = File(dir(context), UI_FILE)
+
+    /** Install FIRST (from the startup provider) — idempotent. */
     fun install(context: Context) {
+        if (installed) return
+        installed = true
+        val appContext = context.applicationContext
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                reportFile(context).writeText(buildReport(context, thread, throwable))
+                reportFile(appContext).writeText(buildReport(appContext, thread, throwable))
             } catch (_: Throwable) {
-                // Last-resort: never let the reporter itself crash.
+                // Never let the reporter itself crash.
             }
-            // Let the system show the standard crash dialog + kill the process.
             defaultHandler?.uncaughtException(thread, throwable)
         }
         Timber.d("CrashCatcher installed")
     }
 
-    /** Open the report screen (if a crash was saved) at process start. */
+    /**
+     * Called by the startup provider on every process start (BEFORE Firebase
+     * and Hilt). Detects a previous session that died before reaching the UI
+     * and synthesizes a report for it.
+     */
+    fun onProcessStart(context: Context) {
+        try {
+            val appContext = context.applicationContext
+            val lastBoot = bootFile(appContext).takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+            val lastUi = uiFile(appContext).takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+            val report = reportFile(appContext)
+            val diedBeforeUi = lastBoot != null && (lastUi == null || lastUi < lastBoot)
+            val hasRealReport = report.exists() && report.length() > 0L
+
+            if (diedBeforeUi && !hasRealReport) {
+                report.writeText(
+                    buildSyntheticReport(
+                        appContext,
+                        "Previous session (started " +
+                            SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(lastBoot ?: 0L)) +
+                            ") died before reaching any UI with NO Java exception captured.\n" +
+                            "Likely causes: native crash, provider-init hard kill, or system kill.\n" +
+                            "This report was synthesized by the boot/UI death markers.",
+                    ),
+                )
+            }
+            bootFile(appContext).writeText(System.currentTimeMillis().toString())
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Called from MainActivity.onCreate — the UI was reached. */
+    fun markUiReached(context: Context) {
+        try {
+            uiFile(context.applicationContext).writeText(System.currentTimeMillis().toString())
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** A report is waiting to be shown (real crash or synthesized death). */
+    fun hasFreshReport(context: Context): Boolean =
+        try {
+            reportFile(context).exists() && reportFile(context).length() > 0L
+        } catch (_: Throwable) {
+            false
+        }
+
+    fun clearReport(context: Context) {
+        try {
+            reportFile(context).delete()
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Open the report screen (backup path — MainActivity is the reliable one). */
     fun launchReportIfPresent(context: Context) {
-        val file = reportFile(context)
-        if (!file.exists() || file.length() == 0L) return
+        if (!hasFreshReport(context)) return
         try {
             context.startActivity(
                 Intent(context, CrashReportActivity::class.java)
@@ -58,15 +129,34 @@ object CrashCatcher {
         }
     }
 
+    private fun header(context: Context): String {
+        val appContext = context.applicationContext
+        return StringBuilder()
+            .appendLine("=== HOLOCALL CRASH REPORT ===")
+            .appendLine(
+                "time: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
+            )
+            .appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
+            .appendLine("android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            .appendLine("abi: ${Build.SUPPORTED_ABIS.joinToString()}")
+            .appendLine(
+                "app: " + try {
+                    appContext.packageManager
+                        .getPackageInfo(appContext.packageName, 0).versionName
+                } catch (_: Throwable) {
+                    "?"
+                },
+            )
+            .toString()
+    }
+
+    private fun buildSyntheticReport(context: Context, explanation: String): String =
+        header(context) + "\n" + explanation + "\n"
+
     fun buildReport(context: Context, thread: Thread, throwable: Throwable): String {
         val sw = StringWriter()
         throwable.printStackTrace(PrintWriter(sw))
-        val report = StringBuilder()
-        report.appendLine("=== HOLOCALL CRASH REPORT ===")
-        report.appendLine("time: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
-        report.appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
-        report.appendLine("android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-        report.appendLine("app: ${try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (_: Throwable) { "?" }}")
+        val report = StringBuilder(header(context))
         report.appendLine("thread: ${thread.name}")
         report.appendLine()
         report.appendLine(sw.toString())
