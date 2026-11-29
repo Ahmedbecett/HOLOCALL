@@ -155,9 +155,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(find . -name '*.apk' | head -1)
-          if [ -z "$APK" ]; then echo "::error::no .apk found in downloaded artifact"; exit 1; fi
-          cp "$APK" HOLOCALL-debug.apk
+          APK=$(find . -name '*.apk' ! -name 'HOLOCALL-debug.apk' | head -1)
+          if [ -n "$APK" ]; then cp "$APK" HOLOCALL-debug.apk; fi
+          if [ ! -f HOLOCALL-debug.apk ]; then echo "::error::no APK available in artifact"; exit 1; fi
           echo "::error::apk-size=$(wc -c < HOLOCALL-debug.apk)"
           if gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "release apk-latest exists — uploading"
