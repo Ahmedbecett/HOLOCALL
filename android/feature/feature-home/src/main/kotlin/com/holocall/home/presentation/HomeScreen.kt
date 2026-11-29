@@ -61,63 +61,63 @@ fun HomeScreen(
             )
         },
         bottomBar = {
-            BottomNavigation(
+            NavigationBar(
                 containerColor = HolocallColors.SecondaryBackground,
             ) {
-                BottomNavigationItem(
+                NavigationBarItem(
                     selected = true,
                     onClick = {},
                     icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
                     label = { Text("Home") },
-                    colors = BottomNavigationItemDefaults.colors(
+                    colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HolocallColors.PrimaryBlue,
                         selectedTextColor = HolocallColors.PrimaryBlue,
                         unselectedIconColor = HolocallColors.TextSecondary,
                         unselectedTextColor = HolocallColors.TextSecondary,
                     ),
                 )
-                BottomNavigationItem(
+                NavigationBarItem(
                     selected = false,
                     onClick = onNavigateToContacts,
                     icon = { Icon(Icons.Default.People, contentDescription = "Contacts") },
                     label = { Text("Contacts") },
-                    colors = BottomNavigationItemDefaults.colors(
+                    colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HolocallColors.PrimaryBlue,
                         selectedTextColor = HolocallColors.PrimaryBlue,
                         unselectedIconColor = HolocallColors.TextSecondary,
                         unselectedTextColor = HolocallColors.TextSecondary,
                     ),
                 )
-                BottomNavigationItem(
+                NavigationBarItem(
                     selected = false,
                     onClick = onNavigateToCalls,
                     icon = { Icon(Icons.Default.Phone, contentDescription = "Calls") },
                     label = { Text("Calls") },
-                    colors = BottomNavigationItemDefaults.colors(
+                    colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HolocallColors.PrimaryBlue,
                         selectedTextColor = HolocallColors.PrimaryBlue,
                         unselectedIconColor = HolocallColors.TextSecondary,
                         unselectedTextColor = HolocallColors.TextSecondary,
                     ),
                 )
-                BottomNavigationItem(
+                NavigationBarItem(
                     selected = false,
                     onClick = onNavigateToMessages,
                     icon = { Icon(Icons.Default.Message, contentDescription = "Messages") },
                     label = { Text("Messages") },
-                    colors = BottomNavigationItemDefaults.colors(
+                    colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HolocallColors.PrimaryBlue,
                         selectedTextColor = HolocallColors.PrimaryBlue,
                         unselectedIconColor = HolocallColors.TextSecondary,
                         unselectedTextColor = HolocallColors.TextSecondary,
                     ),
                 )
-                BottomNavigationItem(
+                NavigationBarItem(
                     selected = false,
                     onClick = onNavigateToProfile,
                     icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
                     label = { Text("Profile") },
-                    colors = BottomNavigationItemDefaults.colors(
+                    colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HolocallColors.PrimaryBlue,
                         selectedTextColor = HolocallColors.PrimaryBlue,
                         unselectedIconColor = HolocallColors.TextSecondary,
