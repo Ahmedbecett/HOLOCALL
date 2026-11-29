@@ -152,7 +152,7 @@ class SignalingClient(
 
     fun disconnect() {
         try {
-            handlers.forEach(socket::off)
+            handlers.forEach { listener: io.socket.emitter.Emitter.Listener -> socket.off(listener) }
             handlers.clear()
             socket.disconnect()
         } catch (t: Throwable) {
