@@ -54,7 +54,7 @@ class SignalingClient(
 
     private val socket: Socket
     private var listener: Listener? = null
-    private val handlers = mutableListOf<io.socket.emitter.Emitter.Listener>()
+    private val handlers = mutableMapOf<String, io.socket.emitter.Emitter.Listener>()
 
     init {
         // The gateway is mounted on the /signaling namespace.
@@ -152,7 +152,7 @@ class SignalingClient(
 
     fun disconnect() {
         try {
-            handlers.forEach { listener: io.socket.emitter.Emitter.Listener -> socket.off(listener) }
+            handlers.forEach { (event, listener) -> socket.off(event, listener) }
             handlers.clear()
             socket.disconnect()
         } catch (t: Throwable) {
@@ -162,7 +162,7 @@ class SignalingClient(
 
     private fun on(event: String, handler: (args: Array<Any>?) -> Unit) {
         val emitterListener = io.socket.emitter.Emitter.Listener { args -> handler(args) }
-        handlers.add(emitterListener)
+        handlers[event] = emitterListener
         socket.on(event, emitterListener)
     }
 
