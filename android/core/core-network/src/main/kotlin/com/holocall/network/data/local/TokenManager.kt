@@ -42,6 +42,10 @@ class TokenManager @Inject constructor(
         return context.dataStore.data.first()[ACCESS_TOKEN_KEY]
     }
 
+    suspend fun getRefreshToken(): String? {
+        return context.dataStore.data.first()[REFRESH_TOKEN_KEY]
+    }
+
     suspend fun clearTokens() {
         context.dataStore.edit { prefs ->
             prefs.remove(ACCESS_TOKEN_KEY)

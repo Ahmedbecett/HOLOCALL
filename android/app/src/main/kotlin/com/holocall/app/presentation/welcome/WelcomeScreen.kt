@@ -47,16 +47,27 @@ fun WelcomeScreen(
         ) {
             Spacer(modifier = Modifier.weight(1f))
 
-            // Logo placeholder
-            Box(
-                modifier = Modifier.size(150.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "H",
-                    style = MaterialTheme.typography.displayLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = HolocallColors.PrimaryBlue,
+            // Glowing app logo (same art as the splash screen)
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(220.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                ),
+                            ),
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                        ),
+                )
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(
+                        com.holocall.app.R.drawable.splash_logo,
+                    ),
+                    contentDescription = "HOLOCALL logo",
+                    modifier = Modifier.size(150.dp),
                 )
             }
 
@@ -64,7 +75,7 @@ fun WelcomeScreen(
 
             // App name
             Text(
-                text = "HOLOCALL",
+                text = "Welcome to HOLOCALL",
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 color = HolocallColors.TextPrimary,
