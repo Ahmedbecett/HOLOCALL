@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -73,15 +73,10 @@ android {
         }
     }
 
-    // ABI splits for reduced APK size
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = true
-        }
-    }
+    // Single UNIVERSAL APK: contains every ABI (arm64-v8a, armeabi-v7a,
+    // x86, x86_64) so ANY device can install it. The previous arm64-only
+    // split caused "App not installed as app isn't compatible" on 32-bit
+    // (armeabi-v7a) phones.
 }
 
 dependencies {

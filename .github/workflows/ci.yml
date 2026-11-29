@@ -128,7 +128,10 @@ jobs:
       - name: Normalize APK path for artifact
         working-directory: android
         run: |
-          APK=$(find app/build/outputs -name '*.apk' | head -1)
+          # Prefer the universal APK when ABI splits are enabled; the plain
+          # debug output otherwise (single universal APK).
+          APK=$(find app/build/outputs -name '*universal*.apk' | head -1)
+          [ -z "$APK" ] && APK=$(find app/build/outputs -name 'app-debug.apk' | head -1)
           if [ -z "$APK" ]; then echo "::error::No APK produced anywhere under app/build/outputs"; exit 1; fi
           echo "::notice::APK: $APK ($(wc -c < "$APK") bytes)"
           cp "$APK" ../HOLOCALL-debug.apk
