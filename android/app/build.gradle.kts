@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "com.holocall.app"
-        minSdk = 26  // Android 8.0+
+        minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
