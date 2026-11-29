@@ -155,14 +155,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "::error::tree: $(find . -type f | head -5 | tr '\n' ';')"
           APK=$(find . -name '*.apk' | head -1)
           if [ -z "$APK" ]; then echo "::error::no .apk found in downloaded artifact"; exit 1; fi
           cp "$APK" HOLOCALL-debug.apk
-          ls -la HOLOCALL-debug.apk
-          gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create apk-latest --repo "$GITHUB_REPOSITORY" \
-              --title "HOLOCALL Debug APK (latest)" \
-              --notes "أحدث APK debug مبني من main. حمّل HOLOCALL-debug.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة)." 
-          gh release upload apk-latest HOLOCALL-debug.apk --repo "$GITHUB_REPOSITORY" --clobber
+          echo "::error::apk-size=$(wc -c < HOLOCALL-debug.apk)"
+          if gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release apk-latest exists — uploading"
+          else
+            CREATE_OUT=$(gh release create apk-latest --repo "$GITHUB_REPOSITORY" --title "HOLOCALL Debug APK (latest)" --notes "أحدث APK debug مبني من main. حمّل HOLOCALL-debug.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة)." 2>&1) || { echo "::error::create failed: $CREATE_OUT"; exit 1; }
+            echo "::error::create-ok: $CREATE_OUT"
+          fi
+          UP_OUT=$(gh release upload apk-latest HOLOCALL-debug.apk --repo "$GITHUB_REPOSITORY" --clobber 2>&1) || { echo "::error::upload failed: $UP_OUT"; exit 1; }
           echo "APK published to rolling release apk-latest"
