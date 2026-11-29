@@ -29,6 +29,7 @@ import com.holocall.profile.presentation.ProfileScreen
 import com.holocall.profile.presentation.ProfileViewModel
 import com.holocall.settings.presentation.SettingsScreen
 import com.holocall.settings.presentation.SettingsViewModel
+import kotlinx.coroutines.launch
 
 /**
  * Main navigation host for the HOLOCALL application.
@@ -42,6 +43,7 @@ fun HolocallNavHost(
     // Root-cause fix companion: when the token refresh chain decides the
     // session is truly dead, sign out to Welcome with a friendly notice.
     val sessionViewModel: SessionViewModel = hiltViewModel()
+    val sessionScope = androidx.compose.runtime.rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(Unit) {
         sessionViewModel.sessionExpired.collect {
@@ -119,7 +121,13 @@ fun HolocallNavHost(
                     navController.navigate(AuthRoutes.Register.route)
                 },
                 onForgotPassword = {
-                    // TODO: Navigate to forgot password
+                    // Honest placeholder until email delivery is configured:
+                    // password reset requires an email provider on the server.
+                    android.widget.Toast.makeText(
+                        navController.context,
+                        "Password recovery by email is coming in the next update",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
                 },
             )
         }
@@ -168,13 +176,27 @@ fun HolocallNavHost(
         }
 
         composable(MainRoutes.Contacts.route) {
+            val contactsCallViewModel: HomeViewModel = hiltViewModel()
             ContactsScreen(
                 viewModel = hiltViewModel(),
-                onStartCall = { contactId ->
-                    // TODO: start call from contacts (same flow as Home)
+                onStartCall = { contactId, callMode ->
+                    // Same flow as Home: create the call on the backend
+                    // (row + FCM push), then open the call screen as caller.
+                    contactsCallViewModel.startCall(contactId, callMode) { call ->
+                        navController.context.startActivity(
+                            CallActivity.createIntent(
+                                context = navController.context,
+                                callId = call.callId,
+                                contactId = contactId,
+                                contactName = "",
+                                callType = callMode,
+                                isCaller = true,
+                            ),
+                        )
+                    }
                 },
-                onStartChat = { contactId ->
-                    // TODO: Open chat
+                onStartChat = { _ ->
+                    navController.navigate(MainRoutes.Messages.route)
                 },
                 onAddFriend = {
                     // TODO: Navigate to search
@@ -189,10 +211,25 @@ fun HolocallNavHost(
         }
 
         composable(MainRoutes.Calls.route) {
+            val callsCallViewModel: HomeViewModel = hiltViewModel()
             CallsScreen(
                 viewModel = hiltViewModel(),
-                onCallContact = { contactId ->
-                    // TODO: Start call
+                onCallContact = { contactId, callMode ->
+                    callsCallViewModel.startCall(contactId, callMode) { call ->
+                        navController.context.startActivity(
+                            CallActivity.createIntent(
+                                context = navController.context,
+                                callId = call.callId,
+                                contactId = contactId,
+                                contactName = "",
+                                callType = callMode,
+                                isCaller = true,
+                            ),
+                        )
+                    }
+                },
+                onNavigateToContacts = {
+                    navController.navigate(MainRoutes.Contacts.route)
                 },
             )
         }
@@ -222,9 +259,12 @@ fun HolocallNavHost(
                     navController.navigate(MainRoutes.Settings.route)
                 },
                 onLogout = {
-                    // TODO: Logout and navigate to welcome
-                    navController.navigate(AuthRoutes.Welcome.route) {
-                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    // REAL logout: wipe tokens + cached profile, then Welcome.
+                    sessionScope.launch {
+                        sessionViewModel.logout()
+                        navController.navigate(AuthRoutes.Welcome.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
             )
@@ -237,8 +277,11 @@ fun HolocallNavHost(
                     navController.popBackStack()
                 },
                 onLogout = {
-                    navController.navigate(AuthRoutes.Welcome.route) {
-                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    sessionScope.launch {
+                        sessionViewModel.logout()
+                        navController.navigate(AuthRoutes.Welcome.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
                 onDeleteAccount = {

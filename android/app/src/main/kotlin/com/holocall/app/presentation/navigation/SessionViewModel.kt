@@ -2,17 +2,29 @@ package com.holocall.app.presentation.navigation
 
 import androidx.lifecycle.ViewModel
 import com.holocall.network.data.local.SessionManager
+import com.holocall.network.data.local.TokenManager
+import com.holocall.network.data.local.UserCache
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.SharedFlow
 
 /**
- * Exposes SessionManager's expiry flow to the nav host: when the token
- * refresh chain decides the session is truly dead, the app signs out to
- * Welcome with a notice instead of sitting on a dead-end error screen.
+ * Session lifecycle for the nav host: transparent token-refresh expiry
+ * events plus the explicit logout used by Profile/Settings.
  */
 @HiltViewModel
 class SessionViewModel @Inject constructor(
-    sessionManager: SessionManager,
+    private val sessionManager: SessionManager,
+    private val tokenManager: TokenManager,
+    private val userCache: UserCache,
 ) : ViewModel() {
-    val sessionExpired = sessionManager.sessionExpired
+
+    /** Fired when the refresh chain decides the session is truly dead. */
+    val sessionExpired: SharedFlow<Unit> = sessionManager.sessionExpired
+
+    /** Explicit user logout: wipes tokens + cached profile. */
+    suspend fun logout() {
+        tokenManager.clearTokens()
+        userCache.clear()
+    }
 }

@@ -23,12 +23,17 @@ import com.holocall.common.util.toRelativeTimeString
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallsScreen(
-    onCallContact: (contactId: String) -> Unit,
+    onCallContact: (contactId: String, callMode: String) -> Unit,
+    onNavigateToContacts: () -> Unit,
     viewModel: CallsViewModel? = null,
 ) {
     val callsState by viewModel?.callsState?.collectAsState() ?: remember {
         mutableStateOf(CallsState.Loading)
     }
+
+    // Call-mode chooser state — tapping the call icon on a history entry
+    // offers Standard / 3D Human / AR per the product spec.
+    var pendingContactId by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -41,7 +46,7 @@ fun CallsScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { /* TODO: Navigate to contacts to start a call */ },
+                onClick = onNavigateToContacts,
                 containerColor = HolocallColors.PrimaryBlue,
             ) {
                 Icon(Icons.Default.Phone, contentDescription = "New Call", tint = HolocallColors.TextPrimary)
@@ -83,7 +88,10 @@ fun CallsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(calls) { call ->
-                            CallHistoryCard(call = call)
+                            CallHistoryCard(
+                                call = call,
+                                onCallClick = { pendingContactId = call.contactId },
+                            )
                         }
                     }
                 }
@@ -109,10 +117,24 @@ fun CallsScreen(
             }
         }
     }
+
+    // Call-mode chooser (product spec) — Standard / 3D Human / AR per call.
+    pendingContactId?.let { contactId ->
+        com.holocall.design.components.CallModeChooserDialog(
+            onDismiss = { pendingContactId = null },
+            onSelect = { mode ->
+                pendingContactId = null
+                onCallContact(contactId, mode)
+            },
+        )
+    }
 }
 
 @Composable
-private fun CallHistoryCard(call: CallHistoryItem) {
+private fun CallHistoryCard(
+    call: CallHistoryItem,
+    onCallClick: () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -171,6 +193,14 @@ private fun CallHistoryCard(call: CallHistoryItem) {
                     text = call.duration,
                     style = MaterialTheme.typography.bodySmall,
                     color = HolocallColors.TextSecondary,
+                )
+            }
+
+            IconButton(onClick = onCallClick) {
+                Icon(
+                    Icons.Default.Phone,
+                    contentDescription = "Call again",
+                    tint = HolocallColors.PrimaryBlue,
                 )
             }
 

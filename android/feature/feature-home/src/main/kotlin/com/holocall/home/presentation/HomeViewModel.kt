@@ -11,6 +11,9 @@ import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -24,6 +27,10 @@ class HomeViewModel @Inject constructor(
 
     private val _homeState = MutableStateFlow<HomeState>(HomeState.Loading)
     val homeState: StateFlow<HomeState> = _homeState.asStateFlow()
+
+    /** Call-start failures surface as a Toast — never a silent dead button. */
+    private val _callError = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val callError: SharedFlow<String> = _callError.asSharedFlow()
 
     init {
         loadHomeData()
@@ -114,6 +121,7 @@ class HomeViewModel @Inject constructor(
                 }
                 is Result.Error -> {
                     Timber.w("createCall failed: ${result.message}")
+                    _callError.tryEmit("Couldn't start call: ${result.message ?: "network error"}")
                 }
                 is Result.Loading -> {}
             }
