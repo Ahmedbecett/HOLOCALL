@@ -8,7 +8,7 @@ plugins {
 android {
     namespace = "com.holocall.contacts"
     compileSdk = 34
-    defaultConfig { minSdk = 26 }
+    defaultConfig { minSdk = 24 }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.7" }
     compileOptions {

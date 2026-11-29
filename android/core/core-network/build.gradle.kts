@@ -10,7 +10,7 @@ android {
     compileSdk = 34
 
         defaultConfig {
-            minSdk = 26
+            minSdk = 24
             buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
             buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
         }
