@@ -166,4 +166,22 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       from: client.data.userId,
     });
   }
+
+  /**
+   * Live microphone amplitude (0..1) from the speaker — drives the remote
+   * hologram's lip-sync (Phase B1). Tiny payload, ~15 msgs/sec; relayed
+   * inside the call room only, level clamped for safety.
+   */
+  @SubscribeMessage('speaking-level')
+  handleSpeakingLevel(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; level: number },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    const level = typeof data?.level === 'number' ? Math.max(0, Math.min(1, data.level)) : 0;
+    client.to(data.roomId).emit('speaking-level', {
+      level,
+      from: client.data.userId,
+    });
+  }
 }

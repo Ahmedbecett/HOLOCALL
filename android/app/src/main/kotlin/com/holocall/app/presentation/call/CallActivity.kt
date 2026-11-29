@@ -26,6 +26,7 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.holocall.app.BuildConfig
 import com.holocall.app.service.CallService
 import com.holocall.app.signaling.SignalingClient
+import com.holocall.app.webrtc.MicLevelMeter
 import com.holocall.app.webrtc.WebRtcManager
 import com.holocall.calls.data.ActiveCallData
 import com.holocall.calls.presentation.ActiveCallScreen
@@ -109,6 +110,11 @@ class CallActivity : ComponentActivity() {
     // Tracks media toggle state for the UI (WebRTC tracks updated directly).
     private val callEndedSignal = mutableStateOf(false)
 
+    // Live lip-sync (Phase B1): local mic level -> peer over signaling;
+    // the peer's level drives the hologram's mouth in real time.
+    private val peerSpeakingLevel = mutableStateOf(0f)
+    private var micMeter: MicLevelMeter? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -171,6 +177,7 @@ class CallActivity : ComponentActivity() {
 
                     ActiveCallScreen(
                         callData = callData,
+                        peerSpeakingLevel = peerSpeakingLevel.value,
                         onToggleMic = { handleToggleMic() },
                         onToggleSpeaker = { handleToggleSpeaker() },
                         onToggleCamera = { handleToggleCamera() },
@@ -278,6 +285,10 @@ class CallActivity : ComponentActivity() {
                 runOnUiThread { callEndedSignal.value = true }
             }
 
+            override fun onSpeakingLevel(level: Float) {
+                runOnUiThread { peerSpeakingLevel.value = level }
+            }
+
             override fun onAuthError(message: String) {
                 Timber.w("Signaling auth error: $message")
                 runOnUiThread { callEndedSignal.value = true }
@@ -287,6 +298,11 @@ class CallActivity : ComponentActivity() {
                 Timber.w("Signaling disconnected: $reason")
             }
         })
+
+        // Live lip-sync (Phase B1): stream local mic amplitude to the peer;
+        // the peer's amplitude arrives via onSpeakingLevel -> hologram mouth.
+        micMeter = MicLevelMeter(this@CallActivity) { level -> client.sendSpeakingLevel(id, level) }
+        micMeter?.start()
 
         client.joinRoom(id)
     }
@@ -403,6 +419,8 @@ class CallActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        micMeter?.stop()
+        micMeter = null
         // Only tear down media when the user really leaves (not on rotation —
         // configChanges handles orientation; this activity only dies on finish).
         if (isFinishing) {

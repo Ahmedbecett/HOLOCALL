@@ -132,3 +132,29 @@ jobs:
           path: |
             android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  release-apk:
+    name: Publish APK to GitHub Releases
+    needs: [backend-test, android-build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APK
+        uses: actions/download-artifact@v4
+        with:
+          name: holocall-ci-apk
+      - name: Publish to rolling release (apk-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(find . -name app-debug.apk | head -1)
+          if [ -z "$APK" ]; then echo "::error::app-debug.apk not found in artifact"; exit 1; fi
+          cp "$APK" HOLOCALL-debug.apk
+          gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create apk-latest --repo "$GITHUB_REPOSITORY" \
+              --title "HOLOCALL Debug APK (latest)" \
+              --notes "أحدث APK debug مبني من main. حمّل HOLOCALL-debug.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة)." 
+          gh release upload apk-latest HOLOCALL-debug.apk --repo "$GITHUB_REPOSITORY" --clobber
+          echo "APK published to rolling release apk-latest"

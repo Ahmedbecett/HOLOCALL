@@ -28,6 +28,7 @@ fun HologramAvatar(
     modelUrl: String?,
     modifier: Modifier = Modifier,
     speaking: Boolean = false,
+    speakingLevel: Float = 0f,
     viewMode: ViewMode = ViewMode.HALF_BODY,
     backgroundStyle: Int = 0,
     autoRotate: Boolean = true,
@@ -55,6 +56,7 @@ fun HologramAvatar(
                 }
                 setAutoRotate(autoRotate)
                 setSpeaking(speaking)
+                setSpeakingLevel(speakingLevel)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
                 setModelUrl(modelUrl)
@@ -65,6 +67,7 @@ fun HologramAvatar(
             view.onSingleTap = { currentOnTap?.invoke() }
             view.setAutoRotate(autoRotate)
             view.setSpeaking(speaking)
+            view.setSpeakingLevel(speakingLevel)
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
             if (view.currentUrl != modelUrl) {
