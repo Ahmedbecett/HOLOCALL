@@ -48,6 +48,9 @@ class SignalingClient(
         /** Peer's live microphone level 0..1 (drives the hologram lip-sync). */
         fun onSpeakingLevel(level: Float) {}
 
+        /** Peer's facial presence: head yaw/roll in degrees (-35..35) + smile 0..1. */
+        fun onPresence(yaw: Float, roll: Float, smile: Float) {}
+
         /** JWT invalid/missing — the server will disconnect us. */
         fun onAuthError(message: String)
 
@@ -121,6 +124,14 @@ class SignalingClient(
             val data = args?.firstOrNull() as? JSONObject ?: return@on
             listener.onSpeakingLevel(data.optDouble("level", 0.0).toFloat())
         }
+        on("presence") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            listener.onPresence(
+                data.optDouble("y", 0.0).toFloat(),
+                data.optDouble("r", 0.0).toFloat(),
+                data.optDouble("s", 0.0).toFloat(),
+            )
+        }
 
         socket.connect()
     }
@@ -160,6 +171,17 @@ class SignalingClient(
     /** Live mouth amplitude 0..1 — powers the remote hologram's lip-sync. */
     fun sendSpeakingLevel(roomId: String, level: Float) {
         emit("speaking-level", roomId, "level" to level.toDouble())
+    }
+
+    /** Facial presence (head yaw/roll degrees, smile 0..1) for the peer hologram. */
+    fun sendPresence(roomId: String, yaw: Float, roll: Float, smile: Float) {
+        emit(
+            "presence",
+            roomId,
+            "y" to yaw.toDouble(),
+            "r" to roll.toDouble(),
+            "s" to smile.toDouble(),
+        )
     }
 
     fun disconnect() {

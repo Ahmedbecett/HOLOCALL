@@ -38,6 +38,8 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
     implementation(libs.coil.compose)
+    // ActiveCallScreen exposes org.webrtc.VideoTrack/EglBase for the PIP
+    implementation(libs.webrtc)
     implementation(libs.timber)
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
