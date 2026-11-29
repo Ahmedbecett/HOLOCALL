@@ -79,12 +79,21 @@ fun HolocallTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
-            window.statusBarColor = HolocallColors.PrimaryBackground.toArgb()
-            window.navigationBarColor = HolocallColors.PrimaryBackground.toArgb()
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = false
+            // Some devices wrap the view context (DecorContext) — unwrap
+            // safely instead of a hard cast, and never let status-bar
+            // styling crash the app at boot.
+            runCatching {
+                var ctx: android.content.Context = view.context
+                while (ctx is android.content.ContextWrapper && ctx !is Activity) {
+                    ctx = ctx.baseContext
+                }
+                val window = (ctx as? Activity)?.window ?: return@runCatching
+                window.statusBarColor = HolocallColors.PrimaryBackground.toArgb()
+                window.navigationBarColor = HolocallColors.PrimaryBackground.toArgb()
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
             }
         }
     }

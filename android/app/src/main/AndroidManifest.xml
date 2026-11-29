@@ -66,6 +66,10 @@
             android:theme="@style/Theme.HOLOCALL" />
 
         <!-- Call Service (Foreground) -->
+        <activity
+            android:name=".util.CrashReportActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HOLOCALL" />
         <service
             android:name=".service.CallService"
             android:foregroundServiceType="camera|microphone|phoneCall"
