@@ -176,12 +176,13 @@ jobs:
           # Immutable releases: assets attach only while the release is a draft;
           # the release pipeline itself creates the tag at publish time.
           TAG="apk-$(date -u +%Y%m%d%H%M%S)"
-          NOTES="**اختر النسخة المناسبة لهاتفك (الأصغر أسرع في التنزيل):**
-- 📱 **HOLOCALL-arm64.apk** — لمعظم الهواتف الحديثة (بما فيها ITEL) — **حمّل هذا أولاً**
-- 📱 **HOLOCALL-arm32.apk** — للهواتف الأقدم 32-bit
-- 🌐 **HOLOCALL-universal.apk** — تعمل على الجميع لكنها أكبر (94MB — تحتاج اتصالاً مستقراً)
-
-ثبّت مباشرة (اسمح بالتثبيت من مصادر غير معروفة). الرابط الدائم لأحدث إصدار: https://github.com/$GITHUB_REPOSITORY/releases/latest"
+          NOTES=$(printf '%s\n' \
+            "**اختر النسخة المناسبة لهاتفك (الأصغر أسرع في التنزيل):**" \
+            "- 📱 **HOLOCALL-arm64.apk** — لمعظم الهواتف الحديثة (بما فيها ITEL) — حمّل هذا أولاً" \
+            "- 📱 **HOLOCALL-arm32.apk** — للهواتف الأقدم 32-bit" \
+            "- 🌐 **HOLOCALL-universal.apk** — تعمل على الجميع لكنها أكبر (94MB — تحتاج اتصالاً مستقراً)" \
+            "" \
+            "ثبّت مباشرة (اسمح بالتثبيت من مصادر غير معروفة). الرابط الدائم: https://github.com/$GITHUB_REPOSITORY/releases/latest")
           CREATE_OUT=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "HOLOCALL Debug APK — $TAG" --notes "$NOTES" 2>&1) || { echo "::error::create failed: $CREATE_OUT"; exit 1; }
           UP_FAILED=0
           for A in HOLOCALL-arm64.apk HOLOCALL-arm32.apk HOLOCALL-x86_64.apk HOLOCALL-universal.apk; do
