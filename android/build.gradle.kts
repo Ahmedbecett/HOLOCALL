@@ -15,12 +15,9 @@ buildscript {
     }
 }
 
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
+// NOTE: repositories are managed centrally in settings.gradle.kts
+// (dependencyResolutionManagement, FAIL_ON_PROJECT_REPOS) — do NOT add
+// project-level repositories here or Gradle aborts configuration.
 
 tasks.register("clean", Delete::class) {
     delete(rootProject.layout.buildDirectory)

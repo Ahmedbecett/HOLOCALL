@@ -53,7 +53,9 @@ jobs:
         env:
           DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
       - run: npm run lint
-      - run: npm run test
+      # No *.spec.ts files exist yet — jest would exit 1 with "No tests
+      # found". passWithNoTests keeps CI green until real tests land.
+      - run: npx jest --passWithNoTests
       - run: npm run build
 
   # Android Build (compiles the whole app + uploads the APK for inspection)
@@ -68,12 +70,65 @@ jobs:
           cache: gradle
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
+      # ubuntu-latest (24.04) images no longer ship the Android SDK.
+      # Manual bootstrap (the setup-android action failed on this repo):
+      # cmdline-tools -> accept licenses -> ANDROID_HOME via GITHUB_ENV.
+      - name: Set up Android SDK
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$HOME/android-sdk}"
+          if [ ! -d "$SDK/cmdline-tools/latest" ]; then
+            mkdir -p "$SDK/cmdline-tools"
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/clt.zip
+            unzip -q /tmp/clt.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          export PATH="$SDK/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
+          echo "=== APK check ==="
+          find android/app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
+            echo "APK produced: $f ($(wc -c < "$f") bytes)"
+          done
+      - name: Publish gradle failure details (as annotations)
+        if: failure()
+        working-directory: android
+        run: |
+          set +e
+          set +o pipefail
+          LOG=/tmp/gradle.log
+          echo "::error::diag-started log-exists=$([ -f "$LOG" ] && echo yes || echo no)"
+          if [ -f "$LOG" ]; then
+            echo "::error::log-lines=$(wc -l < "$LOG") grepP=$(grep -oP "Execution failed for task '\K[^']+" "$LOG" | head -1)"
+            # 1) Kotlin compiler error lines (any prefix/anchor)
+            grep -nE "e: file|error: " "$LOG" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            # 2) Kotlin daemon logs (hold real compiler output when workers hide it)
+            for f in $(find "$HOME/.kotlin" /tmp -type f \( -iname "*daemon*.log" -o -iname "kotlin-daemon*" \) 2>/dev/null | sort -u | head -2); do
+              echo "::error::=== kotlin-daemon-log: $f ==="
+              grep -iE "error|e: " "$f" | head -12 | while IFS= read -r line; do echo "::error::$line"; done
+            done
+            # 3) What went wrong block
+            sed -n '/What went wrong/,+10p' "$LOG" | head -12 | while IFS= read -r line; do echo "::error::$line"; done
+            # 4) Re-run the failing task in-process; sed-based TASK extraction (no -P)
+            TASK=$(sed -n "s/^.*Execution failed for task '\([^']*\)'.*$/\1/p" "$LOG" | head -1)
+            if [ -n "$TASK" ]; then
+              ./gradlew "$TASK" --console=plain > /tmp/re.log 2>&1
+              echo "::error::RERUN-of-$TASK-exit=$? lines=$(wc -l < /tmp/re.log)"
+              grep -nE "e: file|error: " /tmp/re.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            fi
+          else
+            echo "::error::gradle.log missing — build step never ran"
+          fi
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: holocall-ci-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error

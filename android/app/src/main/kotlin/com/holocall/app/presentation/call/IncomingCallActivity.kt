@@ -84,7 +84,7 @@ class IncomingCallActivity : ComponentActivity() {
 
         setContent {
             HolocallTheme {
-                IncomingCallContent(
+                IncomingCallScreen(
                     callData = getCallDataFromIntent(),
                     onAccept = { handleAccept() },
                     onDecline = { handleDecline() },

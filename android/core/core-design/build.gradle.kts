@@ -38,5 +38,8 @@ dependencies {
     implementation(libs.compose.material.icons)
     implementation(libs.compose.foundation)
     implementation(libs.compose.animation)
+    // HolocallTheme uses WindowCompat (androidx.core.view) for the
+    // system-bar appearance setup — compose does not bring androidx.core.
+    implementation(libs.core.ktx)
     debugImplementation(libs.compose.ui.tooling)
 }

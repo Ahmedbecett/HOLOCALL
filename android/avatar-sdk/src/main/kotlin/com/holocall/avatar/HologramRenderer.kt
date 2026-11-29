@@ -519,7 +519,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // Shaders (GLSL ES 1.00)
     // ------------------------------------------------------------------
 
-    private const val BG_VERTEX = """
+    private val BG_VERTEX = """
         attribute vec2 aPos;
         varying vec2 vUv;
         void main() {
@@ -528,7 +528,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val BG_FRAGMENT = """
+    private val BG_FRAGMENT = """
         precision mediump float;
         varying vec2 vUv;
         uniform vec3 uTop;
@@ -547,7 +547,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val GLOW_VERTEX = """
+    private val GLOW_VERTEX = """
         attribute vec3 aPos;
         attribute float aAlpha;
         uniform mat4 uMVP;
@@ -558,7 +558,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val GLOW_FRAGMENT = """
+    private val GLOW_FRAGMENT = """
         precision mediump float;
         varying float vAlpha;
         uniform vec3 uColor;
@@ -568,7 +568,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val PARTICLE_VERTEX = """
+    private val PARTICLE_VERTEX = """
         attribute vec4 aSeed;
         attribute float aSize;
         uniform mat4 uMVP;
@@ -590,7 +590,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val PARTICLE_FRAGMENT = """
+    private val PARTICLE_FRAGMENT = """
         precision mediump float;
         varying float vFade;
         uniform vec3 uColor;
@@ -601,7 +601,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val HOLOGRAM_VERTEX = """
+    private val HOLOGRAM_VERTEX = """
         attribute vec3 aPos;
         attribute vec3 aNormal;
         uniform mat4 uMVP;
@@ -621,7 +621,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    private const val HOLOGRAM_FRAGMENT = """
+    private val HOLOGRAM_FRAGMENT = """
         precision mediump float;
         varying vec3 vNormal;
         varying vec3 vViewPos;

@@ -1,3 +1,5 @@
+@file:OptIn(com.google.accompanist.permissions.ExperimentalPermissionsApi::class)
+
 package com.holocall.app.presentation.call
 
 import android.Manifest

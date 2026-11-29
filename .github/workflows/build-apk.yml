@@ -22,14 +22,46 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
 
+      # ubuntu-latest (24.04) images no longer ship the Android SDK.
+      - name: Set up Android SDK
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$HOME/android-sdk}"
+          if [ ! -d "$SDK/cmdline-tools/latest" ]; then
+            mkdir -p "$SDK/cmdline-tools"
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/clt.zip
+            unzip -q /tmp/clt.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          export PATH="$SDK/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
+          echo "=== APK check ==="
+          find android/app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
+            echo "APK produced: $f ($(wc -c < "$f") bytes)"
+          done
+
+      - name: Publish gradle failure details (as annotations)
+        if: failure()
+        run: |
+          if [ -f /tmp/gradle.log ]; then
+            grep -E "^e: |error:|FAILURE|What went wrong|Caused by|SDK location|A problem occurred" /tmp/gradle.log | tail -25 | while IFS= read -r line; do echo "::error::$line"; done
+          else
+            echo "::error::gradle.log missing — build step never ran"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: HOLOCALL-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 30

@@ -159,19 +159,19 @@ class WebRtcManager @Inject constructor(
         }
     }
 
-    fun createOffer(constraints: MediaConstraints, callback: PeerConnection.SdpObserver) {
+    fun createOffer(constraints: MediaConstraints, callback: SdpObserver) {
         peerConnection?.createOffer(callback, constraints)
     }
 
-    fun createAnswer(constraints: MediaConstraints, callback: PeerConnection.SdpObserver) {
+    fun createAnswer(constraints: MediaConstraints, callback: SdpObserver) {
         peerConnection?.createAnswer(callback, constraints)
     }
 
-    fun setLocalDescription(sdp: SessionDescription, callback: PeerConnection.SdpObserver) {
+    fun setLocalDescription(sdp: SessionDescription, callback: SdpObserver) {
         peerConnection?.setLocalDescription(callback, sdp)
     }
 
-    fun setRemoteDescription(sdp: SessionDescription, callback: PeerConnection.SdpObserver) {
+    fun setRemoteDescription(sdp: SessionDescription, callback: SdpObserver) {
         peerConnection?.setRemoteDescription(callback, sdp)
     }
 
