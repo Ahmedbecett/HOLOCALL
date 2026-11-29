@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.2.0"
+        versionCode = 10
+        versionName = "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -73,10 +73,18 @@ android {
         }
     }
 
-    // Single UNIVERSAL APK: contains every ABI (arm64-v8a, armeabi-v7a,
-    // x86, x86_64) so ANY device can install it. The previous arm64-only
-    // split caused "App not installed as app isn't compatible" on 32-bit
-    // (armeabi-v7a) phones.
+    // Per-ABI splits + universal: the release publishes SMALL per-device
+    // APKs (~45MB — reliable to download on weak connections) AND the
+    // universal (~94MB) as a fallback. The user's device (ITEL A665L) is
+    // arm64-v8a per its crash report, so it grabs HOLOCALL-arm64.apk.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
 }
 
 dependencies {

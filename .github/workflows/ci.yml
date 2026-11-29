@@ -128,19 +128,32 @@ jobs:
       - name: Normalize APK path for artifact
         working-directory: android
         run: |
-          # Prefer the universal APK when ABI splits are enabled; the plain
-          # debug output otherwise (single universal APK).
-          APK=$(find app/build/outputs -name '*universal*.apk' | head -1)
-          [ -z "$APK" ] && APK=$(find app/build/outputs -name 'app-debug.apk' | head -1)
-          if [ -z "$APK" ]; then echo "::error::No APK produced anywhere under app/build/outputs"; exit 1; fi
-          echo "::notice::APK: $APK ($(wc -c < "$APK") bytes)"
-          cp "$APK" ../HOLOCALL-debug.apk
+          # Collect EVERY produced APK (per-ABI splits + universal) — the
+          # release job publishes them as separately-named assets.
+          COUNT=0
+          for f in $(find app/build/outputs -name '*.apk' | sort); do
+            case "$f" in
+              *arm64-v8a*)   NAME="HOLOCALL-arm64.apk" ;;
+              *armeabi-v7a*) NAME="HOLOCALL-arm32.apk" ;;
+              *x86_64*)      NAME="HOLOCALL-x86_64.apk" ;;
+              *universal*)   NAME="HOLOCALL-universal.apk" ;;
+              *)             NAME="HOLOCALL-other.apk" ;;
+            esac
+            cp "$f" "../$NAME"
+            echo "::notice::$NAME ($(wc -c < "$f") bytes)"
+            COUNT=$((COUNT+1))
+          done
+          if [ "$COUNT" -eq 0 ]; then echo "::error::No APK produced anywhere under app/build/outputs"; exit 1; fi
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: holocall-ci-apk
-          path: HOLOCALL-debug.apk
-          if-no-files-found: error
+          path: |
+            HOLOCALL-arm64.apk
+            HOLOCALL-arm32.apk
+            HOLOCALL-x86_64.apk
+            HOLOCALL-universal.apk
+          if-no-files-found: ignore
 
   release-apk:
     name: Publish APK to GitHub Releases
@@ -158,17 +171,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(find . -name '*.apk' ! -name 'HOLOCALL-debug.apk' | head -1)
-          if [ -n "$APK" ]; then cp "$APK" HOLOCALL-debug.apk; fi
-          if [ ! -f HOLOCALL-debug.apk ]; then echo "::error::no APK available in artifact"; exit 1; fi
-          echo "::notice::apk-size=$(wc -c < HOLOCALL-debug.apk)"
+          APK=$(find . -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then echo "::error::no APK available in artifact"; exit 1; fi
           # Immutable releases: assets attach only while the release is a draft;
           # the release pipeline itself creates the tag at publish time.
-          # (The 'apk-latest' tag name burned when a cleanup-tag deleted a tag
-          # of an immutable release — so each build gets a unique tag, and
-          # /releases/latest always points at the newest one.)
           TAG="apk-$(date -u +%Y%m%d%H%M%S)"
-          CREATE_OUT=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "HOLOCALL Debug APK — $TAG" --notes "أحدث APK debug مبني من main. حمّل HOLOCALL-debug.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة). الرابط الدائم لأحدث إصدار: https://github.com/$GITHUB_REPOSITORY/releases/latest" 2>&1) || { echo "::error::create failed: $CREATE_OUT"; exit 1; }
-          UP_OUT=$(gh release upload "$TAG" HOLOCALL-debug.apk --repo "$GITHUB_REPOSITORY" --clobber 2>&1) || { echo "::error::upload failed: $UP_OUT"; exit 1; }
+          NOTES="**اختر النسخة المناسبة لهاتفك (الأصغر أسرع في التنزيل):**
+- 📱 **HOLOCALL-arm64.apk** — لمعظم الهواتف الحديثة (بما فيها ITEL) — **حمّل هذا أولاً**
+- 📱 **HOLOCALL-arm32.apk** — للهواتف الأقدم 32-bit
+- 🌐 **HOLOCALL-universal.apk** — تعمل على الجميع لكنها أكبر (94MB — تحتاج اتصالاً مستقراً)
+
+ثبّت مباشرة (اسمح بالتثبيت من مصادر غير معروفة). الرابط الدائم لأحدث إصدار: https://github.com/$GITHUB_REPOSITORY/releases/latest"
+          CREATE_OUT=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "HOLOCALL Debug APK — $TAG" --notes "$NOTES" 2>&1) || { echo "::error::create failed: $CREATE_OUT"; exit 1; }
+          UP_FAILED=0
+          for A in HOLOCALL-arm64.apk HOLOCALL-arm32.apk HOLOCALL-x86_64.apk HOLOCALL-universal.apk; do
+            if [ -f "$A" ]; then
+              UP_OUT=$(gh release upload "$TAG" "$A" --repo "$GITHUB_REPOSITORY" --clobber 2>&1) || { echo "::error::upload $A failed: $UP_OUT"; UP_FAILED=1; }
+            fi
+          done
+          [ "$UP_FAILED" -eq 1 ] && exit 1
           PUB_OUT=$(gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false 2>&1) || { echo "::error::publish failed: $PUB_OUT"; exit 1; }
-          echo "APK published as release $TAG"
+          echo "All APK variants published as release $TAG"
