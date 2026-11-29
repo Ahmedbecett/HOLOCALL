@@ -43,8 +43,8 @@ data class RegisterRequest(
     @SerializedName("email") val email: String,
     @SerializedName("password") val password: String,
     @SerializedName("displayName") val displayName: String?,
-    @SerializedName("dateOfBirth") val dateOfBirth: String?,
-    @SerializedName("language") val language: String?,
+    @SerializedName("dateOfBirth") val dateOfBirth: String? = null,
+    @SerializedName("language") val language: String? = null,
 )
 
 data class LoginRequest(
