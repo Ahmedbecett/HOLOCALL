@@ -21,15 +21,18 @@ import dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Report check BEFORE super.onCreate(): if Hilt injection or anything
-        // else in the boot path is what crashes, the report screen (which has
-        // NO Hilt and NO Compose) still opens.
+        // super.onCreate() MUST come first — Android throws
+        // SuperNotCalledException otherwise (the v1.0.3 device crash:
+        // the report hand-off returned before super, and every launch died).
+        super.onCreate(savedInstanceState)
+
+        // Now the report hand-off is safe: hand a saved crash report to the
+        // Compose-free, Hilt-free report screen and leave immediately.
         if (CrashCatcher.hasFreshReport(this)) {
             startActivity(android.content.Intent(this, com.holocall.app.util.CrashReportActivity::class.java))
             finish()
             return
         }
-        super.onCreate(savedInstanceState)
         CrashCatcher.markUiReached(this)
         enableEdgeToEdge()
 
