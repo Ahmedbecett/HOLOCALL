@@ -143,6 +143,11 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.setSpeakingLevel(level)
     }
 
+    /** Peer facial presence (head yaw/roll + smile) — Phase B2. */
+    fun setPresence(yaw: Float, roll: Float, smile: Float) {
+        renderer.setPresence(yaw, roll, smile)
+    }
+
     fun setViewMode(mode: ViewMode) {
         renderer.setViewMode(mode)
     }

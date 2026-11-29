@@ -36,6 +36,11 @@ import com.holocall.design.theme.HolocallColors
 fun ActiveCallScreen(
     callData: ActiveCallData,
     peerSpeakingLevel: Float = 0f,
+    remoteVideoTrack: org.webrtc.VideoTrack? = null,
+    eglContext: org.webrtc.EglBase.Context? = null,
+    presenceYaw: Float = 0f,
+    presenceRoll: Float = 0f,
+    presenceSmile: Float = 0f,
     onToggleMic: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
@@ -54,6 +59,9 @@ fun ActiveCallScreen(
     var viewMode by remember { mutableStateOf(ViewMode.HALF_BODY) }
     var backgroundStyle by remember { mutableStateOf(0) }
     var holoState by remember { mutableStateOf(HologramLoadState.LOADING) }
+    // Presentation mode: the hologram stage (default) or the peer's real
+    // camera in a PIP window over the stage.
+    var showRealVideo by remember { mutableStateOf(false) }
 
     // Call timer (keyed on callId — callData object is replaced when the
     // peer's avatar URL arrives and the timer must NOT restart).
@@ -72,12 +80,27 @@ fun ActiveCallScreen(
             modelUrl = callData.remoteAvatarUrl,
             speaking = peerSpeakingLevel > 0.04f,
             speakingLevel = peerSpeakingLevel,
+            presenceYaw = presenceYaw,
+            presenceRoll = presenceRoll,
+            presenceSmile = presenceSmile,
             viewMode = viewMode,
             backgroundStyle = backgroundStyle,
             modifier = Modifier.fillMaxSize(),
             onSingleTap = { showControls = !showControls },
             onLoadState = { holoState = it },
         )
+
+        // Real-video PIP over the hologram stage (user toggle, Phase B2).
+        if (showRealVideo && remoteVideoTrack != null && eglContext != null) {
+            RemoteVideoPip(
+                track = remoteVideoTrack,
+                eglContext = eglContext,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 132.dp, end = 12.dp)
+                    .size(width = 110.dp, height = 150.dp),
+            )
+        }
 
         // ============================================================
         // Floating hologram HUD chips (under the top bar)
@@ -204,6 +227,12 @@ fun ActiveCallScreen(
                             backgroundStyle = (backgroundStyle + 1) % 3
                             onChangeBackground()
                         },
+                    )
+                    ControlButton(
+                        icon = if (showRealVideo) Icons.Default.ViewInAr else Icons.Default.Videocam,
+                        label = if (showRealVideo) "Holo" else "Video",
+                        isActive = showRealVideo,
+                        onClick = { showRealVideo = !showRealVideo },
                     )
                     ControlButton(
                         icon = Icons.Default.Chat,
@@ -347,4 +376,29 @@ private fun formatDuration(seconds: Long): String {
     val mins = seconds / 60
     val secs = seconds % 60
     return String.format("%02d:%02d", mins, secs)
+}
+
+/**
+ * The peer's REAL camera feed in a small window over the hologram stage
+ * (presentation toggle, Phase B2). The hologram stays the primary presence;
+ * this is the honest video fallback.
+ */
+@Composable
+private fun RemoteVideoPip(
+    track: org.webrtc.VideoTrack,
+    eglContext: org.webrtc.EglBase.Context,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            org.webrtc.SurfaceViewRenderer(ctx).apply {
+                init(eglContext, null)
+                setZOrderMediaOverlay(true)
+                setEnableHardwareScaler(true)
+                track.addSink(this)
+            }
+        },
+        onRelease = { it.release() },
+        modifier = modifier,
+    )
 }

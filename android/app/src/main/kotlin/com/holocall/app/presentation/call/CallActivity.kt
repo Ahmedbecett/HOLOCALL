@@ -26,6 +26,7 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.holocall.app.BuildConfig
 import com.holocall.app.service.CallService
 import com.holocall.app.signaling.SignalingClient
+import com.holocall.app.webrtc.FaceTrackingSink
 import com.holocall.app.webrtc.MicLevelMeter
 import com.holocall.app.webrtc.WebRtcManager
 import com.holocall.calls.data.ActiveCallData
@@ -115,6 +116,14 @@ class CallActivity : ComponentActivity() {
     private val peerSpeakingLevel = mutableStateOf(0f)
     private var micMeter: MicLevelMeter? = null
 
+    // Facial presence (Phase B2): local face -> peer hologram; the peer's
+    // face drives our hologram head/expression. PIP shows the real camera.
+    private var faceSink: FaceTrackingSink? = null
+    private val peerPresenceYaw = mutableStateOf(0f)
+    private val peerPresenceRoll = mutableStateOf(0f)
+    private val peerPresenceSmile = mutableStateOf(0f)
+    private val remoteVideoTrackState = mutableStateOf<org.webrtc.VideoTrack?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -178,6 +187,11 @@ class CallActivity : ComponentActivity() {
                     ActiveCallScreen(
                         callData = callData,
                         peerSpeakingLevel = peerSpeakingLevel.value,
+                        remoteVideoTrack = remoteVideoTrackState.value,
+                        eglContext = webrtcManager.eglContext(),
+                        presenceYaw = peerPresenceYaw.value,
+                        presenceRoll = peerPresenceRoll.value,
+                        presenceSmile = peerPresenceSmile.value,
                         onToggleMic = { handleToggleMic() },
                         onToggleSpeaker = { handleToggleSpeaker() },
                         onToggleCamera = { handleToggleCamera() },
@@ -220,6 +234,9 @@ class CallActivity : ComponentActivity() {
 
             override fun onTrackAdded(track: MediaStreamTrack) {
                 Timber.d("Remote track added: ${track.kind()}")
+                if (track.kind() == "video") {
+                    runOnUiThread { remoteVideoTrackState.value = track as org.webrtc.VideoTrack }
+                }
             }
 
             override fun onConnectionStateChange(state: PeerConnection.PeerConnectionState) {
@@ -289,6 +306,14 @@ class CallActivity : ComponentActivity() {
                 runOnUiThread { peerSpeakingLevel.value = level }
             }
 
+            override fun onPresence(yaw: Float, roll: Float, smile: Float) {
+                runOnUiThread {
+                    peerPresenceYaw.value = yaw
+                    peerPresenceRoll.value = roll
+                    peerPresenceSmile.value = smile
+                }
+            }
+
             override fun onAuthError(message: String) {
                 Timber.w("Signaling auth error: $message")
                 runOnUiThread { callEndedSignal.value = true }
@@ -303,6 +328,11 @@ class CallActivity : ComponentActivity() {
         // the peer's amplitude arrives via onSpeakingLevel -> hologram mouth.
         micMeter = MicLevelMeter(this@CallActivity) { level -> client.sendSpeakingLevel(id, level) }
         micMeter?.start()
+
+        // Facial presence (Phase B2): the local face (from the very frames
+        // the call sends) drives the peer's hologram head + smile.
+        faceSink = FaceTrackingSink { yaw, roll, smile -> client.sendPresence(id, yaw, roll, smile) }
+        webrtcManager.addLocalFrameSink(faceSink!!)
 
         client.joinRoom(id)
     }
@@ -421,6 +451,8 @@ class CallActivity : ComponentActivity() {
         super.onDestroy()
         micMeter?.stop()
         micMeter = null
+        faceSink?.close()
+        faceSink = null
         // Only tear down media when the user really leaves (not on rotation —
         // configChanges handles orientation; this activity only dies on finish).
         if (isFinishing) {

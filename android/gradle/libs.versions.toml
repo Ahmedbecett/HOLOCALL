@@ -81,6 +81,8 @@ accompanist-systemuicontroller = { group = "com.google.accompanist", name = "acc
 
 # Logging
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
+# On-device face tracking (bundled model — works without Play Services)
+mlkit-face = { group = "com.google.mlkit", name = "face-detection", version = "16.1.7" }
 
 # WebRTC (org.webrtc namespace) — free, on Maven Central. The original
 # org.webrtc:google-webrtc lived on JCenter which is sunset, so we use

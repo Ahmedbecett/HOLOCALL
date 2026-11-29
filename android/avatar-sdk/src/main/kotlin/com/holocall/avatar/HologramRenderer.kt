@@ -50,6 +50,16 @@ class HologramRenderer : GLSurfaceView.Renderer {
         speakingLevel = level.coerceIn(0f, 1f)
     }
 
+    /**
+     * Facial presence from the peer's real face (Phase B2): head yaw/roll in
+     * degrees and smile intensity 0..1. Smoothed on the GL thread.
+     */
+    fun setPresence(yaw: Float, roll: Float, smile: Float) {
+        targetHeadYaw = yaw.coerceIn(-35f, 35f)
+        targetHeadRoll = roll.coerceIn(-35f, 35f)
+        smileLevel = smile.coerceIn(0f, 1f)
+    }
+
     /** Background palette index (cycled by the Background call button). */
     @Volatile var backgroundStyle: Int = 0
 
@@ -66,6 +76,14 @@ class HologramRenderer : GLSurfaceView.Renderer {
         private set
 
     @Volatile private var lastTouchTime = System.currentTimeMillis()
+
+    // Peer facial presence (Phase B2) — targets written from the UI/reader
+    // thread, smoothed here on the GL thread each frame.
+    @Volatile private var targetHeadYaw = 0f
+    @Volatile private var targetHeadRoll = 0f
+    @Volatile private var smileLevel = 0f
+    private var headYaw = 0f
+    private var headRoll = 0f
 
     /** View mode presets (camera framing). */
     fun setViewMode(mode: ViewMode) {
@@ -226,6 +244,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
         // Smooth zoom.
         distance += (targetDistance - distance) * (dt * 6f).coerceIn(0f, 1f)
+        // Smooth facial presence (head follows the peer's real head, Phase B2).
+        val k = (dt * 6f).coerceIn(0f, 1f)
+        headYaw += (targetHeadYaw - headYaw) * k
+        headRoll += (targetHeadRoll - headRoll) * k
+        if (targetHeadYaw == 0f && targetHeadRoll == 0f && smileLevel == 0f) {
+            headYaw *= (1f - k); headRoll *= (1f - k)
+        }
 
         // Palette (apply instantly when cycled).
         val palette = PALETTES[backgroundStyle.coerceIn(0, PALETTES.size - 1)]
@@ -328,9 +353,12 @@ class HologramRenderer : GLSurfaceView.Renderer {
         val buf = modelBuffer ?: return
         GLES20.glUseProgram(hologramProgram)
 
-        // model = rotY(yaw) * fix  (fix centers the mesh and scales it to ~1.8u)
+        // model = rotY(yaw) * rotZ(headRoll) * rotY(headYaw) * fix
         Matrix.setIdentityM(modelRotate, 0)
-        Matrix.rotateM(modelRotate, 0, Math.toDegrees(yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+        Matrix.rotateM(modelRotate, 0, Math.toDegrees(yaw.toDouble()).toFloat() + headYaw, 0f, 1f, 0f)
+        if (kotlin.math.abs(headRoll) > 0.2f) {
+            Matrix.rotateM(modelRotate, 0, headRoll, 0f, 0f, 1f)
+        }
         Matrix.multiplyMM(model, 0, modelRotate, 0, modelFix, 0)
         Matrix.multiplyMM(modelView, 0, view, 0, model, 0)
         Matrix.multiplyMM(mvp, 0, projection, 0, modelView, 0)
@@ -358,7 +386,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform3f(uniform(hologramProgram, "uRimColor"), rimColor[0], rimColor[1], rimColor[2])
         GLES20.glUniform1f(uniform(hologramProgram, "uTime"), timeSeconds)
         GLES20.glUniform1f(uniform(hologramProgram, "uScanDensity"), 14f)
-        GLES20.glUniform1f(uniform(hologramProgram, "uPulse"), speakingLevel)
+        GLES20.glUniform1f(uniform(hologramProgram, "uPulse"), (speakingLevel + smileLevel * 0.6f).coerceIn(0f, 1f))
         GLES20.glUniform1f(uniform(hologramProgram, "uSpeaking"), speakingLevel)
         GLES20.glUniform1f(uniform(hologramProgram, "uAlpha"), 1f)
 

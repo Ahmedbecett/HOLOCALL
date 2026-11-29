@@ -130,6 +130,8 @@ dependencies {
     implementation(libs.accompanist.permissions)
 
     // Logging
+    // Phase B2: on-device face tracking feeds the peer hologram (head yaw/roll + smile)
+    implementation(libs.mlkit.face)
     implementation(libs.timber)
 
     // Firebase Cloud Messaging (push notifications)

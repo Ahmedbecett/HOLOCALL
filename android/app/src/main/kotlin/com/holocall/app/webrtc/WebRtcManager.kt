@@ -35,6 +35,7 @@ class WebRtcManager @Inject constructor(
     private var videoCapturer: VideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var eglBase: EglBase? = null
+    private var localFrameSink: VideoSink? = null
 
     private var isMuted = false
     private var isCameraEnabled = true
@@ -131,8 +132,11 @@ class WebRtcManager @Inject constructor(
         localAudioTrack = factory.createAudioTrack("audio0", audioSource)
         localAudioTrack?.setEnabled(!isMuted)
 
-        // Video (front camera when available)
-        val enumerator = Camera2Enumerator(context)
+        // Video (front camera when available).
+        // Camera1Enumerator delivers CPU I420 frames (Camera2 delivers GPU
+        // textures) — that lets FaceTrackingSink read the very same frames
+        // the call sends, with zero extra camera opens (Phase B2).
+        val enumerator = Camera1Enumerator(false)
         cameraEnumerator = enumerator
         val cameraName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
             ?: enumerator.deviceNames.firstOrNull()
@@ -148,16 +152,32 @@ class WebRtcManager @Inject constructor(
 
                 videoSource = factory.createVideoSource(capturer.isScreencast)
                 capturer.initialize(helper, context, videoSource?.capturerObserver)
-                capturer.startCapture(1280, 720, 30)
+                capturer.startCapture(640, 480, 15)
 
                 localVideoTrack = factory.createVideoTrack("video0", videoSource)
                 localVideoTrack?.setEnabled(isCameraEnabled)
+                localFrameSink?.let { localVideoTrack?.addSink(it) }
             } catch (t: Throwable) {
                 Timber.e(t, "Failed to start camera capture — continuing audio-only")
                 // The call continues with audio only; the 3D avatar still renders.
             }
         }
     }
+
+    /**
+     * Receive the local camera frames the call is already sending (Phase B2
+     * facial presence). Frames are CPU I420 because we use Camera1Enumerator.
+     */
+    fun addLocalFrameSink(sink: VideoSink) {
+        localFrameSink = sink
+        localVideoTrack?.addSink(sink)
+    }
+
+    /** The peer's video track once negotiated (null until the call connects). */
+    fun remoteVideoTrack(): VideoTrack? = remoteVideoTrack
+
+    /** Shared EGL context for any extra renderers (e.g. the video PIP). */
+    fun eglContext(): EglBase.Context? = eglBase?.eglBaseContext
 
     fun createOffer(constraints: MediaConstraints, callback: SdpObserver) {
         peerConnection?.createOffer(callback, constraints)

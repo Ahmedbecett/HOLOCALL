@@ -184,4 +184,25 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       from: client.data.userId,
     });
   }
+
+  /**
+   * Facial presence (Phase B2): head yaw/roll in degrees and smile 0..1 —
+   * makes the remote hologram mirror the real person's head. ~8 msgs/sec,
+   * relayed inside the call room only, all values clamped.
+   */
+  @SubscribeMessage('presence')
+  handlePresence(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; y: number; r: number; s: number },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    const clamp = (v: unknown, min: number, max: number) =>
+      typeof v === 'number' ? Math.max(min, Math.min(max, v)) : 0;
+    client.to(data.roomId).emit('presence', {
+      y: clamp(data?.y, -45, 45),
+      r: clamp(data?.r, -45, 45),
+      s: clamp(data?.s, 0, 1),
+      from: client.data.userId,
+    });
+  }
 }

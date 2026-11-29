@@ -29,6 +29,9 @@ fun HologramAvatar(
     modifier: Modifier = Modifier,
     speaking: Boolean = false,
     speakingLevel: Float = 0f,
+    presenceYaw: Float = 0f,
+    presenceRoll: Float = 0f,
+    presenceSmile: Float = 0f,
     viewMode: ViewMode = ViewMode.HALF_BODY,
     backgroundStyle: Int = 0,
     autoRotate: Boolean = true,
@@ -57,6 +60,7 @@ fun HologramAvatar(
                 setAutoRotate(autoRotate)
                 setSpeaking(speaking)
                 setSpeakingLevel(speakingLevel)
+                setPresence(presenceYaw, presenceRoll, presenceSmile)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
                 setModelUrl(modelUrl)
@@ -68,6 +72,7 @@ fun HologramAvatar(
             view.setAutoRotate(autoRotate)
             view.setSpeaking(speaking)
             view.setSpeakingLevel(speakingLevel)
+            view.setPresence(presenceYaw, presenceRoll, presenceSmile)
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
             if (view.currentUrl != modelUrl) {
