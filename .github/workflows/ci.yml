@@ -158,12 +158,11 @@ jobs:
           APK=$(find . -name '*.apk' ! -name 'HOLOCALL-debug.apk' | head -1)
           if [ -n "$APK" ]; then cp "$APK" HOLOCALL-debug.apk; fi
           if [ ! -f HOLOCALL-debug.apk ]; then echo "::error::no APK available in artifact"; exit 1; fi
-          echo "::error::apk-size=$(wc -c < HOLOCALL-debug.apk)"
-          if gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release apk-latest exists — uploading"
-          else
-            CREATE_OUT=$(gh release create apk-latest --repo "$GITHUB_REPOSITORY" --title "HOLOCALL Debug APK (latest)" --notes "أحدث APK debug مبني من main. حمّل HOLOCALL-debug.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة)." 2>&1) || { echo "::error::create failed: $CREATE_OUT"; exit 1; }
-            echo "::error::create-ok: $CREATE_OUT"
-          fi
+          echo "::notice::apk-size=$(wc -c < HOLOCALL-debug.apk)"
+          # Immutable releases: assets may only be attached while the release
+          # is a draft — recreate as draft, upload, then publish.
+          gh release delete apk-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          CREATE_OUT=$(gh release create apk-latest --repo "$GITHUB_REPOSITORY" --draft --title "HOLOCALL Debug APK (latest)" --notes "أحدث APK debug مبني من main. حمّل HOLOCALL-debug.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة)." 2>&1) || { echo "::error::create failed: $CREATE_OUT"; exit 1; }
           UP_OUT=$(gh release upload apk-latest HOLOCALL-debug.apk --repo "$GITHUB_REPOSITORY" --clobber 2>&1) || { echo "::error::upload failed: $UP_OUT"; exit 1; }
+          PUB_OUT=$(gh release edit apk-latest --repo "$GITHUB_REPOSITORY" --draft=false 2>&1) || { echo "::error::publish failed: $PUB_OUT"; exit 1; }
           echo "APK published to rolling release apk-latest"
