@@ -14,7 +14,6 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
-import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenterOptions
 import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
@@ -82,8 +81,8 @@ class LivePersonSegmenter(
         if (segmenter != null) Timber.i("LivePerson: segmenter ready (selfie_segmenter_landscape, VIDEO mode)")
     }
 
-    private fun buildOptions(delegate: Delegate): ImageSegmenterOptions =
-        ImageSegmenterOptions.builder()
+    private fun buildOptions(delegate: Delegate): ImageSegmenter.ImageSegmenterOptions =
+        ImageSegmenter.ImageSegmenterOptions.builder()
             .setBaseOptions(
                 BaseOptions.builder()
                     .setModelAssetPath(MODEL_ASSET)
