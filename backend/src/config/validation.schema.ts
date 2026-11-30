@@ -21,12 +21,15 @@ export const validationSchema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().required(),
   JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
 
-  // S3
-  S3_ENDPOINT: Joi.string().required(),
+  // S3 — OPTIONAL with graceful degradation: upload endpoints return a
+  // clean 503 "Storage not configured" until credentials are provided
+  // (Supabase → Storage → S3 credentials). Auth, contacts, calls and
+  // messages work without it. This pattern mirrors the FCM handling.
+  S3_ENDPOINT: Joi.string().optional(),
   S3_REGION: Joi.string().default('auto'),
-  S3_ACCESS_KEY: Joi.string().required(),
-  S3_SECRET_KEY: Joi.string().required(),
-  S3_BUCKET: Joi.string().required(),
+  S3_ACCESS_KEY: Joi.string().optional(),
+  S3_SECRET_KEY: Joi.string().optional(),
+  S3_BUCKET: Joi.string().optional(),
   S3_PRESIGNED_URL_EXPIRES: Joi.number().default(3600),
 
   // Firebase

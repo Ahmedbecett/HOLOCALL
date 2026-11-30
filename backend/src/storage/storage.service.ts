@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   S3Client,
@@ -16,22 +16,39 @@ export class StorageService {
   private readonly bucket: string;
   private readonly presignedUrlExpires: number;
 
+  /** True only when all S3_* variables are present; drives graceful 503s. */
+  readonly isConfigured: boolean;
+
   constructor(private readonly configService: ConfigService) {
+    const endpoint = this.configService.get<string>('S3_ENDPOINT');
+    const accessKey = this.configService.get<string>('S3_ACCESS_KEY', '');
+    const secretKey = this.configService.get<string>('S3_SECRET_KEY', '');
+    const bucket = this.configService.get<string>('S3_BUCKET');
+
+    // Same degradation pattern as FcmService: a missing storage config must
+    // never take the server down (validation made S3_* optional exactly for
+    // this). Upload-related endpoints answer 503 with a clear message until
+    // Supabase S3 credentials are added to the host.
+    this.isConfigured = Boolean(endpoint && accessKey && secretKey && bucket);
+    if (!this.isConfigured) {
+      this.logger.warn('S3 storage NOT configured — upload endpoints will return 503');
+    }
+
     this.s3Client = new S3Client({
       region: this.configService.get<string>('S3_REGION', 'auto'),
-      endpoint: this.configService.get<string>('S3_ENDPOINT'),
+      endpoint,
       // Supabase Storage's S3 gateway (https://<ref>.supabase.co/storage/v1/s3)
       // serves buckets under the endpoint path only — path-style addressing is
       // required. R2 and other S3-compatible providers support both styles, so
       // this stays compatible with them too.
       forcePathStyle: true,
       credentials: {
-        accessKeyId: this.configService.get<string>('S3_ACCESS_KEY', ''),
-        secretAccessKey: this.configService.get<string>('S3_SECRET_KEY', ''),
+        accessKeyId: accessKey,
+        secretAccessKey: secretKey,
       },
     });
 
-    this.bucket = this.configService.get<string>('S3_BUCKET', 'holocall-assets');
+    this.bucket = bucket || 'holocall-assets';
     this.presignedUrlExpires = this.configService.get<number>('S3_PRESIGNED_URL_EXPIRES', 3600);
   }
 
@@ -43,6 +60,12 @@ export class StorageService {
     contentType: string,
     _maxSize: number,
   ): Promise<{ uploadUrl: string; fileKey: string }> {
+    if (!this.isConfigured) {
+      throw new ServiceUnavailableException(
+        'Storage not configured — add S3_* environment variables to enable uploads',
+      );
+    }
+
     const extension = this.getExtensionFromContentType(contentType);
     const fileKey = `${directory}/${uuidv4()}${extension}`;
 
@@ -65,6 +88,12 @@ export class StorageService {
    * these short-lived signed URLs — there are no public objects.
    */
   async getSignedUrl(fileKey: string, expires?: number): Promise<string> {
+    if (!this.isConfigured) {
+      throw new ServiceUnavailableException(
+        'Storage not configured — add S3_* environment variables to enable uploads',
+      );
+    }
+
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: fileKey,
@@ -80,6 +109,12 @@ export class StorageService {
    * Server-side upload of a buffer (used by the default avatar pipeline).
    */
   async putObject(fileKey: string, body: Buffer | Uint8Array, contentType: string): Promise<void> {
+    if (!this.isConfigured) {
+      throw new ServiceUnavailableException(
+        'Storage not configured — add S3_* environment variables to enable uploads',
+      );
+    }
+
     await this.s3Client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -96,6 +131,12 @@ export class StorageService {
    * presigned upload/download URLs.
    */
   async getObject(fileKey: string): Promise<{ body: Buffer; contentType?: string }> {
+    if (!this.isConfigured) {
+      throw new ServiceUnavailableException(
+        'Storage not configured — add S3_* environment variables to enable uploads',
+      );
+    }
+
     const response = await this.s3Client.send(
       new GetObjectCommand({ Bucket: this.bucket, Key: fileKey }),
     );
@@ -111,6 +152,12 @@ export class StorageService {
    * Delete a file from storage.
    */
   async deleteFile(fileKey: string): Promise<void> {
+    if (!this.isConfigured) {
+      throw new ServiceUnavailableException(
+        'Storage not configured — add S3_* environment variables to enable uploads',
+      );
+    }
+
     const command = new DeleteObjectCommand({
       Bucket: this.bucket,
       Key: fileKey,
