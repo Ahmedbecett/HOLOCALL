@@ -9,11 +9,12 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import android.os.SystemClock
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
-import com.google.mediapipe.tasks.vision.core.ImageSegmenter
-import com.google.mediapipe.tasks.vision.core.ImageSegmenterOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenterOptions
 import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
@@ -90,7 +91,7 @@ class LivePersonSegmenter(
                     .build(),
             )
             .setRunningMode(RunningMode.VIDEO)
-            .setOutputConfidenceMask(true)
+            .setOutputConfidenceMasks(true)
             .setOutputCategoryMask(false)
             .build()
 
@@ -195,31 +196,24 @@ class LivePersonSegmenter(
             Timber.w(t, "LivePerson: segmentForVideo failed")
             return null
         }
-        val masks = result.confidenceMask()
+        val masks = result.confidenceMasks().orElse(null)
         if (masks.isNullOrEmpty()) return null
-        // Landscape selfie model: single output (person). 2-output models
-        // (e.g. the general variant) use channel 1 for the person.
+        // Official selfie-segmenter semantics: a SINGLE mask is the person's
+        // foreground confidence; multi-mask models use [background, person]
+        // so channel 1 is the person.
         val personMask = if (masks.size > 1) masks[1] else masks[0]
-        val mw = personMask.width
-        val mh = personMask.height
-        if (mw <= 0 || mh <= 0) return null
-        val bb = personMask.byteBuffer
-        bb.rewind()
-        val isFloat = bb.remaining() == mw * mh * 4
-        val floats = if (isFloat) bb.asFloatBuffer() else null
+        val floats = ByteBufferExtractor.extract(personMask).asFloatBuffer()
+        val mw = scaled.width
+        val mh = scaled.height
+        if (floats.capacity() != mw * mh || mw <= 0 || mh <= 0) return null
 
-        val frame = if (scaled.width == mw && scaled.height == mh) scaled
-        else Bitmap.createScaledBitmap(scaled, mw, mh, true)
+        val frame = scaled
         val pixels = IntArray(mw * mh)
         frame.getPixels(pixels, 0, mw, 0, 0, mw, mh)
 
         var personPixels = 0
         for (i in pixels.indices) {
-            val conf: Float = if (isFloat) {
-                (floats?.get(i) ?: 0f).coerceIn(0f, 1f)
-            } else {
-                (bb.get(i).toInt() and 0xFF) / 255f
-            }
+            val conf: Float = floats.get(i).coerceIn(0f, 1f)
             val alpha = (conf * 255f).toInt()
             if (alpha > 60) personPixels++
             pixels[i] = (alpha shl 24) or (pixels[i] and 0x00FFFFFF)
