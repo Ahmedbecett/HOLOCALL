@@ -6,6 +6,9 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -20,7 +23,8 @@ private val Context.callPrefs: DataStore<Preferences> by preferencesDataStore(na
  * to the remote peer during calls. Default = OFF (privacy-first): nothing
  * is ever transmitted until the user opts in from Settings.
  */
-class CallPreferences(private val context: Context) {
+@Singleton
+class CallPreferences @Inject constructor(@ApplicationContext private val context: Context) {
 
     private val shareKey = booleanPreferencesKey("share_device_info")
 
