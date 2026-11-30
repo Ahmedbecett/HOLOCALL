@@ -103,6 +103,65 @@ class ArHologramView(
 
         var statusSink: ((String) -> Unit)? = null
 
+        // ---------------- shaders (GLSL ES 1.00) ----------------
+
+        private val BG_VERTEX = """
+            #extension GL_OES_EGL_image_external : require
+            uniform mat4 uTexMat;
+            attribute vec3 aPos;
+            attribute vec2 aUV;
+            varying vec2 vUV;
+            void main() {
+                vUV = (uTexMat * vec4(aUV, 1.0, 1.0)).xy;
+                gl_Position = vec4(aPos.xy, 0.0, 1.0);
+            }
+        """
+
+        private val BG_FRAGMENT = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            varying vec2 vUV;
+            uniform samplerExternalOES uTex;
+            void main() { gl_FragColor = texture2D(uTex, vUV); }
+        """
+
+        private val PERSON_VERTEX = """
+            uniform mat4 uMVP;
+            uniform float uEmergence;
+            attribute vec3 aPos;
+            attribute vec2 aUV;
+            varying vec2 vUV;
+            varying float vH;
+            void main() {
+                vUV = aUV;
+                vH = clamp(aPos.y / 1.35, 0.0, 1.0);
+                vec3 p = aPos;
+                p.y += (1.0 - uEmergence) * -0.6 * (1.0 - vH);
+                gl_Position = uMVP * vec4(p, 1.0);
+            }
+        """
+
+        private val PERSON_FRAGMENT = """
+            precision mediump float;
+            varying vec2 vUV;
+            varying float vH;
+            uniform sampler2D uTex;
+            uniform float uTime;
+            uniform float uEmergence;
+            void main() {
+                vec4 tex = texture2D(uTex, vUV);
+                if (tex.a < 0.02) discard;
+                float scan = 0.75 + 0.25 * sin(vH * 120.0 - uTime * 6.0);
+                float flicker = 0.92 + 0.08 * sin(uTime * 34.0);
+                vec3 holographic = tex.rgb * 0.55 + vec3(0.22, 0.48, 1.0) * 0.45;
+                vec3 col = holographic * scan * flicker;
+                col += vec3(0.22, 0.48, 1.0) * (1.0 - uEmergence) * 0.8;
+                col += vec3(0.22, 0.48, 1.0) * 0.22 * smoothstep(0.0, 0.10, vH) * (1.0 - smoothstep(0.85, 1.0, vH));
+                float alpha = tex.a * (0.70 + 0.30 * flicker) * uEmergence;
+                gl_FragColor = vec4(col * alpha, alpha);
+            }
+        """
+
         private var session: Session? = null
         private var sessionResumed = false
         private var surfaceTexture: SurfaceTexture? = null
@@ -306,7 +365,7 @@ class ArHologramView(
             val camera = frame.camera
             if (camera.trackingState == TrackingState.TRACKING) {
                 try {
-                    camera.getProjectionMatrix(0.05f, 30f, projection, 0)
+                    camera.getProjectionMatrix(projection, 0, 0.05f, 30f)
                     camera.getViewMatrix(view, 0)
                     drawPersonBillboard(frame)
                 } catch (t: Throwable) {
@@ -474,62 +533,4 @@ class ArHologramView(
         }
     }
 
-    // ---------------- shaders (GLSL ES 1.00) ----------------
-
-    private val BG_VERTEX = """
-        #extension GL_OES_EGL_image_external : require
-        uniform mat4 uTexMat;
-        attribute vec3 aPos;
-        attribute vec2 aUV;
-        varying vec2 vUV;
-        void main() {
-            vUV = (uTexMat * vec4(aUV, 1.0, 1.0)).xy;
-            gl_Position = vec4(aPos.xy, 0.0, 1.0);
-        }
-    """
-
-    private val BG_FRAGMENT = """
-        #extension GL_OES_EGL_image_external : require
-        precision mediump float;
-        varying vec2 vUV;
-        uniform samplerExternalOES uTex;
-        void main() { gl_FragColor = texture2D(uTex, vUV); }
-    """
-
-    private val PERSON_VERTEX = """
-        uniform mat4 uMVP;
-        uniform float uEmergence;
-        attribute vec3 aPos;
-        attribute vec2 aUV;
-        varying vec2 vUV;
-        varying float vH;
-        void main() {
-            vUV = aUV;
-            vH = clamp(aPos.y / 1.35, 0.0, 1.0);
-            vec3 p = aPos;
-            p.y += (1.0 - uEmergence) * -0.6 * (1.0 - vH);
-            gl_Position = uMVP * vec4(p, 1.0);
-        }
-    """
-
-    private val PERSON_FRAGMENT = """
-        precision mediump float;
-        varying vec2 vUV;
-        varying float vH;
-        uniform sampler2D uTex;
-        uniform float uTime;
-        uniform float uEmergence;
-        void main() {
-            vec4 tex = texture2D(uTex, vUV);
-            if (tex.a < 0.02) discard;
-            float scan = 0.75 + 0.25 * sin(vH * 120.0 - uTime * 6.0);
-            float flicker = 0.92 + 0.08 * sin(uTime * 34.0);
-            vec3 holographic = tex.rgb * 0.55 + vec3(0.22, 0.48, 1.0) * 0.45;
-            vec3 col = holographic * scan * flicker;
-            col += vec3(0.22, 0.48, 1.0) * (1.0 - uEmergence) * 0.8;
-            col += vec3(0.22, 0.48, 1.0) * 0.22 * smoothstep(0.0, 0.10, vH) * (1.0 - smoothstep(0.85, 1.0, vH));
-            float alpha = tex.a * (0.70 + 0.30 * flicker) * uEmergence;
-            gl_FragColor = vec4(col * alpha, alpha);
-        }
-    """
 }
