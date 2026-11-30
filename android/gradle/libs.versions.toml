@@ -20,6 +20,7 @@ accompanist = "0.32.0"
 timber = "5.0.1"
 glide = "4.16.0"
 webrtc = "1.0.0"
+mediapipe = "0.10.14"
 firebase-bom = "32.7.0"
 junit = "4.13.2"
 junit-ext = "1.1.5"
@@ -88,6 +89,7 @@ mlkit-face = { group = "com.google.mlkit", name = "face-detection", version = "1
 # org.webrtc:google-webrtc lived on JCenter which is sunset, so we use
 # Stream's identical republishing of the same native WebRTC build.
 webrtc = { group = "io.getstream", name = "stream-webrtc-android", version = "1.1.1" }
+mediapipe-tasks-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
 
 # Socket.IO client — matches the backend Socket.IO v4 signaling gateway.
 socket-io-client = { group = "io.socket", name = "socket.io-client", version = "2.1.0" }

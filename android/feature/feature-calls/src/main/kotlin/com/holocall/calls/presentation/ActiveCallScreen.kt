@@ -41,6 +41,10 @@ fun ActiveCallScreen(
     presenceYaw: Float = 0f,
     presenceRoll: Float = 0f,
     presenceSmile: Float = 0f,
+    // Phase C — Holographic Presence: live segmented cut-out of the peer
+    // (background removed). Null = no segmentation yet → 3D avatar shows.
+    livePerson: android.graphics.Bitmap? = null,
+    livePersonAspect: Float = 0.5625f,
     onToggleMic: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
@@ -138,6 +142,8 @@ fun ActiveCallScreen(
             presenceSmile = presenceSmile,
             viewMode = viewMode,
             backgroundStyle = backgroundStyle,
+            livePerson = livePerson,
+            livePersonAspect = livePersonAspect,
             modifier = Modifier.fillMaxSize(),
             onSingleTap = { showControls = !showControls },
             onLoadState = { holoState = it },
@@ -168,10 +174,11 @@ fun ActiveCallScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HoloChip(text = "HOLO LINK · P2P")
                 HoloChip(
-                    text = when (holoState) {
-                        HologramLoadState.READY -> "AI AVATAR"
-                        HologramLoadState.LOADING -> "SYNCING…"
-                        HologramLoadState.FALLBACK -> "STANDARD HOLO"
+                    text = when {
+                        livePerson != null -> "LIVE PRESENCE"
+                        holoState == HologramLoadState.READY -> "AI AVATAR"
+                        holoState == HologramLoadState.LOADING -> "SYNCING…"
+                        else -> "STANDARD HOLO"
                     },
                 )
             }

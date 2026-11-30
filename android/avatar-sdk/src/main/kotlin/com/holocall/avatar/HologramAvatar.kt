@@ -34,6 +34,8 @@ fun HologramAvatar(
     presenceSmile: Float = 0f,
     viewMode: ViewMode = ViewMode.HALF_BODY,
     backgroundStyle: Int = 0,
+    livePerson: android.graphics.Bitmap? = null,
+    livePersonAspect: Float = 0.5625f,
     autoRotate: Boolean = true,
     onSingleTap: (() -> Unit)? = null,
     onLoadState: ((HologramLoadState) -> Unit)? = null,
@@ -75,6 +77,7 @@ fun HologramAvatar(
             view.setPresence(presenceYaw, presenceRoll, presenceSmile)
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
+            view.setLivePerson(livePerson, livePersonAspect)
             if (view.currentUrl != modelUrl) {
                 view.setModelUrl(modelUrl)
             }

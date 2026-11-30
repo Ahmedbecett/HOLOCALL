@@ -28,6 +28,7 @@ import com.holocall.app.service.CallService
 import com.holocall.app.signaling.SignalingClient
 import com.holocall.app.webrtc.FaceTrackingSink
 import com.holocall.app.webrtc.MicLevelMeter
+import com.holocall.app.webrtc.LivePersonSegmenter
 import com.holocall.app.webrtc.WebRtcManager
 import com.holocall.calls.data.ActiveCallData
 import com.holocall.calls.presentation.ActiveCallScreen
@@ -124,6 +125,12 @@ class CallActivity : ComponentActivity() {
     private val peerPresenceSmile = mutableStateOf(0f)
     private val remoteVideoTrackState = mutableStateOf<org.webrtc.VideoTrack?>(null)
 
+    // Phase C — Holographic Presence: live segmented cut-out of the REMOTE
+    // speaker (MediaPipe SelfieSegmenter), fed into the hologram stage.
+    private val livePersonState = mutableStateOf<android.graphics.Bitmap?>(null)
+    private val livePersonAspectState = mutableStateOf(0.5625f)
+    private var personSegmenter: LivePersonSegmenter? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -202,6 +209,8 @@ class CallActivity : ComponentActivity() {
                         presenceYaw = peerPresenceYaw.value,
                         presenceRoll = peerPresenceRoll.value,
                         presenceSmile = peerPresenceSmile.value,
+                        livePerson = livePersonState.value,
+                        livePersonAspect = livePersonAspectState.value,
                         onToggleMic = { handleToggleMic() },
                         onToggleSpeaker = { handleToggleSpeaker() },
                         onToggleCamera = { handleToggleCamera() },
@@ -276,6 +285,20 @@ class CallActivity : ComponentActivity() {
         }
 
         // 1) WebRTC engine (process-wide init is handled inside the manager)
+
+        // Holographic Presence (Phase C): segment the REMOTE speaker's video
+        // into a live cut-out for the hologram stage — hologram/AR modes only
+        // (Standard mode keeps the raw P2P video, zero extra cost).
+        val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
+        if (callType != "STANDARD") {
+            personSegmenter = LivePersonSegmenter(this@CallActivity) { cutout, aspect ->
+                runOnUiThread {
+                    livePersonState.value = cutout
+                    livePersonAspectState.value = aspect
+                }
+            }
+        }
+
         webrtcManager.initialize(object : WebRtcManager.Listener {
             override fun onIceCandidate(candidate: IceCandidate) {
                 signalingClient?.sendIceCandidate(id, candidateToJson(candidate))
@@ -284,7 +307,10 @@ class CallActivity : ComponentActivity() {
             override fun onTrackAdded(track: MediaStreamTrack) {
                 Timber.d("Remote track added: ${track.kind()}")
                 if (track.kind() == "video") {
-                    runOnUiThread { remoteVideoTrackState.value = track as org.webrtc.VideoTrack }
+                    val videoTrack = track as org.webrtc.VideoTrack
+                    runOnUiThread { remoteVideoTrackState.value = videoTrack }
+                    // Feed the segmenter so the hologram shows the real person.
+                    personSegmenter?.let { videoTrack.addSink(it.videoSink) }
                 }
             }
 
@@ -503,6 +529,8 @@ class CallActivity : ComponentActivity() {
         micMeter?.stop()
         micMeter = null
         faceSink?.close()
+        personSegmenter?.close()
+        personSegmenter = null
         faceSink = null
         // Only tear down media when the user really leaves (not on rotation —
         // configChanges handles orientation; this activity only dies on finish).

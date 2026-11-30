@@ -138,6 +138,14 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.speaking = active
     }
 
+    /**
+     * Phase C — Holographic Presence: feed the live segmented person
+     * (background removed). Pass null to fall back to the 3D avatar.
+     */
+    fun setLivePerson(bitmap: android.graphics.Bitmap?, sourceAspect: Float) {
+        renderer.setLivePerson(bitmap, sourceAspect)
+    }
+
     /** Live mouth amplitude 0..1 — drives the hologram's lip-sync. */
     fun setSpeakingLevel(level: Float) {
         renderer.setSpeakingLevel(level)
