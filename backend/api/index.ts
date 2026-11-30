@@ -38,64 +38,104 @@ async function createHandler(): Promise<any> {
   const logger = new Logger('VercelBootstrap');
   logger.log('Cold start: building Nest application context');
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
-  const configService = app.get(ConfigService);
-  const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');
+  try {
+    const app = await NestFactory.create(AppModule, { bufferLogs: true });
+    const configService = app.get(ConfigService);
+    const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');
 
-  // Security + perf (same as src/main.ts)
-  app.use(helmet());
-  app.use(compression());
+    // Security + perf (same as src/main.ts)
+    app.use(helmet());
+    app.use(compression());
 
-  app.setGlobalPrefix(apiPrefix);
+    app.setGlobalPrefix(apiPrefix);
 
-  app.enableCors({
-    origin: configService.get<string>('CORS_ORIGINS', '*').split(','),
-    credentials: true,
-  });
+    app.enableCors({
+      origin: configService.get<string>('CORS_ORIGINS', '*').split(','),
+      credentials: true,
+    });
 
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true,
-      },
-    }),
-  );
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: {
+          enableImplicitConversion: true,
+        },
+      }),
+    );
 
-  app.useGlobalFilters(new AllExceptionsFilter());
-  app.useGlobalInterceptors(new TransformInterceptor());
-  app.use(new RequestIdMiddleware().use.bind(new RequestIdMiddleware()));
+    app.useGlobalFilters(new AllExceptionsFilter());
+    app.useGlobalInterceptors(new TransformInterceptor());
+    app.use(new RequestIdMiddleware().use.bind(new RequestIdMiddleware()));
 
-  // Swagger (same docs as the classic deployment)
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('HOLOCALL API')
-    .setDescription('HOLOCALL Backend API - Social Communication Platform with 3D Digital Humans')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .addTag('auth', 'Authentication endpoints')
-    .addTag('users', 'User management')
-    .addTag('profiles', 'User profiles')
-    .addTag('contacts', 'Contacts and friendships')
-    .addTag('avatars', 'Digital avatar management')
-    .addTag('calls', 'Call management')
-    .addTag('messages', 'Messaging')
-    .addTag('reports', 'Content reporting')
-    .addTag('notifications', 'User notifications')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+    // Swagger (same docs as the classic deployment)
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('HOLOCALL API')
+      .setDescription('HOLOCALL Backend API - Social Communication Platform with 3D Digital Humans')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .addTag('auth', 'Authentication endpoints')
+      .addTag('users', 'User management')
+      .addTag('profiles', 'User profiles')
+      .addTag('contacts', 'Contacts and friendships')
+      .addTag('avatars', 'Digital avatar management')
+      .addTag('calls', 'Call management')
+      .addTag('messages', 'Messaging')
+      .addTag('reports', 'Content reporting')
+      .addTag('notifications', 'User notifications')
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document);
 
-  // init() wires routes WITHOUT opening a TCP listener — serverless-http
-  // bridges the express instance to Vercel's request/response model.
-  await app.init();
-  return serverless(app.getHttpAdapter().getInstance());
+    // init() wires routes WITHOUT opening a TCP listener — serverless-http
+    // bridges the express instance to Vercel's request/response model.
+    await app.init();
+    cachedHandler = serverless(app.getHttpAdapter().getInstance());
+    return cachedHandler;
+  } catch (error: any) {
+    // DIAGNOSTIC PROBE: never die silently. Whatever kills the cold start
+    // (missing module, engine file, env validation, Redis client...) is
+    // surfaced as JSON in the HTTP response itself.
+    const message = error?.message || String(error);
+    const stack = (error?.stack || '').split('\n').slice(0, 8).join(' | ');
+    console.error('[BOOT-FAILURE]', message, stack);
+    return async (_req: any, res: any) => {
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          boot: 'failed',
+          error: message,
+          stack,
+          hint: 'Send this JSON to the developer — it is the real cause.',
+        }),
+      );
+    };
+  }
 }
 
 export default async function handler(req: any, res: any) {
-  if (!cachedHandler) {
-    cachedHandler = await createHandler();
+  try {
+    if (!cachedHandler) {
+      cachedHandler = await createHandler();
+    }
+    return await cachedHandler(req, res);
+  } catch (error: any) {
+    const message = error?.message || String(error);
+    const stack = (error?.stack || '').split('\n').slice(0, 8).join(' | ');
+    console.error('[REQUEST-FAILURE]', message, stack);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          stage: 'request',
+          error: message,
+          stack,
+        }),
+      );
+    }
   }
-  return cachedHandler(req, res);
 }
+
