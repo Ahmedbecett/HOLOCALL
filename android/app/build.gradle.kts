@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.2.6"
+        versionCode = 16
+        versionName = "1.2.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -101,6 +101,9 @@ dependencies {
     implementation(project(":feature:feature-profile"))
     implementation(project(":feature:feature-settings"))
     implementation(project(":avatar-sdk"))
+
+    // MediaPipe Tasks Vision (Apache-2.0) — SelfieSegmenter for Holographic Presence (Phase C).
+    implementation(libs.mediapipe.tasks.vision)
 
     // AndroidX Core
     implementation(libs.core.ktx)

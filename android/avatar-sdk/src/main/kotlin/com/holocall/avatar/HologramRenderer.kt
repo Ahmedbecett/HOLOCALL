@@ -1,5 +1,7 @@
 package com.holocall.avatar
 
+import android.graphics.Bitmap
+import android.opengl.GLUtils
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -10,6 +12,7 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.sin
+import timber.log.Timber
 
 /**
  * The HOLOCALL hologram renderer (OpenGL ES 2.0, zero dependencies).
@@ -139,6 +142,26 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private var glowProgram = -1
     private var particleProgram = -1
     private var hologramProgram = -1
+    private var personProgram = -1
+    private var personTexture = -1
+
+    // Phase C — live segmented person (Holographic Presence). The bitmap is
+    // replaced ~10 fps by LivePersonSegmenter and uploaded to the GL texture
+    // on the render thread; while active it REPLACES the 3D avatar mesh so
+    // the stage shows the peer's real body as a glowing hologram.
+    @Volatile
+    private var personBitmap: Bitmap? = null
+
+    @Volatile
+    private var personDirty = false
+
+    @Volatile
+    private var personActive = false
+
+    @Volatile
+    private var personSourceAspect = 0.5625f
+
+    private var personQuadBuffer: FloatBuffer? = null
 
     private var bgQuadBuffer: FloatBuffer? = null
     private var ringBuffer: FloatBuffer? = null
@@ -210,6 +233,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
         glowProgram = linkProgram(GLOW_VERTEX, GLOW_FRAGMENT)
         particleProgram = linkProgram(PARTICLE_VERTEX, PARTICLE_FRAGMENT)
         hologramProgram = linkProgram(HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
+        personProgram = linkProgram(PERSON_VERTEX, PERSON_FRAGMENT)
+        // Surface recreation invalidates GL objects — force a texture re-upload.
+        personTexture = -1
+        personDirty = true
 
         bgQuadBuffer = floatBufferOf(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, -1f, 1f, 1f, -1f, 1f, 1f))
         ringBuffer = floatBufferOf(buildRing(64))
@@ -299,8 +326,104 @@ class HologramRenderer : GLSurfaceView.Renderer {
         drawGlow(coneBuffer, 288, coneColor, 1.0f, mvp)
         drawParticles()
 
-        // ---- 5) Avatar hologram ---------------------------------------------
-        drawModel()
+        // ---- 5) Holographic Presence: live person beats the 3D avatar ------
+        // When segmentation is active the peer's REAL body (background
+        // removed) is projected as a glowing hologram; otherwise the GLB /
+        // procedural avatar hologram renders as before.
+        if (personDirty) uploadPersonTexture()
+        if (personActive && personTexture > 0) {
+            drawPersonQuad()
+        } else {
+            drawModel()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Live person (Holographic Presence, Phase C)
+    // ------------------------------------------------------------------
+
+    /** Feed the latest segmentation cut-out (null = fall back to the avatar). */
+    fun setLivePerson(bitmap: Bitmap?, sourceAspect: Float) {
+        if (bitmap === personBitmap && sourceAspect == personSourceAspect) return
+        personBitmap = bitmap
+        personActive = bitmap != null
+        if (bitmap != null && sourceAspect > 0.05f) personSourceAspect = sourceAspect
+        personDirty = true
+    }
+
+    /** GL-thread upload of the latest cut-out into the person texture. */
+    private fun uploadPersonTexture() {
+        personDirty = false
+        val bmp = personBitmap
+        if (bmp == null || bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) {
+            personActive = false
+            return
+        }
+        if (personTexture == -1) {
+            val tex = IntArray(1)
+            GLES20.glGenTextures(1, tex, 0)
+            personTexture = tex[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
+        try {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        } catch (t: Throwable) {
+            Timber.w(t, "Person texture upload failed")
+            personActive = false
+        }
+    }
+
+    /** Aspect-fit world-space quad textured with the person cut-out. */
+    private fun drawPersonQuad() {
+        val tex = personTexture
+        if (tex <= 0 || personProgram <= 0) return
+        val bmpW = personBitmap?.width ?: return
+        val bmpH = personBitmap?.height ?: return
+        // Quad is sized by the bitmap's aspect, clamped to a sane stage size;
+        // personSourceAspect restores the pre-crop proportions of the source.
+        val quadH = TARGET_HEIGHT
+        val quadW = (quadH * personSourceAspect).coerceIn(0.35f, 2.4f)
+        val x0 = -quadW / 2f
+        val x1 = quadW / 2f
+        val y0 = 0.02f
+        val y1 = y0 + quadH
+        val verts = floatArrayOf(
+            x0, y0, 0f, 0f, 1f,
+            x1, y0, 0f, 1f, 1f,
+            x0, y1, 0f, 0f, 0f,
+            x0, y1, 0f, 0f, 0f,
+            x1, y0, 0f, 1f, 1f,
+            x1, y1, 0f, 1f, 0f,
+        )
+        if (bmpW <= 0 || bmpH <= 0) return
+        personQuadBuffer = floatBufferOf(verts)
+
+        GLES20.glUseProgram(personProgram)
+        val posLoc = attribute(personProgram, "aPos")
+        personQuadBuffer?.let { buf ->
+            buf.position(0)
+            GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, buf)
+            GLES20.glEnableVertexAttribArray(posLoc)
+            buf.position(3)
+            val uvLoc = attribute(personProgram, "aUV")
+            GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 20, buf)
+            GLES20.glEnableVertexAttribArray(uvLoc)
+        }
+        Matrix.setIdentityM(mvp, 0)
+        GLES20.glUniformMatrix4fv(uniform(personProgram, "uMVP"), 1, false, viewProjection, 0)
+
+        GLES20.glUniform1f(uniform(personProgram, "uTime"), timeSeconds)
+        GLES20.glUniform1f(uniform(personProgram, "uSpeaking"), speakingLevel)
+        GLES20.glUniform3f(uniform(personProgram, "uTint"), glowColor[0], glowColor[1], glowColor[2])
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glUniform1i(uniform(personProgram, "uTex"), 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
     }
 
     // ------------------------------------------------------------------
@@ -557,6 +680,41 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------
     // Shaders (GLSL ES 1.00)
     // ------------------------------------------------------------------
+
+    private val PERSON_VERTEX = """
+        uniform mat4 uMVP;
+        attribute vec3 aPos;
+        attribute vec2 aUV;
+        varying vec2 vUV;
+        varying float vH;
+        void main() {
+            vUV = aUV;
+            vH = clamp(aPos.y / 1.8, 0.0, 1.0);
+            gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    private val PERSON_FRAGMENT = """
+        precision mediump float;
+        varying vec2 vUV;
+        varying float vH;
+        uniform sampler2D uTex;
+        uniform float uTime;
+        uniform float uSpeaking;
+        uniform vec3 uTint;
+        void main() {
+            vec4 tex = texture2D(uTex, vUV);
+            if (tex.a < 0.02) discard;
+            float scan = 0.72 + 0.28 * sin(vH * 130.0 - uTime * 6.0);
+            float bands = 0.90 + 0.10 * sin(vH * 46.0 + uTime * 1.2);
+            float flicker = 0.92 + 0.06 * sin(uTime * 37.0) + 0.02 * sin(uTime * 8.3);
+            vec3 col = tex.rgb * (0.55 + 0.45 * uTint) * scan * bands * flicker;
+            float glowBand = smoothstep(0.0, 0.12, vH) * (1.0 - smoothstep(0.86, 1.0, vH));
+            col += uTint * (0.25 + uSpeaking * 0.35) * glowBand;
+            float alpha = tex.a * (0.62 + 0.38 * flicker);
+            gl_FragColor = vec4(col, alpha);
+        }
+    """
 
     private val BG_VERTEX = """
         attribute vec2 aPos;
