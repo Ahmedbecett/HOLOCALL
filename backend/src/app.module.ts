@@ -36,7 +36,11 @@ import { validationSchema } from './config/validation.schema';
       },
     ]),
 
-    // Bull Queue (Redis)
+    // Bull Queue (Redis). lazyConnect: do NOT open a Redis socket during
+    // cold start — on Vercel serverless there is no Redis configured yet
+    // and a connect storm at boot could crash the function before the
+    // first request. The connection is attempted lazily when a queue
+    // operation (avatar reconstruction) actually runs.
     BullModule.forRoot({
       redis: {
         host: process.env.REDIS_HOST || 'localhost',
@@ -44,6 +48,9 @@ import { validationSchema } from './config/validation.schema';
         username: process.env.REDIS_USERNAME || undefined,
         password: process.env.REDIS_PASSWORD || undefined,
         ...(process.env.REDIS_TLS === 'true' ? { tls: {} } : {}),
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
       },
     }),
 
