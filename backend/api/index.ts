@@ -5,7 +5,7 @@
  * listener + Socket.IO signaling gateway; Vercel's serverless functions
  * can only serve request/response, so this adapter builds the same Nest
  * application (same pipes, filters, interceptors, Swagger) WITHOUT the
- * listener and hands it to serverless-http per invocation.
+ * listener and passes Vercel requests directly to Express.
  *
  * Scope: ALL REST endpoints (auth/login, users, contacts, calls, messages,
  * avatars, devices/FCM...). WebSocket signaling (/socket.io + /signaling)
@@ -25,20 +25,20 @@ import helmet from 'helmet';
 // in both environments — same trick documented in src/main.ts.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const compression = require('compression') as (...args: any[]) => any;
-import serverless from 'serverless-http';
+import type { RequestListener } from 'http';
 import { AppModule } from '../src/app.module';
 import { ConfigService } from '@nestjs/config';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor';
 import { RequestIdMiddleware } from '../src/common/middleware/request-id.middleware';
 
-let cachedHandler: any = null;
+let handlerPromise: Promise<RequestListener> | undefined;
 
-async function createHandler(): Promise<any> {
+async function createHandler(): Promise<RequestListener> {
   const logger = new Logger('VercelBootstrap');
   logger.log('Cold start: building Nest application context');
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, { bufferLogs: false, abortOnError: false });
   const configService = app.get(ConfigService);
   const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');
 
@@ -87,15 +87,29 @@ async function createHandler(): Promise<any> {
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('api/docs', app, document);
 
-  // init() wires routes WITHOUT opening a TCP listener — serverless-http
-  // bridges the express instance to Vercel's request/response model.
+  // Vercel supplies native Node req/res objects, not AWS Lambda events.
+  // Initialize routes without opening a TCP listener.
   await app.init();
-  return serverless(app.getHttpAdapter().getInstance());
+  logger.log('Nest application initialized; handing requests to Express');
+  return app.getHttpAdapter().getInstance();
 }
 
 export default async function handler(req: any, res: any) {
-  if (!cachedHandler) {
-    cachedHandler = await createHandler();
+  try {
+    // Share in-flight bootstrap across concurrent cold-start requests.
+    if (!handlerPromise) {
+      handlerPromise = createHandler().catch((error) => {
+        handlerPromise = undefined;
+        throw error;
+      });
+    }
+    const expressHandler = await handlerPromise;
+    return expressHandler(req, res);
+  } catch (error) {
+    // Keep diagnostics in logs, never expose credentials or stacks.
+    new Logger('VercelBootstrap').error('Application bootstrap failed', error);
+    res.statusCode = 500;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ statusCode: 500, message: 'Application initialization failed' }));
   }
-  return cachedHandler(req, res);
 }
