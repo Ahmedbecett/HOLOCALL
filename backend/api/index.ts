@@ -24,11 +24,7 @@ import helmet from 'helmet';
 // is a non-callable namespace (TS2349). A plain require() works identically
 // in both environments — same trick documented in src/main.ts.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const compression = require('compression') as (
-  req: any,
-  res: any,
-  next: () => void,
-) => void;
+const compression = require('compression') as (...args: any[]) => any;
 import serverless from 'serverless-http';
 import { AppModule } from '../src/app.module';
 import { ConfigService } from '@nestjs/config';
