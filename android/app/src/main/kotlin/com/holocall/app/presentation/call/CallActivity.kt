@@ -246,7 +246,7 @@ class CallActivity : ComponentActivity() {
                 if (dto.urls.isEmpty()) return@mapNotNull null
                 val builder = PeerConnection.IceServer.builder(dto.urls)
                 dto.username?.let { builder.setUsername(it) }
-                dto.credential?.let { builder.setCredential(it) }
+                dto.credential?.let { builder.setPassword(it) }
                 builder.createIceServer()
             }
             if (servers.isEmpty()) {
