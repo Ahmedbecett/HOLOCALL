@@ -63,6 +63,9 @@ export const validationSchema = Joi.object({
   TURN_SERVER_URL: Joi.string().optional(),
   TURN_USERNAME: Joi.string().optional(),
   TURN_PASSWORD: Joi.string().optional(),
+  METERED_TURN_USERNAME: Joi.string().optional(),
+  METERED_TURN_PASSWORD: Joi.string().optional(),
+  METERED_TURN_DOMAIN: Joi.string().optional(),
   STUN_SERVER: Joi.string().default('stun:stun.l.google.com:19302'),
 
   // Rate Limiting

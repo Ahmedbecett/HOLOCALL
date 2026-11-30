@@ -410,3 +410,19 @@ data class UploadUrlResponse(
     @SerializedName("uploadUrl") val uploadUrl: String,
     @SerializedName("fileKey") val fileKey: String,
 )
+
+// ============================================
+// ICE / TURN (WebRTC)
+// ============================================
+
+data class IceServersResponse(
+    @SerializedName("iceServers") val iceServers: List<IceServerDto>,
+    @SerializedName("turnAvailable") val turnAvailable: Boolean,
+    @SerializedName("ttlSeconds") val ttlSeconds: Int,
+)
+
+data class IceServerDto(
+    @SerializedName("urls") val urls: List<String>,
+    @SerializedName("username") val username: String?,
+    @SerializedName("credential") val credential: String?,
+)

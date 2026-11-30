@@ -223,6 +223,45 @@ class CallActivity : ComponentActivity() {
     // WebRTC + Signaling
     // ============================================================
 
+    /**
+     * ICE servers: STUN always available; TURN (UDP/TCP/TLS via Metered)
+     * is fetched from the backend endpoint /ice-servers for the logged-in
+     * user. Credentials live only in server env vars — they arrive here
+     * over HTTPS at call time and are never logged, never embedded in the
+     * APK, and never committed to Git. Falls back to the built-in STUN
+     * server on any failure so calls on permissive networks still connect.
+     */
+    private suspend fun fetchIceServers(): List<PeerConnection.IceServer> {
+        val fallback = listOf(
+            PeerConnection.IceServer.builder(BuildConfig.STUN_SERVER).createIceServer(),
+        )
+        return try {
+            val resp = apiClient.getIceServers()
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null) {
+                Timber.w("ICE servers fetch failed (HTTP ${resp.code()}) — STUN-only fallback")
+                return fallback
+            }
+            val servers = body.iceServers.mapNotNull { dto ->
+                if (dto.urls.isEmpty()) return@mapNotNull null
+                val builder = PeerConnection.IceServer.builder(dto.urls)
+                dto.username?.let { builder.setUsername(it) }
+                dto.credential?.let { builder.setCredential(it) }
+                builder.createIceServer()
+            }
+            if (servers.isEmpty()) {
+                Timber.w("ICE servers empty — STUN-only fallback")
+                fallback
+            } else {
+                Timber.i("ICE servers loaded: ${servers.size} entries (turnAvailable=${body.turnAvailable})")
+                servers
+            }
+        } catch (e: Exception) {
+            Timber.w(e, "ICE servers fetch error — STUN-only fallback")
+            fallback
+        }
+    }
+
     private suspend fun setupCall() {
         val id = callId ?: run {
             Timber.w("CallActivity started without callId")
@@ -261,11 +300,13 @@ class CallActivity : ComponentActivity() {
             }
         })
 
-        val stunServer = PeerConnection.IceServer.builder(BuildConfig.STUN_SERVER).createIceServer()
-        val rtcConfig = PeerConnection.RTCConfiguration(listOf(stunServer)).apply {
+        // ICE: STUN + TURN (from backend, JWT-authorized) with graceful
+        // STUN-only fallback — see fetchIceServers().
+        val iceServers = fetchIceServers()
+        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
-        webrtcManager.createPeerConnection(listOf(stunServer), rtcConfig)
+        webrtcManager.createPeerConnection(iceServers, rtcConfig)
         webrtcManager.createLocalTracks()
 
         // 2) Signaling
