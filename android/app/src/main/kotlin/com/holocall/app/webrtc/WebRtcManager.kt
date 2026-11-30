@@ -262,7 +262,8 @@ class WebRtcManager @Inject constructor(
             videoCapturer?.stopCapture()
         } catch (t: Throwable) {
             Timber.w(t, "stopCapture failed")
-        }        videoCapturer?.dispose()
+        }
+        videoCapturer?.dispose()
         videoCapturer = null
         surfaceTextureHelper?.dispose()
         surfaceTextureHelper = null
