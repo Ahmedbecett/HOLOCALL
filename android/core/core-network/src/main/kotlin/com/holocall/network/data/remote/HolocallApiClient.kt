@@ -198,4 +198,11 @@ interface HolocallApiClient {
 
     @POST("storage/upload-url")
     suspend fun getUploadUrl(@Body request: UploadUrlRequest): Response<UploadUrlResponse>
+
+    // ============================================
+    // ICE / TURN (WebRTC)
+    // ============================================
+
+    @GET("ice-servers")
+    suspend fun getIceServers(): Response<IceServersResponse>
 }

@@ -17,6 +17,7 @@ import { StorageModule } from './storage/storage.module';
 import { AdminModule } from './admin/admin.module';
 import { HealthModule } from './health/health.module';
 import { SignalingModule } from './signaling/signaling.module';
+import { IceModule } from './ice/ice.module';
 import { validationSchema } from './config/validation.schema';
 
 @Module({
@@ -72,6 +73,7 @@ import { validationSchema } from './config/validation.schema';
     AdminModule,
     HealthModule,
     SignalingModule,
+    IceModule,
   ],
 })
 export class AppModule {}

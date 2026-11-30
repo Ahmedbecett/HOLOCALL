@@ -6,8 +6,21 @@
     }
   },
   "rewrites": [
-    { "source": "/api/docs", "destination": "/api/index" },
-    { "source": "/api/v1", "destination": "/api/index" },
-    { "source": "/api/v1/(.*)", "destination": "/api/index" }
+    {
+      "source": "/api/ping",
+      "destination": "/api/health-ping"
+    },
+    {
+      "source": "/api/docs",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/v1",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/v1/(.*)",
+      "destination": "/api/index"
+    }
   ]
 }
