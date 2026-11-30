@@ -18,8 +18,17 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
-// Same CJS-import rule as src/main.ts: namespace import for compression.
-import * as compression from 'compression';
+// compression ships a CJS `module.exports` (the middleware function itself).
+// CI's tsc (esModuleInterop=false) accepts a namespace import, but Vercel's
+// @vercel/node FORCES esModuleInterop=true, where `import * as compression`
+// is a non-callable namespace (TS2349). A plain require() works identically
+// in both environments — same trick documented in src/main.ts.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const compression = require('compression') as (
+  req: any,
+  res: any,
+  next: () => void,
+) => void;
 import serverless from 'serverless-http';
 import { AppModule } from '../src/app.module';
 import { ConfigService } from '@nestjs/config';
