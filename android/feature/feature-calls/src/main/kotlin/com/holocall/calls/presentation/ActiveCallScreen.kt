@@ -2,6 +2,7 @@ package com.holocall.calls.presentation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.holocall.calls.data.ActiveCallData
@@ -45,6 +49,16 @@ fun ActiveCallScreen(
     // (background removed). Null = no segmentation yet → 3D avatar shows.
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
+    // Digital glass mirror (peer device info — consent-gated on the peer)
+    peerDeviceDescribe: String? = null,
+    peerBattery: Int? = null,
+    peerCharging: Boolean = false,
+    // REAL WebRTC connection truth (getStats) — null = not measured yet
+    netRttMs: Int? = null,
+    netRelay: Boolean? = null,
+    // AR stage (app module) — non-null only when ARCore is available
+    arStatus: String = "",
+    arStage: (@Composable () -> Unit)? = null,
     onToggleMic: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
@@ -117,6 +131,7 @@ fun ActiveCallScreen(
         //  HOLOGRAM/AR: the hologram stage (full-screen GL scene)
         // ============================================================
         val standardMode = callData.callType == "STANDARD"
+        val arMode = callData.callType == "AR" && arStage != null
         if (standardMode && remoteVideoTrack != null && eglContext != null) {
             RemoteVideoPip(
                 track = remoteVideoTrack,
@@ -132,6 +147,9 @@ fun ActiveCallScreen(
                     .padding(top = 132.dp, end = 12.dp)
                     .size(width = 110.dp, height = 150.dp),
             )
+        } else if (arMode) {
+            // ARCore stage (plane detection + anchor + live person billboard).
+            arStage!!()
         } else {
         HologramAvatar(
             modelUrl = callData.remoteAvatarUrl,
@@ -160,6 +178,32 @@ fun ActiveCallScreen(
                     .padding(top = 132.dp, end = 12.dp)
                     .size(width = 110.dp, height = 150.dp),
             )
+        }
+
+        // ============================================================
+        // Digital glass mirrors — peer device info + REAL connection
+        // truth. Reacts to the peer's head movement (parallax tilt)
+        // and their voice (border glow), per the product spec.
+        // ============================================================
+        if (callData.callType != "STANDARD") {
+            AnimatedVisibility(
+                visible = showControls,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 186.dp, start = 12.dp),
+            ) {
+                DigitalMirrorPanel(
+                    deviceDescribe = peerDeviceDescribe,
+                    battery = peerBattery,
+                    charging = peerCharging,
+                    netRttMs = netRttMs,
+                    netRelay = netRelay,
+                    speakingLevel = peerSpeakingLevel,
+                    presenceYaw = presenceYaw,
+                    arStatus = arStatus,
+                    modifier = Modifier.width(232.dp),
+                )
+            }
         }
 
         // ============================================================
@@ -485,4 +529,85 @@ private fun LocalVideoPip(
         onRelease = { it.release() },
         modifier = modifier,
     )
+}
+
+// ============================================================
+// Digital glass mirror — translucent reactive panel (Phase C).
+// Data is REAL: peer device info only when the peer consented,
+// network numbers only from WebRTC getStats (never fabricated).
+// ============================================================
+@Composable
+private fun DigitalMirrorPanel(
+    deviceDescribe: String?,
+    battery: Int?,
+    charging: Boolean,
+    netRttMs: Int?,
+    netRelay: Boolean?,
+    speakingLevel: Float,
+    presenceYaw: Float,
+    arStatus: String,
+    modifier: Modifier = Modifier,
+) {
+    val glow = (0.30f + speakingLevel * 0.70f).coerceIn(0f, 1f)
+    val accent = Color(0xFF397BFF)
+    Column(
+        modifier = modifier
+            .graphicsLayer { rotationY = -presenceYaw * 0.30f }
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF0B1530).copy(alpha = 0.78f),
+                        Color(0xFF10245C).copy(alpha = 0.62f),
+                    ),
+                ),
+            )
+            .border(
+                1.dp,
+                accent.copy(alpha = 0.40f + glow * 0.45f),
+                RoundedCornerShape(18.dp),
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "DIGITAL MIRROR",
+            style = MaterialTheme.typography.labelSmall,
+            color = accent.copy(alpha = 0.9f),
+            letterSpacing = 1.6.sp,
+        )
+        // Connection truth (WebRTC getStats — real values only)
+        val netLine = when {
+            netRttMs != null && netRelay == true -> "TURN RELAY · ${netRttMs}ms"
+            netRttMs != null -> "P2P DIRECT · ${netRttMs}ms"
+            else -> "NETWORK · measuring…"
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("●", color = if (netRttMs != null) Color(0xFF43E97B) else accent, fontSize = 10.sp)
+            Spacer(Modifier.width(6.dp))
+            Text(netLine, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.92f))
+        }
+        // Peer device mirror (consent-gated on the peer's phone)
+        Text(
+            deviceDescribe ?: "Peer device not shared",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.85f),
+        )
+        Text(
+            when {
+                battery == null -> "Battery hidden by peer"
+                charging -> "Battery $battery% · charging"
+                else -> "Battery $battery%"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (battery == null) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.85f),
+        )
+        if (arStatus.isNotBlank()) {
+            Text(
+                "AR · $arStatus",
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+            )
+        }
+    }
 }

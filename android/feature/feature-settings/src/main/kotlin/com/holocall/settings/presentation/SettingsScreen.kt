@@ -109,6 +109,16 @@ fun SettingsScreen(
                 )
             }
 
+            // Holographic Presence privacy (consent) — device mirror sharing
+            SettingsSection(title = "Holographic Presence") {
+                SettingsToggleItem(
+                    icon = Icons.Default.Smartphone,
+                    title = "Share Device Info in Calls",
+                    checked = settingsState.shareDeviceInfoEnabled,
+                    onCheckedChange = { viewModel?.toggleShareDeviceInfo(it) },
+                )
+            }
+
             // Audio section
             SettingsSection(title = "Audio") {
                 SettingsItem(

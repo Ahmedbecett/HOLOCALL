@@ -168,6 +168,35 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   }
 
   /**
+   * Holographic Presence device mirror (Phase C): the sender's own device
+   * info — shared ONLY when the user enabled consent in Settings. Strictly
+   * whitelisted fields with hard length caps (no tokens, no identifiers,
+   * no free-form payloads), relayed inside the call room only. Delivered
+   * over the signaling channel deliberately: zero DB writes, zero schema
+   * changes, nothing persisted anywhere.
+   */
+  @SubscribeMessage('device-info')
+  handleDeviceInfo(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; device?: unknown },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    const raw = (data?.device ?? {}) as Record<string, unknown>;
+    const str = (v: unknown, max: number) =>
+      typeof v === 'string' && v.trim().length > 0 ? v.trim().slice(0, max) : null;
+    const device = {
+      manufacturer: str(raw.manufacturer, 40),
+      model: str(raw.model, 60),
+      battery: typeof raw.battery === 'number' ? Math.round(Math.max(0, Math.min(100, raw.battery))) : null,
+      charging: typeof raw.charging === 'boolean' ? raw.charging : null,
+    };
+    client.to(data.roomId).emit('device-info', {
+      device,
+      from: client.data.userId,
+    });
+  }
+
+  /**
    * Live microphone amplitude (0..1) from the speaker — drives the remote
    * hologram's lip-sync (Phase B1). Tiny payload, ~15 msgs/sec; relayed
    * inside the call room only, level clamped for safety.
