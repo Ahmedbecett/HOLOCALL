@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.2.4"
+        versionCode = 14
+        versionName = "1.2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -27,7 +27,7 @@ android {
         // API Configuration
         // Live backend: Render free instance (auto-deploys from main).
         // Local dev alternative: http://10.0.2.2:3000/api/v1/ (emulator)
-        buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://holocall-backend.vercel.app/api/v1/\"")
         buildConfigField("String", "STUN_SERVER", "\"stun:stun.l.google.com:19302\"")
         // Socket.IO signaling (namespace /signaling is joined by the client)
         buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
@@ -36,7 +36,7 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://holocall-backend.vercel.app/api/v1/\"")
             buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
         }
         release {

@@ -71,7 +71,8 @@ class RegisterViewModel @Inject constructor(
                 )
             }) {
                 is Result.Success -> {
-                    val authResponse = result.data.body()
+                    val resp = result.data
+                    val authResponse = resp.body()
                     if (authResponse != null) {
                         tokenManager.saveTokens(
                             accessToken = authResponse.accessToken,
@@ -82,12 +83,19 @@ class RegisterViewModel @Inject constructor(
                         registerDeviceToken()
                         _registerResult.emit(RegisterResult.Success)
                     } else {
-                        _registerResult.emit(RegisterResult.Error("Registration failed"))
+                        // NEVER mask the failure: surface the real HTTP code.
+                        val msg = when (resp.code()) {
+                            409 -> "This email or username is already registered (HTTP 409)"
+                            400 -> "Invalid registration details (HTTP 400) — check the fields"
+                            in 500..599 -> "Server problem (HTTP ${resp.code()}) — hosting is cold or its database URL is wrong; try again shortly"
+                            else -> "Registration failed (HTTP ${resp.code()})"
+                        }
+                        _registerResult.emit(RegisterResult.Error(msg))
                     }
                 }
                 is Result.Error -> {
                     _registerResult.emit(
-                        RegisterResult.Error(result.message ?: "Registration failed")
+                        RegisterResult.Error(result.message ?: "Network error — check your connection and try again")
                     )
                 }
                 is Result.Loading -> {}
