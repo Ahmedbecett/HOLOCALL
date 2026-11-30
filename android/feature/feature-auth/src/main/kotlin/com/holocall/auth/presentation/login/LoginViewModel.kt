@@ -55,7 +55,8 @@ class LoginViewModel @Inject constructor(
                 apiClient.login(LoginRequest(email = email, password = password))
             }) {
                 is Result.Success -> {
-                    val authResponse = result.data.body()
+                    val resp = result.data
+                    val authResponse = resp.body()
                     if (authResponse != null) {
                         // Save tokens
                         tokenManager.saveTokens(
@@ -67,12 +68,19 @@ class LoginViewModel @Inject constructor(
                         registerDeviceToken()
                         _loginResult.emit(LoginResult.Success)
                     } else {
-                        _loginResult.emit(LoginResult.Error("Login failed"))
+                        // NEVER mask the failure: surface the real HTTP code.
+                        val msg = when (resp.code()) {
+                            401 -> "Incorrect email or password (HTTP 401)"
+                            403 -> "Account is suspended or inactive (HTTP 403)"
+                            in 500..599 -> "Server problem (HTTP ${resp.code()}) — hosting is cold or its database URL is wrong; try again shortly"
+                            else -> "Login failed (HTTP ${resp.code()})"
+                        }
+                        _loginResult.emit(LoginResult.Error(msg))
                     }
                 }
                 is Result.Error -> {
                     _loginResult.emit(
-                        LoginResult.Error(result.message ?: "Login failed. Please try again.")
+                        LoginResult.Error(result.message ?: "Network error — check your connection and try again")
                     )
                 }
                 is Result.Loading -> {}
