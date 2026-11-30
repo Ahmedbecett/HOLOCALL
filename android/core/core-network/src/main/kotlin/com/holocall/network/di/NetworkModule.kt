@@ -46,12 +46,14 @@ object NetworkModule {
         tokenAuthenticator: TokenAuthenticator,
     ): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            // Never log passwords or access/refresh tokens.
+            level = HttpLoggingInterceptor.Level.BASIC
         }
 
         return OkHttpClient.Builder()
             .authenticator(tokenAuthenticator)
             .addInterceptor(authInterceptor)
+            .addInterceptor(com.holocall.network.data.remote.ApiEnvelopeInterceptor())
             .addInterceptor(loggingInterceptor)
             // Free-hosting cold starts can exceed a minute; a short read
             // timeout produced "Failed to load" on Home/Profile.
@@ -65,7 +67,7 @@ object NetworkModule {
     @Singleton
     fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit {
         return Retrofit.Builder()
-            // Per-build URL: debug -> emulator localhost, release -> api.holocall.app
+            // Both builds use the deployed Vercel REST API.
             .baseUrl(com.holocall.network.BuildConfig.API_BASE_URL)
             .client(okHttpClient)
             .addConverterFactory(GsonConverterFactory.create())

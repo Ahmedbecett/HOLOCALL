@@ -29,8 +29,8 @@
 
 ## عنوان الخادم (API)
 
-- Debug: `http://10.0.2.2:3000/api/v1/` (محاكي أندرويد → localhost)
-- Release: `https://api.holocall.app/api/v1/`
+- Debug / Release: `https://holocall-backend.vercel.app/api/v1/`
+- Socket.IO: `https://holocall-0968.onrender.com`
 - تُضبط في `android/core/core-network/build.gradle.kts` عبر `BuildConfig`.
 
 ## البناء

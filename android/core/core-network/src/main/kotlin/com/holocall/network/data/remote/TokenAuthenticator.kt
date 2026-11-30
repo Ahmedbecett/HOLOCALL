@@ -111,7 +111,7 @@ class TokenAuthenticator @Inject constructor(
                 }
 
                 val body = resp.body?.string() ?: return signOut("empty refresh body")
-                val json = runCatching { JSONObject(body) }.getOrNull()
+                val json = runCatching { JSONObject(unwrapApiEnvelope(body)) }.getOrNull()
                     ?: return signOut("unparseable refresh body")
                 val newAccess = json.optString("accessToken").takeIf { it.isNotBlank() }
                     ?: return signOut("refresh body missing accessToken")

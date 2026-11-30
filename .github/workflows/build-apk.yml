@@ -39,12 +39,12 @@ jobs:
           echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Build debug APK
+      - name: Test and build debug APK
         working-directory: android
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
+          ./gradlew :core:core-network:testDebugUnitTest :feature:feature-auth:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
           echo "=== APK check ==="
-          find android/app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
+          find app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
             echo "APK produced: $f ($(wc -c < "$f") bytes)"
           done
 

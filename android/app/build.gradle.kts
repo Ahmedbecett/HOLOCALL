@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.2.5"
+        versionCode = 15
+        versionName = "1.2.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -25,7 +25,7 @@ android {
         }
 
         // API Configuration
-        // Live backend: Render free instance (auto-deploys from main).
+        // REST backend: Vercel. Socket.IO remains on Render.
         // Local dev alternative: http://10.0.2.2:3000/api/v1/ (emulator)
         buildConfigField("String", "API_BASE_URL", "\"https://holocall-backend.vercel.app/api/v1/\"")
         buildConfigField("String", "STUN_SERVER", "\"stun:stun.l.google.com:19302\"")
