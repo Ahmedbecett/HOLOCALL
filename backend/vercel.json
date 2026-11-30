@@ -2,8 +2,7 @@
   "version": 2,
   "functions": {
     "api/index.ts": {
-      "includeFiles": "node_modules/.prisma/**",
-      "runtime": "nodejs20.x"
+      "includeFiles": "node_modules/.prisma/**"
     }
   },
   "rewrites": [
