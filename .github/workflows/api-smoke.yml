@@ -98,6 +98,8 @@ jobs:
           probe "PROBE idx1 (api/index static head)" GET  "$VER/api/probe/idx1"
           probe "PROBE idx2 (api/index full clone)"  GET  "$VER/api/probe/idx2"
           probe "PROBE gateway direct (production file)" GET  "$VER/api/probe/gateway"
+          probe "api/gw (NEW clean route, same function)" GET  "$VER/api/gw"
+          probe "api/v2/health (NEW capture route)"       GET  "$VER/api/v2/health"
           probe "api/docs (same function via rewrite)" GET  "$VER/api/docs"
           probe "Vercel health (DB SELECT 1)"           GET  "$VER/api/v1/health"
           probe "Vercel health AGAIN (warm lambda?)"    GET  "$VER/api/v1/health"
