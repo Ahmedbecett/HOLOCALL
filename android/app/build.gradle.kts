@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.4.1"
+        versionCode = 21
+        versionName = "1.4.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

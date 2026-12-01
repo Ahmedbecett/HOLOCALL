@@ -147,8 +147,8 @@ fun HolocallNavHost(
                 onNavigateToSettings = {
                     navController.navigate(MainRoutes.Settings.route)
                 },
-                onNavigateToAvatarCreation = {
-                    navController.navigate(MainRoutes.AvatarCreation.route)
+                onOpenConversation = { conversationId, peerName ->
+                    navController.navigate(MainRoutes.Chat.create(conversationId, peerName))
                 },
                 onStartCall = { contactId, callMode ->
                     // Create the call on the backend (row + FCM push to the
@@ -197,7 +197,7 @@ fun HolocallNavHost(
                     navController.navigate(MainRoutes.AddFriend.route)
                 },
                 onFriendRequestClick = {
-                    // TODO: Show friend requests
+                    navController.navigate(MainRoutes.FriendRequests.route)
                 },
                 onContactClick = { contactId ->
                     // TODO: Show contact details
@@ -314,6 +314,14 @@ fun HolocallNavHost(
         // Add Friend: search ALL users + send requests
         composable(MainRoutes.AddFriend.route) {
             com.holocall.contacts.presentation.AddFriendScreen(
+                onBack = { navController.popBackStack() },
+                viewModel = hiltViewModel(),
+            )
+        }
+
+        // Friend Requests: accept / reject incoming requests
+        composable(MainRoutes.FriendRequests.route) {
+            com.holocall.contacts.presentation.FriendRequestsScreen(
                 onBack = { navController.popBackStack() },
                 viewModel = hiltViewModel(),
             )

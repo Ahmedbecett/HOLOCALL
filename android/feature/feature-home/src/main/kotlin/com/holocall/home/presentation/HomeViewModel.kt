@@ -47,12 +47,14 @@ class HomeViewModel @Inject constructor(
                             userCache.saveUser(com.google.gson.Gson().toJson(user))
                         } catch (_: Throwable) {
                         }
+                        val chats = loadConversations()
                         _homeState.value = HomeState.Success(
                             HomeData(
                                 userId = user.id,
                                 username = user.username,
                                 displayName = user.displayName,
-                                recentContacts = emptyList(), // TODO: Load from contacts
+                                recentContacts = emptyList(),
+                                chats = chats,
                             ),
                         )
                     } else {
@@ -65,6 +67,25 @@ class HomeViewModel @Inject constructor(
                 }
                 is Result.Loading -> {}
             }
+        }
+    }
+
+    private suspend fun loadConversations(): List<HomeChatRow> {
+        return when (val result = safeApiCall { apiClient.getConversations() }) {
+            is Result.Success -> {
+                val body = result.data.body() ?: emptyList()
+                body.map { c ->
+                    HomeChatRow(
+                        conversationId = c.id,
+                        peerId = c.otherUser?.id ?: "",
+                        peerName = c.otherUser?.displayName ?: c.otherUser?.username ?: "Unknown",
+                        peerProfileImage = c.otherUser?.profile?.profileImageKey,
+                        lastMessageType = c.lastMessage?.messageType,
+                        lastMessageTime = c.lastMessage?.createdAt,
+                    )
+                }
+            }
+            else -> emptyList()
         }
     }
 
@@ -92,6 +113,7 @@ class HomeViewModel @Inject constructor(
                     username = cached.username,
                     displayName = cached.displayName,
                     recentContacts = emptyList(),
+                    chats = emptyList(),
                     fromCache = true,
                 ),
             )
@@ -129,11 +151,23 @@ class HomeViewModel @Inject constructor(
     }
 }
 
+data class HomeChatRow(
+    val conversationId: String,
+    val peerId: String,
+    val peerName: String,
+    val peerProfileImage: String?,
+    /** TEXT | AUDIO | LOCATION | IMAGE | FILE | null */
+    val lastMessageType: String?,
+    val lastMessageTime: String?,
+)
+
 data class HomeData(
     val userId: String,
     val username: String,
     val displayName: String?,
     val recentContacts: List<ContactItem>,
+    /** Messenger-style recent chats (real conversations). */
+    val chats: List<HomeChatRow> = emptyList(),
     /** True when shown from the local cache because the network failed. */
     val fromCache: Boolean = false,
 )

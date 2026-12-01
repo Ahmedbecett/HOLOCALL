@@ -16,13 +16,37 @@ import javax.inject.Inject
 @HiltViewModel
 class ContactsViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
+    tokenManager: com.holocall.network.data.local.TokenManager,
 ) : ViewModel() {
 
     private val _contactsState = MutableStateFlow<ContactsState>(ContactsState.Loading)
     val contactsState: StateFlow<ContactsState> = _contactsState.asStateFlow()
 
+    /** Bearer header for loading contact profile photos from /media. */
+    private val _authHeader = MutableStateFlow("")
+    val authHeader: StateFlow<String> = _authHeader.asStateFlow()
+
+    private val _pendingRequests = MutableStateFlow(0)
+    val pendingRequests: StateFlow<Int> = _pendingRequests.asStateFlow()
+
     init {
+        viewModelScope.launch {
+            _authHeader.value = "Bearer " + (tokenManager.getAccessToken() ?: "")
+        }
         loadContacts()
+        loadPendingCount()
+    }
+
+    fun loadPendingCount() {
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.getPendingRequests() }) {
+                is Result.Success -> {
+                    val body = r.data.body() ?: emptyList()
+                    _pendingRequests.value = body.count { it.status.equals("PENDING", true) }
+                }
+                else -> {}
+            }
+        }
     }
 
     fun loadContacts() {

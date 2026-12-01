@@ -4,6 +4,7 @@ package com.holocall.home.presentation
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -28,7 +29,7 @@ fun HomeScreen(
     onNavigateToMessages: () -> Unit,
     onNavigateToProfile: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    onNavigateToAvatarCreation: () -> Unit,
+    onOpenConversation: (conversationId: String, peerName: String) -> Unit,
     onStartCall: (contactId: String, callMode: String) -> Unit,
     viewModel: HomeViewModel? = null,
 ) {
@@ -173,63 +174,75 @@ fun HomeScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(paddingValues)
-                        .padding(horizontal = 16.dp),
+                        .padding(paddingValues),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    // User Avatar Card
+                    // ===== Messenger-style CHATS (the home IS the chat list) =====
                     item {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = HolocallColors.SurfaceCard,
-                            ),
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Text(
+                                text = "Chats",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = HolocallColors.TextPrimary,
+                            )
+                            TextButton(onClick = onNavigateToContacts) {
+                                Text("Add Friend", color = HolocallColors.PrimaryBlue)
+                            }
+                        }
+                    }
+
+                    if (data.chats.isEmpty()) {
+                        item {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                // Avatar Preview (placeholder for 3D avatar)
-                                Surface(
-                                    modifier = Modifier.size(120.dp),
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Default.Person,
-                                            contentDescription = "Your Avatar",
-                                            modifier = Modifier.size(60.dp),
-                                            tint = HolocallColors.PrimaryBlue,
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    Icons.Default.ChatBubbleOutline,
+                                    null,
+                                    modifier = Modifier.size(56.dp),
+                                    tint = HolocallColors.TextSecondary,
+                                )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = data.displayName ?: data.username,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = HolocallColors.TextPrimary,
+                                    "لا توجد محادثات بعد\nNo chats yet — add a friend to start",
+                                    color = HolocallColors.TextSecondary,
+                                    textAlign = TextAlign.Center,
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                TextButton(onClick = onNavigateToAvatarCreation) {
-                                    Text("Customize Avatar", color = HolocallColors.PrimaryBlue)
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(
+                                    onClick = onNavigateToContacts,
+                                    colors = ButtonDefaults.buttonColors(containerColor = HolocallColors.PrimaryBlue),
+                                ) {
+                                    Icon(Icons.Default.PersonAdd, null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Find Friends")
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(16.dp))
                     }
 
-                    // Recent Contacts
+                    items(data.chats) { chat ->
+                        ChatRowItem(
+                            chat = chat,
+                            onClick = { onOpenConversation(chat.conversationId, chat.peerName) },
+                        )
+                    }
+
+                    // ===== Recent contacts (call-focused, below chats) =====
                     item {
+                        Spacer(modifier = Modifier.height(16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Recent Contacts",
+                                text = "Contacts",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = HolocallColors.TextPrimary,
                             )
@@ -237,9 +250,7 @@ fun HomeScreen(
                                 Text("See All", color = HolocallColors.PrimaryBlue)
                             }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
                     }
-
                     items(data.recentContacts) { contact ->
                         ContactListItem(
                             contact = contact,
@@ -268,6 +279,59 @@ fun HomeScreen(
         viewModel?.callError?.collect { message ->
             android.widget.Toast.makeText(toastContext, message, android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+}
+
+@Composable
+private fun ChatRowItem(
+    chat: HomeChatRow,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
+        ) {
+            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    chat.peerName.take(1).uppercase(),
+                    color = HolocallColors.PrimaryBlue,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                chat.peerName,
+                style = MaterialTheme.typography.bodyLarge,
+                color = HolocallColors.TextPrimary,
+            )
+            Text(
+                text = when (chat.lastMessageType) {
+                    "AUDIO" -> "🎤 Voice message"
+                    "LOCATION" -> "📍 Location"
+                    "IMAGE" -> "📷 Photo"
+                    "FILE" -> "📎 File"
+                    null -> "Tap to start chatting"
+                    else -> "Message"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = HolocallColors.TextSecondary,
+                maxLines = 1,
+            )
+        }
+        Icon(
+            Icons.Default.ChatBubble,
+            contentDescription = "Open chat",
+            tint = HolocallColors.PrimaryBlue,
+        )
     }
 }
 
