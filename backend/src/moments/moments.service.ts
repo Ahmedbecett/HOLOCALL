@@ -155,7 +155,7 @@ export class MomentsService {
         profile: { select: { profileImageKey: true } },
       },
     });
-    const byId = new Map(users.map((u) => [u.id, u]));
+    const byId = new Map(users.map((u): [string, (typeof users)[number]] => [u.id, u]));
     return views
       .map((v) => {
         const u = byId.get(v.viewerId);

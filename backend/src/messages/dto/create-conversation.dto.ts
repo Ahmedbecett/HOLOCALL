@@ -10,7 +10,7 @@ export class CreateConversationDto {
   @ApiPropertyOptional({ description: 'Accepted friend IDs for a GROUP conversation' })
   @IsOptional()
   @IsArray()
-  @IsUUID('each', { each: true })
+  @IsUUID(undefined, { each: true })
   @ArrayMaxSize(20)
   groupMemberIds?: string[];
 
