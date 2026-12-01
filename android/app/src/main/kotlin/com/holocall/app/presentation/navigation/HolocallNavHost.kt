@@ -389,11 +389,11 @@ fun navigateToTab(
 
         // HOLO MOMENTS: 24h stories (me + accepted friends), all real data
         composable(MainRoutes.Moments.route) {
+            val momentsReplyViewModel: HomeViewModel = hiltViewModel()
             com.holocall.home.presentation.MomentsScreen(
                 onBack = { navController.popBackStack() },
                 onReplyToUser = { userId, username ->
                     // Reply = open (or create) the DIRECT conversation with them.
-                    val momentsReplyViewModel: HomeViewModel = hiltViewModel()
                     momentsReplyViewModel.startConversationWith(userId) { conversationId ->
                         navController.navigate(
                             MainRoutes.Chat.create(conversationId, userId, username),

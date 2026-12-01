@@ -1,11 +1,13 @@
 package com.holocall.app.signaling
 
+import com.holocall.app.BuildConfig
 import com.holocall.messages.presentation.ChatTypingBridge
 import com.holocall.network.data.local.TokenManager
 import io.socket.client.IO
 import io.socket.client.Socket
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,6 +22,10 @@ class ChatTypingBridgeImpl @Inject constructor(
     private val tokenManager: TokenManager,
 ) : ChatTypingBridge {
 
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob(),
+    )
+
     private var socket: Socket? = null
     private var joinedConversationId: String? = null
     private var lastPingAt = 0L
@@ -30,7 +36,7 @@ class ChatTypingBridgeImpl @Inject constructor(
     private val _peerTyping = MutableStateFlow(false)
     override val peerTyping: StateFlow<Boolean> = _peerTyping
 
-    private fun ensureSocket(): Socket? {
+    private suspend fun ensureSocket(): Socket? {
         socket?.let { return it }
         return runCatching {
             val token = tokenManager.getAccessToken() ?: return null
@@ -73,8 +79,10 @@ class ChatTypingBridgeImpl @Inject constructor(
     override fun start(conversationId: String) {
         joinedConversationId = conversationId
         _peerTyping.value = false
-        val s = ensureSocket() ?: return
-        s.emit("conversation:join", org.json.JSONObject().put("conversationId", conversationId))
+        scope.launch {
+            val s = ensureSocket() ?: return@launch
+            s.emit("conversation:join", org.json.JSONObject().put("conversationId", conversationId))
+        }
     }
 
     override fun stop() {
