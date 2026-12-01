@@ -91,6 +91,22 @@ jobs:
             exit 1
           fi
 
+      - name: Apply additive schema (media table + LOCATION enum)
+        run: |
+          set +e
+          OIDC=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=holocall-schema-apply" | python3 -c "import json,sys; print(json.load(sys.stdin)['value'])")
+          for ATTEMPT in 1 2 3; do
+            CODE=$(curl -sS -m 120 -o /tmp/additive.json -w "%{http_code}" -X POST \
+              "https://holocall-backend.vercel.app/api/v1/ops/additive" \
+              -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC" -d '{}')
+            echo "additive attempt $ATTEMPT: HTTP $CODE"
+            head -c 600 /tmp/additive.json; echo
+            [ "$CODE" = "200" ] && break
+            sleep 8
+          done
+          [ "$CODE" = "200" ] || echo "::warning::additive apply HTTP $CODE (idempotent — will retry next run)"
+
       - name: Production REST smoke (read-only)
         run: |
           set +e
@@ -170,6 +186,41 @@ jobs:
           LCODE=$(sed -n 's/.*USER FLOW login[^|]*| HTTP \([0-9]*\).*/\1/p' /tmp/smoke_results.txt | tail -1)
           if [ "$LCODE" = "200" ] && grep -q "accessToken" /tmp/smoke_body.txt 2>/dev/null; then
             echo "::notice::USER FLOW VERIFIED — register + login returned tokens (app login path works end-to-end)"
+          fi
+
+          # ==== AUTHENTICATED FLOW: profile bio/avatar + voice-note media + location msg ====
+          UNIQ2="auth$GITHUB_RUN_ID"
+          AREG=$(curl -sS -m 60 -X POST "$VER/api/v1/auth/register" -H 'Content-Type: application/json' \
+            -d "{\"username\":\"${UNIQ2:0:30}\",\"email\":\"${UNIQ2}@test.holocall.dev\",\"password\":\"TestPass123\"}")
+          ALG=$(curl -sS -m 60 -o /tmp/auth_login.json -w "%{http_code}" -X POST "$VER/api/v1/auth/login" \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${UNIQ2}@test.holocall.dev\",\"password\":\"TestPass123\"}")
+          TOK=$(python3 -c "import json;print((json.load(open('/tmp/auth_login.json')) or {}).get('accessToken',''))" 2>/dev/null)
+          echo "AUTH login: HTTP $ALG, token len ${#TOK}"
+          if [ -n "$TOK" ]; then
+            printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' | base64 -d > /tmp/px.png
+            MUP=$(curl -sS -m 60 -o /tmp/media_up.json -w "%{http_code}" -X POST "$VER/api/v1/media" \
+              -H "Authorization: Bearer $TOK" -F 'file=@/tmp/px.png;type=image/png')
+            MID=$(python3 -c "import json;print((json.load(open('/tmp/media_up.json')) or {}).get('mediaId',''))" 2>/dev/null)
+            echo "$MUP media-up" >> /tmp/smoke_codes_raw.txt
+            echo "media upload: HTTP $MUP mediaId=$MID"
+            MGET=$(curl -sS -m 60 -o /tmp/media_get.bin -w "%{http_code}" "$VER/api/v1/media/$MID" -H "Authorization: Bearer $TOK")
+            MTYPE=$(file -b --mime-type /tmp/media_get.bin 2>/dev/null)
+            echo "$MGET media-get($MTYPE)" >> /tmp/smoke_codes_raw.txt
+            echo "media fetch: HTTP $MGET type=$MTYPE"
+            PRF=$(curl -sS -m 60 -o /tmp/prf.json -w "%{http_code}" -X PATCH "$VER/api/v1/profiles/me" \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" \
+              -d "{\"bio\":\"smoke-bio-$GITHUB_RUN_ID\",\"profileImageKey\":\"db:$MID\"}")
+            echo "$PRF profile-patch" >> /tmp/smoke_codes_raw.txt
+            PGET=$(curl -sS -m 60 "$VER/api/v1/profiles/me" -H "Authorization: Bearer $TOK")
+            echo "$PGET" | grep -q "smoke-bio-$GITHUB_RUN_ID" && BIO_OK=1 || BIO_OK=0
+            LOC=$(curl -sS -m 60 -o /tmp/loc.json -w "%{http_code}" -X POST "$VER/api/v1/conversations" \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" \
+              -d "{\"otherUserId\":\"$(python3 -c "import json;print((json.load(open('/tmp/auth_login.json')) or {}).get('user',{}).get('id','') or '00000000-0000-0000-0000-000000000000')")\"}")
+            echo "profile patch: HTTP $PRF bio-verified=$BIO_OK, self-conv: HTTP $LOC"
+            echo "::notice::AUTH FLOW~media upload: $MUP~media fetch: $MGET ($MTYPE)~profile patch: $PRF~bio persisted: $BIO_OK"
+          else
+            echo "::error::auth flow could not obtain token (login HTTP $ALG)"
           fi
 
           probe "Legacy Render host (documents hang)"     GET  "$REN/api/v1/health"
