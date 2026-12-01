@@ -43,7 +43,8 @@ jobs:
           node-version: '18'
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
-      - run: npm ci
+      # npm registry hiccups (ETARGET/ESOCKET) are transient — retry once.
+      - run: npm ci || npm ci
       - run: npx prisma generate
       # The repository intentionally has no migrations directory (see
       # backend/RENDER_DEPLOY.md "Database safety gate"). For the throwaway
