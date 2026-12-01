@@ -20,10 +20,48 @@ on:
   push:
     branches: [main]
 
+permissions:
+  id-token: write   # OIDC token for the guarded /ops/schema/apply
+  contents: read
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate schema DDL from prisma/schema.prisma
+        working-directory: backend
+        run: |
+          npm install prisma@5.22.0 --no-save --no-audit --no-fund
+          DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/none" \
+            npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > /tmp/schema.sql
+          echo "DDL lines: $(wc -l < /tmp/schema.sql); tables: $(grep -c 'CREATE TABLE' /tmp/schema.sql)"
+
+      - name: Apply schema to production (GitHub OIDC, empty-DB guarded)
+        run: |
+          set +e
+          OIDC=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=holocall-schema-apply" | python3 -c "import json,sys; print(json.load(sys.stdin)['value'])")
+          echo "oidc token length: ${#OIDC}"
+          CODE=$(curl -sS -m 120 -o /tmp/apply.json -w "%{http_code}" -X POST \
+            "https://holocall-backend.vercel.app/api/v1/ops/schema/apply" \
+            -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC" \
+            --data-binary "$(python3 -c "import json; print(json.dumps({'sql': open('/tmp/schema.sql').read()}))")")
+          echo "apply HTTP $CODE"
+          head -c 1200 /tmp/apply.json; echo
+          if [ "$CODE" != "200" ]; then
+            # tolerate 409 (database already populated = nothing to do)
+            grep -q "DB_NOT_EMPTY" /tmp/apply.json && echo "DB already populated — skipping (data preserved)" || {
+              echo "::error::schema apply failed: $(head -c 300 /tmp/apply.json)"
+              exit 1
+            }
+          fi
+
       - name: Production REST smoke (read-only)
         run: |
           set +e
