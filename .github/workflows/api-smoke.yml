@@ -34,11 +34,7 @@ jobs:
           dns_of () {
             local h; h=$(printf '%s' "$1" | sed -E 's#https://([^/]+)/.*#\1#')
             local ips; ips=$(getent hosts "$h" | awk '{print $1}' | head -2 | tr '\n' ' ')
-            if [ -z "$ips" ]; then
-              echo "::notice::DNS FAIL for $h"
-            else
-              echo "::notice::DNS $h -> $ips"
-            fi
+            echo "DNS $h -> ${ips:-NO-ANSWER}"
           }
 
           probe () { # probe <label> <method> <url> [json-body] [extra-curl-args]
@@ -64,13 +60,15 @@ jobs:
             echo "body: $(head -c 400 "$OUT" 2>/dev/null)"
             if [ "$code" = "000" ]; then
               echo "::error::$label — HTTP 000 ×2 | curl says: $err"
+              echo "$label | HTTP $code | $err" >> /tmp/smoke_results.txt
             else
-              echo "::notice::$label — HTTP $code | body: $(head -c 300 "$OUT" 2>/dev/null)"
+              echo "$label | HTTP $code | body: $(head -c 260 "$OUT" 2>/dev/null)" >> /tmp/smoke_results.txt
             fi
             echo "$code" >> /tmp/smoke_codes.txt
           }
 
           : > /tmp/smoke_codes.txt
+          : > /tmp/smoke_results.txt
 
           echo "===== CONTROL (runner egress sanity) ====="
           CTRL=$(curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>&1 >/dev/null; curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>/dev/null)
@@ -94,5 +92,16 @@ jobs:
           probe "Vercel ICE guard (expect 401)"         GET  "$VER/api/v1/ice-servers"
           probe "Legacy Render host (documents hang)"   GET  "$REN/api/v1/health"
 
-          echo "===== SUMMARY (health / login-401 / ice-guard / render) ====="
-          paste -d'=' <(printf '%s\n' "health" "login-401" "ice-guard" "render") /tmp/smoke_codes.txt
+          echo "===== SUMMARY ====="
+          cat /tmp/smoke_results.txt
+          # GitHub caps per-level annotations (~10 notices) — ONE consolidated
+          # notice carries every probe result so nothing is dropped.
+          {
+            echo "SMOKE RESULTS"
+            cat /tmp/smoke_results.txt
+          } | head -c 3000 > /tmp/summary_notice.txt
+          python3 - <<'PYEOF'
+import os
+txt = open('/tmp/summary_notice.txt').read()
+print('::notice::' + txt.replace(chr(10), ' || ')[:2900])
+PYEOF
