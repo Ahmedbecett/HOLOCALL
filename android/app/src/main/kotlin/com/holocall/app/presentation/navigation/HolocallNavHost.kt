@@ -129,7 +129,7 @@ fun HolocallNavHost(
 
 
 /** Messenger-style tab navigation: single-top over the Home root, state preserved. */
-private fun navigateToTab(
+fun navigateToTab(
     navController: androidx.navigation.NavHostController,
     tab: String,
 ) {
