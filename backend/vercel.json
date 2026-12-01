@@ -46,6 +46,10 @@
       "destination": "/api/probes/idx2"
     },
     {
+      "source": "/api/probe/gateway",
+      "destination": "/api/probes/gateway"
+    },
+    {
       "source": "/api/docs",
       "destination": "/api/gateway"
     },
