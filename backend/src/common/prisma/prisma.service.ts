@@ -39,7 +39,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     const CONNECT_GUARD_MS = 10_000;
     let settle: () => void;
     const settled = new Promise<void>((resolve) => (settle = resolve));
-    const guard = new Promise<void>((resolve) =>
+    const guard = new Promise<void>((_resolve) =>
       setTimeout(() => {
         if (!this.dbHealthy && !this.dbErrorClass) this.dbErrorClass = 'CONNECT_TIMEOUT';
         settle();
