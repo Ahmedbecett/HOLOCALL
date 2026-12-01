@@ -2,6 +2,7 @@
 
 package com.holocall.contacts.presentation
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -59,8 +60,6 @@ fun ContactsScreen(
                     IconButton(onClick = { showGroupDialog = true }) {
                         Icon(Icons.Default.GroupAdd, "New group", tint = HolocallColors.PrimaryBlue)
                     }
-                },
-                actions = {
                     IconButton(onClick = onFriendRequestClick) {
                         val pending by viewModel?.pendingRequests?.collectAsState() ?: remember { mutableStateOf(0) }
                         Badge(

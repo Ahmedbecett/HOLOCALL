@@ -215,8 +215,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Text("Your
-moment", color = HolocallColors.TextSecondary, fontSize = 10.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                    Text("Your moment", color = HolocallColors.TextSecondary, fontSize = 10.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 }
                                 data.moments.take(6).forEach { moment ->
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
