@@ -9,8 +9,11 @@ name: api-smoke
 #   GET  /api/v1/ice-servers without auth -> expect 401 (JWT guard alive)
 # Also probes the legacy Render host to document why pointing the app's
 # Retrofit there made login hang (sleeping free-tier service).
-# Each probe: 2 attempts, DNS + HTTP code + body recorded, failures
-# annotated so evidence is readable from the checks API.
+#
+# Evidence policy: DNS resolution, curl's RAW error text and HTTP codes
+# are emitted as annotations (notice/warning/error) because job logs are
+# not always retrievable. A control probe against api.github.com
+# discriminates "runner egress broken" from "target host broken".
 on:
   workflow_dispatch:
   pull_request:
@@ -26,33 +29,51 @@ jobs:
           REN="https://holocall-0968.onrender.com"
           OUT=/tmp/smoke_body.txt
 
+          dns_of () {
+            local h; h=$(printf '%s' "$1" | sed -E 's#https://([^/]+)/.*#\1#')
+            local ips; ips=$(getent hosts "$h" | awk '{print $1}' | head -2 | tr '\n' ' ')
+            if [ -z "$ips" ]; then
+              echo "::notice::DNS FAIL for $h"
+            else
+              echo "::notice::DNS $h -> $ips"
+            fi
+          }
+
           probe () { # probe <label> <method> <url> [json-body]
             local label="$1" method="$2" url="$3" body="$4"
-            local code=000 attempt
-            local host urlpath
-            host=$(printf '%s' "$url" | sed -E 's#https://([^/]+)/.*#\1#')
-            echo "----- $label"
-            echo "target: $method $url"
-            getent hosts "$host" || echo "DNS: NO ANSWER for $host"
+            local code=000 attempt err
+            dns_of "$url"
             for attempt in 1 2; do
+              err=""
               if [ -n "$body" ]; then
+                err=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
+                  -H 'Content-Type: application/json' -d "$body" 2>&1 >/dev/null)
                 code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
-                  -H 'Content-Type: application/json' -d "$body")
+                  -H 'Content-Type: application/json' -d "$body" 2>/dev/null)
               else
-                code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url")
+                err=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>&1 >/dev/null)
+                code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>/dev/null)
               fi
-              echo "attempt $attempt: HTTP $code"
+              echo "attempt $attempt: HTTP $code ${err:+| curl: $err}"
               if [ "$code" != "000" ]; then break; fi
               sleep 5
             done
             echo "body: $(head -c 400 "$OUT" 2>/dev/null)"
             if [ "$code" = "000" ]; then
-              echo "::error::$label — connection failed (HTTP 000) after 2 attempts"
+              echo "::error::$label — HTTP 000 ×2 | curl says: $err"
+            else
+              echo "::notice::$label — HTTP $code"
             fi
             echo "$code" >> /tmp/smoke_codes.txt
           }
 
           : > /tmp/smoke_codes.txt
+
+          echo "===== CONTROL (runner egress sanity) ====="
+          CTRL=$(curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>&1 >/dev/null; curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>/dev/null)
+          echo "::notice::CONTROL api.github.com -> HTTP ${CTRL##*$'\n'}"
+
+          echo "===== PRODUCTION PROBES ====="
           probe "Vercel health (DB SELECT 1)"           GET  "$VER/api/v1/health"
           probe "Vercel login wrong-creds (expect 401)" POST "$VER/api/v1/auth/login" '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}'
           probe "Vercel ICE guard (expect 401)"         GET  "$VER/api/v1/ice-servers"
