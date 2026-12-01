@@ -32,6 +32,7 @@ export class ContactsService {
             displayName: true,
             profile: { select: { profileImageKey: true } },
             avatar: { select: { previewStorageKey: true, processingStatus: true } },
+            lastSeenAt: true,
           },
         },
         receiver: {
@@ -41,6 +42,7 @@ export class ContactsService {
             displayName: true,
             profile: { select: { profileImageKey: true } },
             avatar: { select: { previewStorageKey: true, processingStatus: true } },
+            lastSeenAt: true,
           },
         },
       },
@@ -52,9 +54,13 @@ export class ContactsService {
     // Map to contact format
     const contacts = friendships.map((f) => {
       const contact = f.requesterId === userId ? f.receiver : f.requester;
+      const isOnline = contact.lastSeenAt
+        ? Date.now() - new Date(contact.lastSeenAt).getTime() < 120_000
+        : false;
       return {
         friendshipId: f.id,
         ...contact,
+        isOnline,
         friendshipCreatedAt: f.createdAt,
       };
     });

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { GeminiService } from './gemini.service';
+import { AiController } from './ai.controller';
 
 /**
  * AI integrations for HOLOCALL.
@@ -7,6 +8,7 @@ import { GeminiService } from './gemini.service';
  * degrades gracefully (no AI analysis, app behavior unchanged).
  */
 @Module({
+  controllers: [AiController],
   providers: [GeminiService],
   exports: [GeminiService],
 })

@@ -48,6 +48,9 @@ class HomeViewModel @Inject constructor(
                         } catch (_: Throwable) {
                         }
                         val chats = loadConversations(myUserId = user.id)
+                        // HOLO MOMENTS: real 24h stories of me + accepted friends.
+                        val moments = safeApiCall { apiClient.getMoments() }
+                        val momentList = (moments as? Result.Success)?.data?.body() ?: emptyList()
                         _homeState.value = HomeState.Success(
                             HomeData(
                                 userId = user.id,
@@ -55,6 +58,7 @@ class HomeViewModel @Inject constructor(
                                 displayName = user.displayName,
                                 recentContacts = emptyList(),
                                 chats = chats,
+                                moments = momentList,
                             ),
                         )
                     } else {
@@ -66,6 +70,20 @@ class HomeViewModel @Inject constructor(
                     loadFromCacheOrError(result.message)
                 }
                 is Result.Loading -> {}
+            }
+        }
+    }
+
+    /** Reply-to-moment: open (create if needed) the DIRECT conversation. */
+    fun startConversationWith(userId: String, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val r = safeApiCall {
+                apiClient.createConversation(
+                    com.holocall.network.data.model.CreateConversationRequest(otherUserId = userId),
+                )
+            }) {
+                is Result.Success -> r.data.body()?.id?.let { onReady(it) }
+                else -> {}
             }
         }
     }
@@ -177,6 +195,8 @@ data class HomeData(
     val recentContacts: List<ContactItem>,
     /** Messenger-style recent chats (real conversations). */
     val chats: List<HomeChatRow> = emptyList(),
+    /** HOLO MOMENTS: active stories (me + accepted friends). */
+    val moments: List<com.holocall.network.data.model.MomentResponse> = emptyList(),
     /** True when shown from the local cache because the network failed. */
     val fromCache: Boolean = false,
 )

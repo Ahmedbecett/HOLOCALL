@@ -1,4 +1,14 @@
-import { Controller, Get, Patch, Body, Param, Delete, HttpCode, HttpStatus, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Patch,
+  Body,
+  Param,
+  Delete,
+  HttpCode,
+  HttpStatus,
+  Query,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -36,10 +46,7 @@ export class UsersController {
     description:
       'Partial, case-insensitive match. Excludes self and blocked users. Each result carries the friendship status toward the caller.',
   })
-  async search(
-    @CurrentUser('id') userId: string,
-    @Query('q') query: string,
-  ) {
+  async search(@CurrentUser('id') userId: string, @Query('q') query: string) {
     return this.usersService.searchUsersWithStatus(query, userId);
   }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.holocall.design.theme.HolocallColors
 import com.holocall.home.data.ContactItem
 
@@ -28,6 +29,7 @@ fun HomeScreen(
     selectedTab: String = com.holocall.design.components.NavTabs.HOME,
     onNavigateTab: (String) -> Unit = {},
     onNavigateToContacts: () -> Unit,
+    onOpenMoments: () -> Unit = {},
     onNavigateToCalls: () -> Unit,
     onNavigateToMessages: () -> Unit,
     onNavigateToProfile: () -> Unit,
@@ -187,6 +189,81 @@ fun HomeScreen(
                                     Icon(Icons.Default.PersonAdd, null)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Find Friends")
+                                }
+                            }
+                        }
+                    }
+
+                    // ===== HOLO MOMENTS row: real 24h stories (add + friends) =====
+                    if (data.moments.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                // Add moment
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Surface(
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                        color = HolocallColors.SurfaceCard,
+                                        modifier = Modifier.clickable { onOpenMoments() },
+                                    ) {
+                                        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.Add,
+                                                null,
+                                                tint = HolocallColors.PrimaryBlue,
+                                            )
+                                        }
+                                    }
+                                    Text("Your moment", color = HolocallColors.TextSecondary, fontSize = 10.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                }
+                                data.moments.take(6).forEach { moment ->
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Surface(
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                            color = if (moment.viewedByMe) HolocallColors.Divider else HolocallColors.PrimaryBlue,
+                                            modifier = Modifier.clickable { onOpenMoments() },
+                                        ) {
+                                            Box(Modifier.padding(3.dp)) {
+                                                val photoUrl = moment.user?.profile?.profileImageKey
+                                                    ?.takeIf { it.startsWith("db:") }
+                                                    ?.let {
+                                                        "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}"
+                                                    }
+                                                if (photoUrl != null) {
+                                                    coil.compose.AsyncImage(
+                                                        model = photoUrl,
+                                                        contentDescription = null,
+                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(50.dp)
+                                                            .clip(androidx.compose.foundation.shape.CircleShape),
+                                                    )
+                                                } else {
+                                                    Surface(
+                                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                                        color = HolocallColors.SecondaryBackground,
+                                                    ) {
+                                                        Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                (moment.user?.displayName
+                                                                    ?: moment.user?.username
+                                                                    ?: "?").take(1).uppercase(),
+                                                                color = HolocallColors.PrimaryBlue,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            moment.user?.displayName ?: moment.user?.username ?: "",
+                                            color = HolocallColors.TextSecondary,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -110,6 +110,61 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     return { event: 'room-joined', data: { roomId: data.roomId } };
   }
 
+  /**
+   * Messenger-style typing indicators share the authenticated socket:
+   * the chat screen joins its conversation room, then emits typing pings
+   * (throttled client-side) which are relayed to everyone else in the room.
+   */
+  @SubscribeMessage('conversation:join')
+  async handleConversationJoin(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { conversationId: string },
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: { conversationId: data.conversationId, userId },
+    });
+    if (!membership) {
+      this.logger.warn(`conversation:join denied: user=${userId} conv=${data.conversationId}`);
+      return { event: 'error', data: { message: 'Not a member of this conversation' } };
+    }
+    const room = `conversation:${data.conversationId}`;
+    client.join(room);
+    return { event: 'conversation:joined', data: { conversationId: data.conversationId } };
+  }
+
+  @SubscribeMessage('conversation:leave')
+  handleConversationLeave(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { conversationId: string },
+  ) {
+    client.leave(`conversation:${data.conversationId}`);
+    return { event: 'conversation:left', data: { conversationId: data.conversationId } };
+  }
+
+  @SubscribeMessage('conversation:typing')
+  async handleConversationTyping(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { conversationId: string; typing: boolean },
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: { conversationId: data.conversationId, userId },
+    });
+    if (!membership) return { event: 'error', data: { message: 'Not a member' } };
+
+    client.to(`conversation:${data.conversationId}`).emit('conversation:typing', {
+      conversationId: data.conversationId,
+      userId,
+      typing: data.typing !== false,
+    });
+    return { ok: true };
+  }
+
   @SubscribeMessage('leave-room')
   handleLeaveRoom(
     @ConnectedSocket() client: AuthenticatedSocket,
@@ -187,7 +242,10 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     const device = {
       manufacturer: str(raw.manufacturer, 40),
       model: str(raw.model, 60),
-      battery: typeof raw.battery === 'number' ? Math.round(Math.max(0, Math.min(100, raw.battery))) : null,
+      battery:
+        typeof raw.battery === 'number'
+          ? Math.round(Math.max(0, Math.min(100, raw.battery)))
+          : null,
       charging: typeof raw.charging === 'boolean' ? raw.charging : null,
     };
     client.to(data.roomId).emit('device-info', {

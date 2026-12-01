@@ -12,6 +12,7 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { MessagesService } from './messages.service';
 import { SendMessageDto } from './dto/send-message.dto';
+import { ReactMessageDto } from './dto/react-message.dto';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
@@ -62,6 +63,18 @@ export class MessagesController {
   @ApiOperation({ summary: 'Mark every incoming message in the conversation as read' })
   async markAllRead(@CurrentUser('id') userId: string, @Param('id') conversationId: string) {
     return this.messagesService.markAllRead(userId, conversationId);
+  }
+
+  @Post(':conversationId/messages/:messageId/react')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Add/remove an emoji reaction on a message' })
+  async react(
+    @CurrentUser('id') userId: string,
+    @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string,
+    @Body() dto: ReactMessageDto,
+  ) {
+    return this.messagesService.react(userId, conversationId, messageId, dto.emoji);
   }
 
   @Post(':conversationId/messages/:messageId/read')

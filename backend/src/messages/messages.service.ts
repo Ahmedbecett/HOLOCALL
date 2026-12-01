@@ -99,13 +99,64 @@ export class MessagesService {
   }
 
   async createConversation(userId: string, dto: CreateConversationDto) {
+    // GROUP: create a multi-member conversation with accepted friends only.
+    if (dto.groupMemberIds && dto.groupMemberIds.length > 0) {
+      const uniqueIds = [...new Set(dto.groupMemberIds.filter((id) => id && id !== userId))];
+      if (uniqueIds.length === 0) {
+        throw new BadRequestException('Group needs at least one other member');
+      }
+      for (const friendId of uniqueIds) {
+        const friendship = await this.prisma.friendship.findFirst({
+          where: {
+            status: 'ACCEPTED',
+            OR: [
+              { requesterId: userId, receiverId: friendId },
+              { requesterId: friendId, receiverId: userId },
+            ],
+          },
+        });
+        if (!friendship) {
+          throw new BadRequestException('Group members must be accepted friends');
+        }
+      }
+      const group = await this.prisma.conversation.create({
+        data: {
+          conversationType: 'GROUP',
+          members: {
+            create: [userId, ...uniqueIds].map((id) => ({ userId: id })),
+          },
+        },
+        include: {
+          members: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  displayName: true,
+                  profile: { select: { profileImageKey: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+      return group;
+    }
+
+    // DIRECT: requires the other user id.
+    if (!dto.otherUserId) {
+      throw new BadRequestException('otherUserId (direct) or groupMemberIds (group) is required');
+    }
+    const otherUserId: string = dto.otherUserId;
+
     // Check if conversation already exists between these users
     const existing = await this.prisma.conversation.findFirst({
       where: {
         conversationType: 'DIRECT',
         members: {
           every: {
-            userId: { in: [userId, dto.otherUserId] },
+            userId: { in: [userId, otherUserId] },
           },
         },
         AND: {
@@ -124,8 +175,8 @@ export class MessagesService {
     const block = await this.prisma.block.findFirst({
       where: {
         OR: [
-          { blockerId: dto.otherUserId, blockedUserId: userId },
-          { blockerId: userId, blockedUserId: dto.otherUserId },
+          { blockerId: otherUserId, blockedUserId: userId },
+          { blockerId: userId, blockedUserId: otherUserId },
         ],
       },
     });
@@ -138,7 +189,7 @@ export class MessagesService {
       data: {
         conversationType: 'DIRECT',
         members: {
-          create: [{ userId }, { userId: dto.otherUserId }],
+          create: [{ userId }, { userId: otherUserId }],
         },
       },
     });
@@ -192,6 +243,34 @@ export class MessagesService {
         hasPreviousPage: page > 1,
       },
     };
+  }
+
+  /** Messenger-style reactions: per-user emoji stored inside the message payload. */
+  async react(userId: string, conversationId: string, messageId: string, emoji: string) {
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: { conversationId, userId },
+    });
+    if (!membership) {
+      throw new ForbiddenException('Not a member of this conversation');
+    }
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId, deletedAt: null },
+    });
+    if (!message) {
+      throw new NotFoundException('Message not found');
+    }
+    const payload = { ...(message.encryptedPayload as Record<string, unknown>) };
+    const reactions = { ...((payload.reactions || {}) as Record<string, string>) };
+    if (reactions[userId] === emoji) {
+      delete reactions[userId];
+    } else {
+      reactions[userId] = emoji;
+    }
+    const updated = await this.prisma.message.update({
+      where: { id: messageId },
+      data: { encryptedPayload: { ...payload, reactions } },
+    });
+    return { id: updated.id, reactions };
   }
 
   /** Messenger-style: opening a chat marks every incoming message read. */
