@@ -17,6 +17,8 @@ name: api-smoke
 on:
   workflow_dispatch:
   pull_request:
+  push:
+    branches: [main]
 
 jobs:
   smoke:
@@ -44,17 +46,18 @@ jobs:
             local code=000 attempt err
             dns_of "$url"
             for attempt in 1 2; do
-              err=""
+              local timing
               if [ -n "$body" ]; then
-                err=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
-                  -H 'Content-Type: application/json' -d "$body" 2>&1 >/dev/null)
-                code=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
-                  -H 'Content-Type: application/json' -d "$body" 2>/dev/null)
+                timing=$(curl -sS $extra -m 60 -o "$OUT" -w "code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s" -X "$method" "$url" \
+                  -H 'Content-Type: application/json' -d "$body" 2>/tmp/curl_err.txt)
+                code=$(printf '%s' "$timing" | sed -E 's/.*code=([0-9]+).*/\1/')
+                err=$(cat /tmp/curl_err.txt)
               else
-                err=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>&1 >/dev/null)
-                code=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>/dev/null)
+                timing=$(curl -sS $extra -m 60 -o "$OUT" -w "code=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s" -X "$method" "$url" 2>/tmp/curl_err.txt)
+                code=$(printf '%s' "$timing" | sed -E 's/.*code=([0-9]+).*/\1/')
+                err=$(cat /tmp/curl_err.txt)
               fi
-              echo "attempt $attempt: HTTP $code ${err:+| curl: $err}"
+              echo "attempt $attempt: $timing ${err:+| curl: $err}"
               if [ "$code" != "000" ]; then break; fi
               sleep 5
             done
@@ -75,8 +78,9 @@ jobs:
 
           echo "===== PRODUCTION PROBES ====="
           probe "Ping bisection (pure node, zero deps)" GET  "$VER/api/ping"
-          probe "DPL URL health (bypass alias)"         GET  "https://holocall-backend-in3oxaucr-ahmed-d33b.vercel.app/api/v1/health"
-          probe "Vercel health browser-UA (bot filter)" GET  "$VER/api/v1/health" "" '-A "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"'
+          probe "Vercel health (DB SELECT 1)"           GET  "$VER/api/v1/health"
+          probe "Vercel health AGAIN (warm lambda?)"    GET  "$VER/api/v1/health"
+          probe "Vercel health THIRD (repeat)"          GET  "$VER/api/v1/health"
           probe "Vercel login wrong-creds (expect 401)" POST "$VER/api/v1/auth/login" '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}'
           probe "Vercel ICE guard (expect 401)"         GET  "$VER/api/v1/ice-servers"
           probe "Legacy Render host (documents hang)"   GET  "$REN/api/v1/health"
