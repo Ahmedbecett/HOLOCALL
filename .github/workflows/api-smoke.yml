@@ -100,8 +100,6 @@ jobs:
             echo "SMOKE RESULTS"
             cat /tmp/smoke_results.txt
           } | head -c 3000 > /tmp/summary_notice.txt
-          python3 - <<'PYEOF'
-import os
-txt = open('/tmp/summary_notice.txt').read()
-print('::notice::' + txt.replace(chr(10), ' || ')[:2900])
-PYEOF
+          # ONE consolidated notice (GitHub drops notices past ~10 per level)
+          SUMMARY=$(tr '\n' '~' < /tmp/summary_notice.txt | head -c 2900)
+          echo "::notice::$SUMMARY"
