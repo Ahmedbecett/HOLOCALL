@@ -49,10 +49,9 @@ jobs:
       - name: npm ci (diagnosable)
         run: |
           npm ci --registry=https://registry.npmjs.org/ --no-audit --no-fund > /tmp/npmci.log 2>&1 || {
-            echo "### npm ci failed" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            tail -60 /tmp/npmci.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -25 /tmp/npmci.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             exit 1
           }
       - run: npx prisma generate
