@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":core:core-common"))
     implementation(project(":avatar-sdk"))
     implementation(libs.core.ktx)
+    implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.ktx)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(platform(libs.compose.bom))

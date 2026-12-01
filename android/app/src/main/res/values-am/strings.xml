@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_title">እንኳን ወደ HOLOCALL በደህና መጡ</string>
+    <string name="welcome_subtitle">በ3D ዲጂታል ሰዎች ጋር ያገናኙ</string>
+    <string name="create_account">መለያ ይፍጠሩ</string>
+    <string name="login">ግባ</string>
+    <string name="email">ኢሜይል</string>
+    <string name="password">የይለፍ ቃል</string>
+    <string name="username">የተጠቃሚ ስም</string>
+    <string name="home">መነሻ</string>
+    <string name="contacts">እውቂያዎች</string>
+    <string name="calls">ጥሪዎች</string>
+    <string name="messages">መልእክቶች</string>
+    <string name="profile">መገለጫ</string>
+    <string name="settings">ቅንብሮች</string>
+    <string name="incoming_call">ገቢ ጥሪ</string>
+    <string name="call_ended">ጥሪ ጨርሷል</string>
+    <string name="answer">መልስ ይስጡ</string>
+    <string name="decline">ውድቅ ያድርጉ</string>
+    <string name="mute">ድምፅ ዝጋ</string>
+    <string name="unmute">ድምፅ ክፈት</string>
+    <string name="end_call">ጥሪ ጨርስ</string>
+    <string name="add_friend">ጓደኛ ጨምር</string>
+    <string name="accept">ተቀበል</string>
+    <string name="reject">ውድቅ</string>
+    <string name="block">ክለካ</string>
+    <string name="type_message">መልእክት ይጻፉ…</string>
+    <string name="send">ላክ</string>
+    <string name="voice_message">የድምፅ መልእክት</string>
+    <string name="edit_profile">መገለጫ አርትዕ</string>
+</resources>

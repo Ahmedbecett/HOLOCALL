@@ -73,6 +73,10 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class CallActivity : ComponentActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.holocall.common.util.LanguageManager.wrap(newBase))
+    }
+
     companion object {
         const val EXTRA_CALL_ID = "callId"
         const val EXTRA_CONTACT_ID = "contactId"
@@ -412,6 +416,8 @@ class CallActivity : ComponentActivity() {
         client.connect(object : SignalingClient.Listener {
             override fun onPeerReady(from: String) {
                 Timber.d("Peer ready: $from (isCaller=$isCaller)")
+                // Messenger-style ringback while the callee is picking up.
+                if (isCaller) com.holocall.app.util.CallTonePlayer.playOutgoingRingback(this@CallActivity)
                 // The CALLER initiates the SDP negotiation once both sides sit in the room.
                 if (isCaller && !offerSent) {
                     offerSent = true
@@ -429,6 +435,7 @@ class CallActivity : ComponentActivity() {
             }
 
             override fun onAnswer(type: String, sdp: String, from: String) {
+                com.holocall.app.util.CallTonePlayer.stopAll()
                 // Caller path: apply the callee's answer.
                 val remoteSdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
                 webrtcManager.setRemoteDescription(remoteSdp, simpleObserver(
@@ -629,6 +636,7 @@ class CallActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        com.holocall.app.util.CallTonePlayer.stopAll()
         micMeter?.stop()
         micMeter = null
         faceSink?.close()

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_title">HOLOCALL へようこそ</string>
+    <string name="welcome_subtitle">3D デジタルヒューマンとつながる</string>
+    <string name="create_account">アカウント作成</string>
+    <string name="login">ログイン</string>
+    <string name="email">メール</string>
+    <string name="password">パスワード</string>
+    <string name="username">ユーザー名</string>
+    <string name="home">ホーム</string>
+    <string name="contacts">連絡先</string>
+    <string name="calls">通話</string>
+    <string name="messages">メッセージ</string>
+    <string name="profile">プロフィール</string>
+    <string name="settings">設定</string>
+    <string name="incoming_call">着信</string>
+    <string name="call_ended">通話終了</string>
+    <string name="answer">応答</string>
+    <string name="decline">拒否</string>
+    <string name="mute">ミュート</string>
+    <string name="unmute">ミュート解除</string>
+    <string name="end_call">通話を終了</string>
+    <string name="add_friend">友達を追加</string>
+    <string name="accept">承認</string>
+    <string name="reject">拒否</string>
+    <string name="block">ブロック</string>
+    <string name="type_message">メッセージを入力…</string>
+    <string name="send">送信</string>
+    <string name="voice_message">ボイスメッセージ</string>
+    <string name="edit_profile">プロフィール編集</string>
+</resources>

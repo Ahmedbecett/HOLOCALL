@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_title">Selamat datang di HOLOCALL</string>
+    <string name="welcome_subtitle">Terhubung dengan manusia digital 3D</string>
+    <string name="create_account">Buat akun</string>
+    <string name="login">Masuk</string>
+    <string name="email">Email</string>
+    <string name="password">Kata sandi</string>
+    <string name="username">Nama pengguna</string>
+    <string name="home">Beranda</string>
+    <string name="contacts">Kontak</string>
+    <string name="calls">Panggilan</string>
+    <string name="messages">Pesan</string>
+    <string name="profile">Profil</string>
+    <string name="settings">Pengaturan</string>
+    <string name="incoming_call">Panggilan masuk</string>
+    <string name="call_ended">Panggilan berakhir</string>
+    <string name="answer">Jawab</string>
+    <string name="decline">Tolak</string>
+    <string name="mute">Bisukan</string>
+    <string name="unmute">Suarakan</string>
+    <string name="end_call">Akhiri panggilan</string>
+    <string name="add_friend">Tambah teman</string>
+    <string name="accept">Terima</string>
+    <string name="reject">Tolak</string>
+    <string name="block">Blokir</string>
+    <string name="type_message">Tulis pesan…</string>
+    <string name="send">Kirim</string>
+    <string name="voice_message">Pesan suara</string>
+    <string name="edit_profile">Edit profil</string>
+</resources>

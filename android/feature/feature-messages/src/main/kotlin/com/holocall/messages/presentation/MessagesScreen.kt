@@ -22,7 +22,7 @@ import com.holocall.messages.data.ConversationItem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MessagesScreen(
-    onOpenConversation: (conversationId: String) -> Unit,
+    onOpenConversation: (conversationId: String, peerName: String) -> Unit,
     onNewMessage: () -> Unit,
     viewModel: MessagesViewModel? = null,
 ) {
@@ -85,7 +85,7 @@ fun MessagesScreen(
                         items(conversations) { conversation ->
                             ConversationListItem(
                                 conversation = conversation,
-                                onClick = { onOpenConversation(conversation.id) },
+                                onClick = { onOpenConversation(conversation.id, conversation.otherUserName) },
                             )
                         }
                     }

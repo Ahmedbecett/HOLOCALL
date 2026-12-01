@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_title">Добро пожаловать в HOLOCALL</string>
+    <string name="welcome_subtitle">Общайтесь с цифровыми людьми в 3D</string>
+    <string name="create_account">Создать аккаунт</string>
+    <string name="login">Войти</string>
+    <string name="email">Эл. почта</string>
+    <string name="password">Пароль</string>
+    <string name="username">Имя пользователя</string>
+    <string name="home">Главная</string>
+    <string name="contacts">Контакты</string>
+    <string name="calls">Звонки</string>
+    <string name="messages">Сообщения</string>
+    <string name="profile">Профиль</string>
+    <string name="settings">Настройки</string>
+    <string name="incoming_call">Входящий звонок</string>
+    <string name="call_ended">Звонок завершён</string>
+    <string name="answer">Ответить</string>
+    <string name="decline">Отклонить</string>
+    <string name="mute">Без звука</string>
+    <string name="unmute">Включить микрофон</string>
+    <string name="end_call">Завершить звонок</string>
+    <string name="add_friend">Добавить друга</string>
+    <string name="accept">Принять</string>
+    <string name="reject">Отклонить</string>
+    <string name="block">Заблокировать</string>
+    <string name="type_message">Введите сообщение…</string>
+    <string name="send">Отправить</string>
+    <string name="voice_message">Голосовое сообщение</string>
+    <string name="edit_profile">Изменить профиль</string>
+</resources>

@@ -346,6 +346,17 @@ data class SendMessageRequest(
     @SerializedName("messageType") val messageType: String,
     @SerializedName("content") val content: String?,
     @SerializedName("mediaStorageKey") val mediaStorageKey: String?,
+    // Voice notes (mediaId from /media upload), location shares (lat/lng),
+    // and any future per-type metadata live here.
+    @SerializedName("metadata") val metadata: Map<String, Any?>? = null,
+)
+
+data class MediaUploadResponse(
+    @SerializedName("mediaId") val mediaId: String,
+    @SerializedName("kind") val kind: String,
+    @SerializedName("mime") val mime: String,
+    @SerializedName("size") val size: Int,
+    @SerializedName("url") val url: String,
 )
 
 data class MessageResponse(

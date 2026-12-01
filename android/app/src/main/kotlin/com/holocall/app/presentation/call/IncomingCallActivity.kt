@@ -40,6 +40,10 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class IncomingCallActivity : ComponentActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.holocall.common.util.LanguageManager.wrap(newBase))
+    }
+
     @Inject lateinit var apiClient: HolocallApiClient
 
     companion object {
@@ -69,6 +73,9 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Messenger-style incoming ringtone + vibration
+        com.holocall.app.util.CallTonePlayer.playIncoming(this)
 
         // Allow showing over lock screen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -112,7 +119,7 @@ class IncomingCallActivity : ComponentActivity() {
                     callData = callData,
                     onAccept = { handleAccept() },
                     onDecline = { handleDecline() },
-                    onMuteRingtone = { /* Mute ringtone */ },
+                    onMuteRingtone = { com.holocall.app.util.CallTonePlayer.muteRingtone() },
                 )
             }
         }
@@ -131,6 +138,7 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun handleAccept() {
+        com.holocall.app.util.CallTonePlayer.stopAll()
         val callId = intent.getStringExtra(EXTRA_CALL_ID) ?: return
         val callerId = intent.getStringExtra(EXTRA_CALLER_ID) ?: return
         val callerName = intent.getStringExtra(EXTRA_CALLER_NAME) ?: "Unknown"
@@ -151,6 +159,7 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun handleDecline() {
+        com.holocall.app.util.CallTonePlayer.stopAll()
         val callId = intent.getStringExtra(EXTRA_CALL_ID)
         if (callId != null) {
             lifecycleScope.launch {
@@ -159,5 +168,10 @@ class IncomingCallActivity : ComponentActivity() {
             }
         }
         finish()
+    }
+
+    override fun onDestroy() {
+        com.holocall.app.util.CallTonePlayer.stopAll()
+        super.onDestroy()
     }
 }

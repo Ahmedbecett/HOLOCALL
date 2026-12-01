@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_title">Benvenuto su HOLOCALL</string>
+    <string name="welcome_subtitle">Connettiti con umani digitali in 3D</string>
+    <string name="create_account">Crea account</string>
+    <string name="login">Accedi</string>
+    <string name="email">Email</string>
+    <string name="password">Password</string>
+    <string name="username">Nome utente</string>
+    <string name="home">Home</string>
+    <string name="contacts">Contatti</string>
+    <string name="calls">Chiamate</string>
+    <string name="messages">Messaggi</string>
+    <string name="profile">Profilo</string>
+    <string name="settings">Impostazioni</string>
+    <string name="incoming_call">Chiamata in arrivo</string>
+    <string name="call_ended">Chiamata terminata</string>
+    <string name="answer">Rispondi</string>
+    <string name="decline">Rifiuta</string>
+    <string name="mute">Muta</string>
+    <string name="unmute">Riattiva microfono</string>
+    <string name="end_call">Termina chiamata</string>
+    <string name="add_friend">Aggiungi amico</string>
+    <string name="accept">Accetta</string>
+    <string name="reject">Rifiuta</string>
+    <string name="block">Blocca</string>
+    <string name="type_message">Scrivi un messaggio…</string>
+    <string name="send">Invia</string>
+    <string name="voice_message">Messaggio vocale</string>
+    <string name="edit_profile">Modifica profilo</string>
+</resources>
