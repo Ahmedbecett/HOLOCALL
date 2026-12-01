@@ -156,7 +156,7 @@ export class OpsController {
   async applyAdditive(@Req() req: any) {
     await this.verifyGitHubActionsOidc(req);
 
-    const ADDITIVE_VERSION = 'additive-3-password-reset';
+    const ADDITIVE_VERSION = 'additive-4-moments-presence';
     const STATEMENTS: string[] = [
       // Voice-note / avatar storage (DB-backed, bytea).
       `CREATE TABLE IF NOT EXISTS "media" (
@@ -185,6 +185,47 @@ export class OpsController {
       `CREATE INDEX IF NOT EXISTS "password_reset_codes_user_id_idx" ON "password_reset_codes"("user_id")`,
       // Marker so repeated CI runs can short-circuit cheaply.
       `CREATE TABLE IF NOT EXISTS "_holocall_schema_version" ("version" TEXT NOT NULL, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      // ==== additive-4: presence heartbeat + HOLO MOMENTS (v1.6.0) ====
+      // Prisma client (post-schema-update) SELECTs users.last_seen_at on
+      // every user row — without this column login/register/me all 500.
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "last_seen_at" TIMESTAMPTZ`,
+      `CREATE TABLE IF NOT EXISTS "moments" (
+          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+          "user_id" UUID NOT NULL,
+          "kind" TEXT NOT NULL DEFAULT 'TEXT',
+          "text" TEXT,
+          "media_id" UUID,
+          "audience" TEXT NOT NULL DEFAULT 'FRIENDS',
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          "expires_at" TIMESTAMPTZ NOT NULL,
+          CONSTRAINT "moments_pkey" PRIMARY KEY ("id")
+        )`,
+      `CREATE INDEX IF NOT EXISTS "moments_user_id_idx" ON "moments"("user_id")`,
+      `CREATE INDEX IF NOT EXISTS "moments_expires_at_idx" ON "moments"("expires_at")`,
+      `CREATE TABLE IF NOT EXISTS "moment_views" (
+          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+          "moment_id" UUID NOT NULL,
+          "viewer_id" UUID NOT NULL,
+          "viewed_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          CONSTRAINT "moment_views_pkey" PRIMARY KEY ("id")
+        )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "moment_views_moment_id_viewer_id_key" ON "moment_views"("moment_id", "viewer_id")`,
+      `CREATE INDEX IF NOT EXISTS "moment_views_viewer_id_idx" ON "moment_views"("viewer_id")`,
+      `DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'moments_user_id_fkey') THEN
+            ALTER TABLE "moments" ADD CONSTRAINT "moments_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;
+          END IF;
+        END $$`,
+      `DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'moment_views_moment_id_fkey') THEN
+            ALTER TABLE "moment_views" ADD CONSTRAINT "moment_views_moment_id_fkey" FOREIGN KEY ("moment_id") REFERENCES "moments"("id") ON DELETE CASCADE;
+          END IF;
+        END $$`,
+      `DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'moment_views_viewer_id_fkey') THEN
+            ALTER TABLE "moment_views" ADD CONSTRAINT "moment_views_viewer_id_fkey" FOREIGN KEY ("viewer_id") REFERENCES "users"("id") ON DELETE CASCADE;
+          END IF;
+        END $$`,
     ];
 
     // Cheap short-circuit (but statements remain idempotent so it's safe to
