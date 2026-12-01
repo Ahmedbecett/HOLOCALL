@@ -56,7 +56,7 @@ class ProfileViewModel @Inject constructor(
                         }
                         // REAL friends count (accepted contacts) — no fake data.
                         val friends = safeApiCall { apiClient.getContacts() }
-                        val count = (friends as? Result.Success)?.data?.body()?.size ?: 0
+                        val count = (friends as? Result.Success)?.data?.body()?.items?.size ?: 0
                         _profileState.value = ProfileState.Success(
                             ProfileData(
                                 userId = user.id,
