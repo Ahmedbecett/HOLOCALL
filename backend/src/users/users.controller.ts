@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Body, Param, Delete, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Patch, Body, Param, Delete, HttpCode, HttpStatus, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -28,6 +28,19 @@ export class UsersController {
   @ApiOperation({ summary: 'Delete account (soft delete)' })
   async deleteAccount(@CurrentUser('id') userId: string) {
     return this.usersService.deleteAccount(userId);
+  }
+
+  @Get('search')
+  @ApiOperation({
+    summary: 'Search all active users by username or display name (add-friend flow)',
+    description:
+      'Partial, case-insensitive match. Excludes self and blocked users. Each result carries the friendship status toward the caller.',
+  })
+  async search(
+    @CurrentUser('id') userId: string,
+    @Query('q') query: string,
+  ) {
+    return this.usersService.searchUsersWithStatus(query, userId);
   }
 
   @Get(':id/avatar')
