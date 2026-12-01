@@ -66,7 +66,17 @@ jobs:
       # No *.spec.ts files exist yet — jest would exit 1 with "No tests
       # found". passWithNoTests keeps CI green until real tests land.
       - run: npx jest --passWithNoTests
-      - run: npm run build
+      - name: npm build (diagnosable)
+        run: |
+          npm run build > /tmp/build.log 2>&1 || {
+            grep -E "error TS" /tmp/build.log | head -30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            tail -20 /tmp/build.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
 
   # Android Build (compiles the whole app + uploads the APK for inspection)
   android-build:
