@@ -19,6 +19,7 @@ import { HealthModule } from './health/health.module';
 import { SignalingModule } from './signaling/signaling.module';
 import { IceModule } from './ice/ice.module';
 import { OpsModule } from './ops/ops.module';
+import { MediaModule } from './media/media.module';
 import { validationSchema } from './config/validation.schema';
 
 @Module({
@@ -76,6 +77,7 @@ import { validationSchema } from './config/validation.schema';
     SignalingModule,
     IceModule,
     OpsModule,
+    MediaModule,
   ],
 })
 export class AppModule {}

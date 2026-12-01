@@ -63,6 +63,7 @@ enum MessageType {
   IMAGE
   FILE
   AUDIO
+  LOCATION
   SYSTEM
 }
 
@@ -177,6 +178,8 @@ model User {
   callSessions      CallSession[]
   adminActions      AdminAuditLog[] @relation("Performer")
   adminTargets      AdminAuditLog[] @relation("Target")
+
+  media           Media[]
 
   @@index([username])
   @@index([email])
@@ -380,6 +383,21 @@ model Message {
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
+}
+
+model Media {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  kind      String
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@map("media")
 }
 
 // ============================================

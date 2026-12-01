@@ -143,6 +143,87 @@ export class OpsController {
   }
 
   /**
+   * Additive, idempotent schema evolution for an ALREADY-populated database.
+   *
+   * Unlike schema/apply (empty-DB only), this endpoint executes a FIXED,
+   * code-embedded list of idempotent statements — no SQL comes from the
+   * request body. Each statement is safe to run repeatedly (IF NOT EXISTS /
+   * IF NOT EXISTS value). Still OIDC-guarded to this repo's main branch.
+   */
+  @Post('additive')
+  @Public()
+  @ApiOperation({ summary: 'Run embedded idempotent additive DDL (GitHub Actions OIDC only)' })
+  async applyAdditive(@Req() req: any) {
+    await this.verifyGitHubActionsOidc(req);
+
+    const ADDITIVE_VERSION = 'additive-2-media-location';
+    const STATEMENTS: string[] = [
+      // Voice-note / avatar storage (DB-backed, bytea).
+      `CREATE TABLE IF NOT EXISTS "media" (
+          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+          "owner_id" UUID NOT NULL,
+          "kind" TEXT NOT NULL,
+          "mime" TEXT NOT NULL,
+          "size" INTEGER NOT NULL,
+          "data" BYTEA NOT NULL,
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          CONSTRAINT "media_pkey" PRIMARY KEY ("id")
+        )`,
+      `CREATE INDEX IF NOT EXISTS "media_owner_id_idx" ON "media"("owner_id")`,
+      // Location sharing message type.
+      `ALTER TYPE "MessageType" ADD VALUE IF NOT EXISTS 'LOCATION'`,
+      // Marker so repeated CI runs can short-circuit cheaply.
+      `CREATE TABLE IF NOT EXISTS "_holocall_schema_version" ("version" TEXT NOT NULL, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ];
+
+    // Cheap short-circuit (but statements remain idempotent so it's safe to
+    // run them even if the marker write was lost).
+    const applied = await this.prisma.$queryRawUnsafe<Array<{ version: string }>>(
+      'SELECT version FROM "_holocall_schema_version" WHERE version = $1',
+      ADDITIVE_VERSION,
+    ).catch(() => [] as Array<{ version: string }>);
+    if (Array.isArray(applied) && applied.length > 0) {
+      return { applied: false, reason: `${ADDITIVE_VERSION} already present`, statementsTotal: STATEMENTS.length };
+    }
+
+    let ok = 0;
+    let skipped = 0;
+    const errors: Array<{ stmt: string; error: string }> = [];
+    for (const stmt of STATEMENTS) {
+      try {
+        await this.prisma.$executeRawUnsafe(stmt);
+        ok += 1;
+      } catch (e: any) {
+        const msg = String(e?.message || e);
+        if (/already exists/i.test(msg)) {
+          skipped += 1;
+          continue;
+        }
+        errors.push({ stmt: stmt.slice(0, 80), error: msg.slice(0, 200) });
+      }
+    }
+
+    if (errors.length === 0) {
+      await this.prisma
+        .$executeRawUnsafe(
+          'INSERT INTO "_holocall_schema_version" ("version") VALUES ($1)',
+          ADDITIVE_VERSION,
+        )
+        .catch(() => undefined);
+    }
+
+    return {
+      applied: errors.length === 0,
+      version: ADDITIVE_VERSION,
+      statementsTotal: STATEMENTS.length,
+      ok,
+      skippedAlreadyExists: skipped,
+      errors,
+      publicTables: await this.publicTables(),
+    };
+  }
+
+  /**
    * Verifies a GitHub Actions OIDC JWT against GitHub's public JWKS:
    * signature (RS256), issuer, audience, repository and ref claims.
    * No shared secret — trust is anchored to GitHub's published keys.

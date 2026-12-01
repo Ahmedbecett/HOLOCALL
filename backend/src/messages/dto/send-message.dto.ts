@@ -2,9 +2,9 @@ import { IsString, IsOptional, IsEnum, IsObject } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class SendMessageDto {
-  @ApiProperty({ enum: ['TEXT', 'IMAGE', 'FILE', 'AUDIO', 'SYSTEM'] })
-  @IsEnum(['TEXT', 'IMAGE', 'FILE', 'AUDIO', 'SYSTEM'])
-  messageType: 'TEXT' | 'IMAGE' | 'FILE' | 'AUDIO' | 'SYSTEM';
+  @ApiProperty({ enum: ['TEXT', 'IMAGE', 'FILE', 'AUDIO', 'LOCATION', 'SYSTEM'] })
+  @IsEnum(['TEXT', 'IMAGE', 'FILE', 'AUDIO', 'LOCATION', 'SYSTEM'])
+  messageType: 'TEXT' | 'IMAGE' | 'FILE' | 'AUDIO' | 'LOCATION' | 'SYSTEM';
 
   @ApiPropertyOptional({ description: 'Text content of the message' })
   @IsString()
