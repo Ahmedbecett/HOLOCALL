@@ -210,3 +210,5 @@ Results are surfaced as GitHub check annotations. This workflow exists because
 v1.3.0 shipped with login silently broken (app pointed at the retired Render
 REST host) and the Vercel Nest function hung on a guarded Prisma connect —
 neither visible until live probes ran.
+
+> Probe deployment note: re-run marker 034758
