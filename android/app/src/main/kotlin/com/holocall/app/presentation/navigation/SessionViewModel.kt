@@ -22,6 +22,14 @@ class SessionViewModel @Inject constructor(
     /** Fired when the refresh chain decides the session is truly dead. */
     val sessionExpired: SharedFlow<Unit> = sessionManager.sessionExpired
 
+    /**
+     * True when tokens exist on this device → the splash skips straight to
+     * Home (auto-login). Expired access tokens self-heal via the refresh
+     * chain; a dead session is cleared by the authenticator and lands on
+     * Welcome with the expiry notice.
+     */
+    suspend fun hasSession(): Boolean = tokenManager.getAccessToken() != null
+
     /** Explicit user logout: wipes tokens + cached profile. */
     suspend fun logout() {
         tokenManager.clearTokens()

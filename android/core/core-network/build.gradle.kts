@@ -11,13 +11,16 @@ android {
 
         defaultConfig {
             minSdk = 24
-            buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
+            // REST API lives on Vercel (serverless Nest + Neon). Render serves
+            // ONLY the WebRTC signaling socket — pointing Retrofit at Render
+            // made every auth request hang/fail on a sleeping service.
+            buildConfigField("String", "API_BASE_URL", "\"https://holocall-backend.vercel.app/api/v1/\"")
             buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
         }
 
         buildTypes {
             debug {
-                buildConfigField("String", "API_BASE_URL", "\"https://holocall-0968.onrender.com/api/v1/\"")
+                buildConfigField("String", "API_BASE_URL", "\"https://holocall-backend.vercel.app/api/v1/\"")
                 buildConfigField("String", "WS_SIGNALING_URL", "\"https://holocall-0968.onrender.com\"")
             }
         }

@@ -76,8 +76,9 @@ fun HolocallNavHost(
                     }
                 },
                 checkSession = {
-                    // TODO: Check saved session via TokenManager
-                    false
+                    // Real session check: tokens on the device → Home.
+                    // (Was hard-coded `false`, killing auto-login forever.)
+                    sessionViewModel.hasSession()
                 },
             )
         }

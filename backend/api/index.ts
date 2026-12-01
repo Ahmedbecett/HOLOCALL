@@ -118,7 +118,34 @@ async function createHandler(): Promise<any> {
 export default async function handler(req: any, res: any) {
   try {
     if (!cachedHandler) {
-      cachedHandler = await createHandler();
+      // WATCHDOG: cold start (Nest context + Prisma connect) must NEVER hang
+      // a request silently. Race boot against 12s; on timeout answer an
+      // honest 503 diagnostic WITHOUT caching — boot keeps running in the
+      // background and the next invocation uses it once ready (e.g. a
+      // suspended Neon compute that woke up mid-flight).
+      const BOOT_GUARD_MS = 12_000;
+      const bootPromise = createHandler();
+      const winner = await Promise.race([
+        bootPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), BOOT_GUARD_MS)),
+      ]);
+      if (winner) {
+        return await winner(req, res);
+      }
+      // Boot still pending — do NOT cache, keep waiting in background.
+      void bootPromise.then((h) => {
+        cachedHandler = h;
+      });
+      res.statusCode = 503;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          boot: 'slow',
+          stage: 'nest-context (>12s)',
+          hint: 'Cold start exceeded the watchdog — usually a hung database connect. The function keeps booting; retry in a few seconds.',
+        }),
+      );
+      return;
     }
     return await cachedHandler(req, res);
   } catch (error: any) {

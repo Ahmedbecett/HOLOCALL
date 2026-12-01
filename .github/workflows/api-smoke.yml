@@ -1,0 +1,85 @@
+name: api-smoke
+
+# Live, READ-ONLY probes of the production REST API on every PR.
+# Proves (or disproves) the exact chain the Android app uses:
+#   GET  /api/v1/health   -> DB + service liveness (SELECT 1, no writes)
+#   POST /api/v1/auth/login with RANDOM credentials -> must answer 401
+#       (proves validation + Prisma lookup + JWT pipeline alive; 401 path
+#        performs a lookup only — nothing is written to the database)
+#   GET  /api/v1/ice-servers without auth -> expect 401 (JWT guard alive)
+# Also probes the legacy Render host to document why pointing the app's
+# Retrofit there made login hang (sleeping free-tier service).
+#
+# Evidence policy: DNS resolution, curl's RAW error text and HTTP codes
+# are emitted as annotations (notice/warning/error) because job logs are
+# not always retrievable. A control probe against api.github.com
+# discriminates "runner egress broken" from "target host broken".
+on:
+  workflow_dispatch:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Production REST smoke (read-only)
+        run: |
+          set +e
+          VER="https://holocall-backend.vercel.app"
+          REN="https://holocall-0968.onrender.com"
+          OUT=/tmp/smoke_body.txt
+
+          dns_of () {
+            local h; h=$(printf '%s' "$1" | sed -E 's#https://([^/]+)/.*#\1#')
+            local ips; ips=$(getent hosts "$h" | awk '{print $1}' | head -2 | tr '\n' ' ')
+            if [ -z "$ips" ]; then
+              echo "::notice::DNS FAIL for $h"
+            else
+              echo "::notice::DNS $h -> $ips"
+            fi
+          }
+
+          probe () { # probe <label> <method> <url> [json-body] [extra-curl-args]
+            local label="$1" method="$2" url="$3" body="$4" extra="$5"
+            local code=000 attempt err
+            dns_of "$url"
+            for attempt in 1 2; do
+              err=""
+              if [ -n "$body" ]; then
+                err=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
+                  -H 'Content-Type: application/json' -d "$body" 2>&1 >/dev/null)
+                code=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
+                  -H 'Content-Type: application/json' -d "$body" 2>/dev/null)
+              else
+                err=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>&1 >/dev/null)
+                code=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>/dev/null)
+              fi
+              echo "attempt $attempt: HTTP $code ${err:+| curl: $err}"
+              if [ "$code" != "000" ]; then break; fi
+              sleep 5
+            done
+            echo "body: $(head -c 400 "$OUT" 2>/dev/null)"
+            if [ "$code" = "000" ]; then
+              echo "::error::$label — HTTP 000 ×2 | curl says: $err"
+            else
+              echo "::notice::$label — HTTP $code | body: $(head -c 300 "$OUT" 2>/dev/null)"
+            fi
+            echo "$code" >> /tmp/smoke_codes.txt
+          }
+
+          : > /tmp/smoke_codes.txt
+
+          echo "===== CONTROL (runner egress sanity) ====="
+          CTRL=$(curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>&1 >/dev/null; curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>/dev/null)
+          echo "::notice::CONTROL api.github.com -> HTTP ${CTRL##*$'\n'}"
+
+          echo "===== PRODUCTION PROBES ====="
+          probe "Ping bisection (pure node, zero deps)" GET  "$VER/api/ping"
+          probe "DPL URL health (bypass alias)"         GET  "https://holocall-backend-in3oxaucr-ahmed-d33b.vercel.app/api/v1/health"
+          probe "Vercel health browser-UA (bot filter)" GET  "$VER/api/v1/health" "" '-A "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"'
+          probe "Vercel login wrong-creds (expect 401)" POST "$VER/api/v1/auth/login" '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}'
+          probe "Vercel ICE guard (expect 401)"         GET  "$VER/api/v1/ice-servers"
+          probe "Legacy Render host (documents hang)"   GET  "$REN/api/v1/health"
+
+          echo "===== SUMMARY (health / login-401 / ice-guard / render) ====="
+          paste -d'=' <(printf '%s\n' "health" "login-401" "ice-guard" "render") /tmp/smoke_codes.txt
