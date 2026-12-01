@@ -218,12 +218,8 @@ jobs:
             # USER SEARCH: authed as auth$RUN_ID, search for the smoke$RUN_ID user
             SRCH=$(curl -sS -m 60 -o /tmp/srch.json -w "%{http_code}" \
               "$VER/api/v1/users/search?q=smoke$GITHUB_RUN_ID" -H "Authorization: Bearer $TOK")
-            SFOUND=$(python3 -c "
-import json
-try:
-    d=json.load(open('/tmp/srch.json'))
-    print(1 if any(u.get('username','').startswith('smoke$GITHUB_RUN_ID') for u in (d if isinstance(d,list) else [])) else 0)
-except Exception: print(0)")
+            SRCHU=smoke$GITHUB_RUN_ID
+            SFOUND=$(SRCHU="$SRCHU" python3 -c 'import json,os; d=json.load(open("/tmp/srch.json")) if os.path.exists("/tmp/srch.json") else []; u=os.environ.get("SRCHU",""); print(1 if any(isinstance(x,dict) and str(x.get("username",""))==u for x in (d if isinstance(d,list) else [])) else 0)')
             echo "user search: HTTP $SRCH found=$SFOUND"
 
             # PASSWORD RECOVERY step 1 (code delivery: email or push)
