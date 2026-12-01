@@ -43,8 +43,18 @@ jobs:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
-      # GitHub's npm mirror has been failing instantly today — go direct.
-      - run: npm ci --registry=https://registry.npmjs.org/ --no-audit --no-fund
+      # GitHub's npm mirror has been failing instantly today — go direct,
+      # and on failure surface the tail into the job summary (blob logs are
+      # not readable from this environment).
+      - name: npm ci (diagnosable)
+        run: |
+          npm ci --registry=https://registry.npmjs.org/ --no-audit --no-fund > /tmp/npmci.log 2>&1 || {
+            echo "### npm ci failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -60 /tmp/npmci.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
       - run: npx prisma generate
       # The repository intentionally has no migrations directory (see
       # backend/RENDER_DEPLOY.md "Database safety gate"). For the throwaway
