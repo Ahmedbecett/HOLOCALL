@@ -1,6 +1,7 @@
 package com.holocall.messages.presentation
 
 import kotlinx.coroutines.flow.StateFlow
+import javax.inject.Inject
 
 /**
  * Typing-indicator bridge for a chat screen. Implemented over the
