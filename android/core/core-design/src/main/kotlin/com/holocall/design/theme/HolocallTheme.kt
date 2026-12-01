@@ -97,15 +97,15 @@ private val LightColorScheme = lightColorScheme(
 
 /**
  * HOLOCALL Theme composable.
- * Follows the DEVICE theme by default (light during the day / dark at night
- * per system setting). The app no longer forces dark mode.
+ * DARK-ONLY per the HOLOCALL design spec (the light variant had unreadable
+ * white-on-white text on phones set to light mode — user-verified bug).
  */
 @Composable
 fun HolocallTheme(
-    useDarkTheme: Boolean = isSystemInDarkTheme(),
+    useDarkTheme: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (useDarkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = if (useDarkTheme) DarkColorScheme else DarkColorScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -119,11 +119,11 @@ fun HolocallTheme(
                     ctx = ctx.baseContext
                 }
                 val window = (ctx as? Activity)?.window ?: return@runCatching
-                window.statusBarColor = colorScheme.background.toArgb()
-                window.navigationBarColor = colorScheme.background.toArgb()
+                window.statusBarColor = HolocallColors.PrimaryBackground.toArgb()
+                window.navigationBarColor = HolocallColors.PrimaryBackground.toArgb()
                 WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !useDarkTheme
-                    isAppearanceLightNavigationBars = !useDarkTheme
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
                 }
             }
         }

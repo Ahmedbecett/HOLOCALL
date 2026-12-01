@@ -437,3 +437,32 @@ data class IceServerDto(
     @SerializedName("username") val username: String?,
     @SerializedName("credential") val credential: String?,
 )
+
+// ============================================
+// User search (add-friend flow)
+// ============================================
+
+data class UserSearchResult(
+    @SerializedName("id") val id: String,
+    @SerializedName("username") val username: String,
+    @SerializedName("displayName") val displayName: String?,
+    @SerializedName("profileImageKey") val profileImageKey: String?,
+    @SerializedName("avatarPreviewKey") val avatarPreviewKey: String?,
+    /** NONE | PENDING_SENT | PENDING_RECEIVED | FRIENDS */
+    @SerializedName("friendshipStatus") val friendshipStatus: String,
+)
+
+data class ForgotPasswordRequest(
+    @SerializedName("email") val email: String,
+)
+
+data class ForgotPasswordResponse(
+    @SerializedName("sent") val sent: Boolean,
+    @SerializedName("via") val via: String?,
+)
+
+data class ResetPasswordRequest(
+    @SerializedName("email") val email: String,
+    @SerializedName("code") val code: String,
+    @SerializedName("newPassword") val newPassword: String,
+)

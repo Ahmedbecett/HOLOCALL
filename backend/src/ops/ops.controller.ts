@@ -156,7 +156,7 @@ export class OpsController {
   async applyAdditive(@Req() req: any) {
     await this.verifyGitHubActionsOidc(req);
 
-    const ADDITIVE_VERSION = 'additive-2-media-location';
+    const ADDITIVE_VERSION = 'additive-3-password-reset';
     const STATEMENTS: string[] = [
       // Voice-note / avatar storage (DB-backed, bytea).
       `CREATE TABLE IF NOT EXISTS "media" (
@@ -172,6 +172,17 @@ export class OpsController {
       `CREATE INDEX IF NOT EXISTS "media_owner_id_idx" ON "media"("owner_id")`,
       // Location sharing message type.
       `ALTER TYPE "MessageType" ADD VALUE IF NOT EXISTS 'LOCATION'`,
+      // Password recovery codes (hashed, 15-min, single-use).
+      `CREATE TABLE IF NOT EXISTS "password_reset_codes" (
+          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+          "user_id" UUID NOT NULL,
+          "code_hash" TEXT NOT NULL,
+          "expires_at" TIMESTAMPTZ NOT NULL,
+          "used_at" TIMESTAMPTZ,
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          CONSTRAINT "password_reset_codes_pkey" PRIMARY KEY ("id")
+        )`,
+      `CREATE INDEX IF NOT EXISTS "password_reset_codes_user_id_idx" ON "password_reset_codes"("user_id")`,
       // Marker so repeated CI runs can short-circuit cheaply.
       `CREATE TABLE IF NOT EXISTS "_holocall_schema_version" ("version" TEXT NOT NULL, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())`,
     ];

@@ -43,6 +43,15 @@ interface HolocallApiClient {
     @GET("users/{id}")
     suspend fun getUserById(@Path("id") id: String): Response<UserResponse>
 
+    @GET("users/search")
+    suspend fun searchUsers(@Query("q") query: String): Response<List<UserSearchResult>>
+
+    @POST("auth/forgot-password")
+    suspend fun forgotPassword(@Body request: ForgotPasswordRequest): Response<ForgotPasswordResponse>
+
+    @POST("auth/reset-password")
+    suspend fun resetPassword(@Body request: ResetPasswordRequest): Response<Map<String, Any>>
+
     @GET("users/{id}/avatar")
     suspend fun getPeerAvatar(@Path("id") id: String): Response<PeerAvatarResponse>
 

@@ -31,9 +31,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.holocall.design.theme.HolocallColors
 
-@androidx.compose.runtime.Composable
-private fun lightDark(light: androidx.compose.ui.graphics.Color, dark: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color =
-    if (androidx.compose.foundation.isSystemInDarkTheme()) dark else light
+// HOLOCALL is dark-only by design; the "light" argument is kept for call sites
+// readability and always maps to the dark variant.
+private fun lightDark(@Suppress("UNUSED_PARAMETER") light: androidx.compose.ui.graphics.Color, dark: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color = dark
 
 /**
  * Chat detail screen — HOLOCALL messaging: text, voice notes (tap mic to record, tap ✓ to send),
@@ -252,13 +252,8 @@ private fun MessageBubble(
     onPlayPause: () -> Unit,
     onOpenLocation: (Double, Double) -> Unit,
 ) {
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val bubbleColor = when {
-        message.mine -> HolocallColors.PrimaryBlue
-        dark -> HolocallColors.SurfaceCard
-        else -> HolocallColors.LightBubble
-    }
-    val contentColor = if (message.mine || dark) HolocallColors.TextPrimary else HolocallColors.TextOnLight
+    val bubbleColor = if (message.mine) HolocallColors.PrimaryBlue else HolocallColors.SurfaceCard
+    val contentColor = HolocallColors.TextPrimary
 
     Row(
         modifier = Modifier.fillMaxWidth(),

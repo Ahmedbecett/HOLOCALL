@@ -122,13 +122,7 @@ fun HolocallNavHost(
                     navController.navigate(AuthRoutes.Register.route)
                 },
                 onForgotPassword = {
-                    // Honest placeholder until email delivery is configured:
-                    // password reset requires an email provider on the server.
-                    android.widget.Toast.makeText(
-                        navController.context,
-                        "Password recovery by email is coming in the next update",
-                        android.widget.Toast.LENGTH_LONG,
-                    ).show()
+                    navController.navigate(AuthRoutes.ForgotPassword.route)
                 },
             )
         }
@@ -200,7 +194,7 @@ fun HolocallNavHost(
                     navController.navigate(MainRoutes.Messages.route)
                 },
                 onAddFriend = {
-                    // TODO: Navigate to search
+                    navController.navigate(MainRoutes.AddFriend.route)
                 },
                 onFriendRequestClick = {
                     // TODO: Show friend requests
@@ -313,6 +307,24 @@ fun HolocallNavHost(
                     navController.navigate(AuthRoutes.Welcome.route) {
                         popUpTo(MainRoutes.Home.route) { inclusive = true }
                     }
+                },
+            )
+        }
+
+        // Add Friend: search ALL users + send requests
+        composable(MainRoutes.AddFriend.route) {
+            com.holocall.contacts.presentation.AddFriendScreen(
+                onBack = { navController.popBackStack() },
+                viewModel = hiltViewModel(),
+            )
+        }
+
+        // Forgot / reset password (code by email or app push)
+        composable(AuthRoutes.ForgotPassword.route) {
+            com.holocall.auth.presentation.forgot.ForgotPasswordScreen(
+                onBack = { navController.popBackStack() },
+                onDone = {
+                    navController.popBackStack(AuthRoutes.Login.route, inclusive = false)
                 },
             )
         }

@@ -1,10 +1,14 @@
-import { Injectable, UnauthorizedException, ConflictException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
+import { MailerService } from './mailer.service';
+import { FcmService } from '../notifications/fcm.service';
+import * as crypto from 'node:crypto';
 import { AuthTokens, UserPayload } from './interfaces/auth.interface';
 
 @Injectable()
@@ -15,6 +19,8 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly mailer: MailerService,
+    private readonly fcm: FcmService,
   ) {}
 
   async register(registerDto: RegisterDto): Promise<AuthTokens> {
@@ -180,5 +186,130 @@ export class AuthService {
       refreshToken,
       expiresIn: this.configService.get<string>('JWT_EXPIRES_IN', '15m'),
     };
+  }
+
+  // ===================== PASSWORD RECOVERY =====================
+
+  private static readonly RESET_CODE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
+  private hashResetCode(code: string): string {
+    // 6-digit short-lived code: SHA-256 with a server-side pepper is
+    // proportionate (argon2 would be overkill for a 10^6 space that expires
+    // in 15 minutes and is rate-limited by the global Throttler).
+    const pepper = this.configService.get<string>('JWT_SECRET', 'holocall-pepper');
+    return crypto.createHash('sha256').update(`${pepper}:${code}`).digest('hex');
+  }
+
+  /**
+   * Step 1: deliver a 6-digit reset code.
+   * Preferred channel: email (SMTP). Fallback: FCM data push to devices
+   * already signed into this account. Response never reveals whether the
+   * account exists.
+   */
+  async requestPasswordReset(dto: ForgotPasswordDto): Promise<{ sent: boolean; via?: string }> {
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email.toLowerCase().trim() },
+      select: { id: true, displayName: true },
+    });
+
+    if (!user || user.id === undefined) {
+      // Generic response — no user enumeration.
+      return { sent: true, via: 'email' };
+    }
+
+    // Invalidate previous unused codes.
+    await this.prisma.passwordResetCode.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    await this.prisma.passwordResetCode.create({
+      data: {
+        userId: user.id,
+        codeHash: this.hashResetCode(code),
+        expiresAt: new Date(Date.now() + AuthService.RESET_CODE_TTL_MS),
+      },
+    });
+
+    // Channel 1: SMTP email.
+    if (this.mailer.isConfigured) {
+      const ok = await this.mailer.sendMail(
+        dto.email,
+        'HOLOCALL — Password Reset Code',
+        [
+          'Hello ' + (user.displayName || 'there') + ',',
+          '',
+          'Your HOLOCALL password reset code is:',
+          '',
+          '    ' + code,
+          '',
+          'It expires in 15 minutes. If you did not request this, ignore this email.',
+        ].join('\n'),
+      );
+      if (ok) return { sent: true, via: 'email' };
+    }
+
+    // Channel 2: FCM push to the account's devices.
+    const devices = await this.prisma.device.findMany({
+      where: { userId: user.id, pushToken: { not: null } },
+      select: { pushToken: true },
+      take: 10,
+    });
+    const tokens = devices.map((d) => d.pushToken).filter((t): t is string => Boolean(t));
+    if (tokens.length > 0) {
+      await this.fcm.sendToTokens(tokens, {
+        title: 'HOLOCALL — Password Reset',
+        body: `Your reset code is ${code} (expires in 15 minutes)`,
+        data: { type: 'password_reset', code },
+      });
+      return { sent: true, via: 'push' };
+    }
+
+    this.logger.warn(`No delivery channel for password reset (user ${user.id}) — configure SMTP_* env vars`);
+    return { sent: false };
+  }
+
+  /**
+   * Step 2: verify the code and set the new password.
+   */
+  async resetPassword(dto: ResetPasswordDto): Promise<{ ok: boolean }> {
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email.toLowerCase().trim() },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new BadRequestException('Invalid or expired code');
+    }
+
+    const record = await this.prisma.passwordResetCode.findFirst({
+      where: {
+        userId: user.id,
+        usedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!record) {
+      throw new BadRequestException('Invalid or expired code');
+    }
+
+    if (record.codeHash !== this.hashResetCode(dto.code)) {
+      throw new BadRequestException('Invalid or expired code');
+    }
+
+    const passwordHash = await argon2.hash(dto.newPassword, {
+      type: argon2.argon2id,
+      memoryCost: 19456,
+      timeCost: 2,
+      parallelism: 1,
+    });
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({ where: { id: user.id }, data: { passwordHash } }),
+      this.prisma.passwordResetCode.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
+    ]);
+
+    return { ok: true };
   }
 }

@@ -132,6 +132,80 @@ export class UsersService {
   }
 
   /**
+   * Search users for the add-friend flow, annotated with the caller's
+   * relationship to each result so the UI can show Add / Pending / Friends.
+   * Blocked users (either direction) are filtered out entirely.
+   */
+  async searchUsersWithStatus(query: string, meId: string, limit: number = 20) {
+    const q = (query || '').trim();
+    if (q.length < 2) {
+      return [];
+    }
+
+    const users = await this.searchUsers(q.slice(0, 30), meId, limit);
+    if (users.length === 0) {
+      return [];
+    }
+
+    // Blocked (either direction) → hidden from search results.
+    const blocks = await this.prisma.block.findMany({
+      where: {
+        OR: [
+          { blockerId: meId },
+          { blockedUserId: meId },
+        ],
+      },
+      select: { blockerId: true, blockedUserId: true },
+    });
+    const blockedIds = new Set<string>();
+    for (const b of blocks) {
+      if (b.blockerId === meId) blockedIds.add(b.blockedUserId);
+      else blockedIds.add(b.blockerId);
+    }
+
+    const ids = users.map((u) => u.id).filter((id) => !blockedIds.has(id));
+
+    // Friendships between me and any result.
+    const friendships = ids.length
+      ? await this.prisma.friendship.findMany({
+          where: {
+            OR: [
+              { requesterId: meId, receiverId: { in: ids } },
+              { receiverId: meId, requesterId: { in: ids } },
+            ],
+          },
+          select: {
+            requesterId: true,
+            receiverId: true,
+            status: true,
+          },
+        })
+      : [];
+
+    const statusFor = (otherId: string): string => {
+      const f = friendships.find(
+        (x) =>
+          (x.requesterId === meId && x.receiverId === otherId) ||
+          (x.receiverId === meId && x.requesterId === otherId),
+      );
+      if (!f) return 'NONE';
+      if (f.status === 'ACCEPTED') return 'FRIENDS';
+      return f.requesterId === meId ? 'PENDING_SENT' : 'PENDING_RECEIVED';
+    };
+
+    return users
+      .filter((u) => !blockedIds.has(u.id))
+      .map((u) => ({
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        profileImageKey: u.profile?.profileImageKey ?? null,
+        avatarPreviewKey: u.avatar?.previewStorageKey ?? null,
+        friendshipStatus: statusFor(u.id),
+      }));
+  }
+
+  /**
    * Peer avatar for call screens (voice calls rendering the 3D character).
    * Friend-only: returns the peer's display name, AI-provenance flag,
    * processing status, customization (clothing/pose/background) and a
