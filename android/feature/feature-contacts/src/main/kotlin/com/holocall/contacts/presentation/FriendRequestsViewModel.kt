@@ -98,11 +98,10 @@ class FriendRequestsViewModel @Inject constructor(
     private fun respond(request: FriendRequestRow, accept: Boolean) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busyIds = _state.value.busyIds + request.id)
-            val call = {
+            when (val result = safeApiCall {
                 if (accept) apiClient.acceptFriendRequest(request.id)
                 else apiClient.rejectFriendRequest(request.id)
-            }
-            when (val result = safeApiCall { call() }) {
+            }) {
                 is Result.Success -> {
                     if (result.data.isSuccessful) {
                         _state.value = _state.value.copy(
