@@ -569,7 +569,9 @@ model MomentView {
   viewedAt DateTime @default(now()) @map("viewed_at")
 
   moment Moment @relation(fields: [momentId], references: [id], onDelete: Cascade)
+  viewer User   @relation(fields: [viewerId], references: [id], onDelete: Cascade)
 
+  @@index([viewerId])
   @@unique([momentId, viewerId])
   @@map("moment_views")
 }
