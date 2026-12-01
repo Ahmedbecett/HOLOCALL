@@ -160,6 +160,18 @@ jobs:
           probe "Vercel health AGAIN (warm lambda?)"      GET  "$VER/api/v1/health"
           probe "Vercel login wrong-creds (expect 401)"   POST "$VER/api/v1/auth/login" '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}'
           probe "Vercel ICE guard (expect 401)"           GET  "$VER/api/v1/ice-servers"
+
+          # ==== USER FLOW E2E: signup -> login (exactly what the app does) ====
+          UNIQ="smoke$GITHUB_RUN_ID"
+          probe "USER FLOW register (expect 201)" POST "$VER/api/v1/auth/register" \
+            "{\"username\":\"${UNIQ:0:30}\",\"email\":\"${UNIQ}@test.holocall.dev\",\"password\":\"TestPass123\"}"
+          probe "USER FLOW login with the fresh creds (expect 200)" POST "$VER/api/v1/auth/login" \
+            "{\"email\":\"${UNIQ}@test.holocall.dev\",\"password\":\"TestPass123\"}"
+          LCODE=$(sed -n 's/.*USER FLOW login[^|]*| HTTP \([0-9]*\).*/\1/p' /tmp/smoke_results.txt | tail -1)
+          if [ "$LCODE" = "200" ] && grep -q "accessToken" /tmp/smoke_body.txt 2>/dev/null; then
+            echo "::notice::USER FLOW VERIFIED — register + login returned tokens (app login path works end-to-end)"
+          fi
+
           probe "Legacy Render host (documents hang)"     GET  "$REN/api/v1/health"
 
           echo "===== SUMMARY ====="
