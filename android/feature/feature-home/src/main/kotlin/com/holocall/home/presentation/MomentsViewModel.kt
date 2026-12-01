@@ -2,8 +2,8 @@ package com.holocall.home.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.holocall.core.common.network.Result
-import com.holocall.core.common.network.safeApiCall
+import com.holocall.common.util.Result
+import com.holocall.common.util.safeApiCall
 import com.holocall.network.data.local.TokenManager
 import com.holocall.network.data.model.CreateMomentRequest
 import com.holocall.network.data.model.MomentResponse
