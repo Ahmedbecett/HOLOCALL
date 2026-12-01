@@ -10,6 +10,7 @@ import { ContactsModule } from './contacts/contacts.module';
 import { AvatarsModule } from './avatars/avatars.module';
 import { CallsModule } from './calls/calls.module';
 import { MessagesModule } from './messages/messages.module';
+import { MomentsModule } from './moments/moments.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { DevicesModule } from './devices/devices.module';
 import { ReportsModule } from './reports/reports.module';
@@ -68,6 +69,7 @@ import { validationSchema } from './config/validation.schema';
     AvatarsModule,
     CallsModule,
     MessagesModule,
+    MomentsModule,
     NotificationsModule,
     DevicesModule,
     ReportsModule,

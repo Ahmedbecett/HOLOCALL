@@ -169,6 +169,9 @@ fun navigateToTab(
                 onNavigateToSettings = {
                     navController.navigate(MainRoutes.Settings.route)
                 },
+                onOpenMoments = {
+                    navController.navigate(MainRoutes.Moments.route)
+                },
                 onOpenConversation = { conversationId, peerId, peerName ->
                     navController.navigate(MainRoutes.Chat.create(conversationId, peerId, peerName))
                 },
@@ -219,6 +222,11 @@ fun navigateToTab(
                 },
                 onAddFriend = {
                     navController.navigate(MainRoutes.AddFriend.route)
+                },
+                onGroupCreated = { conversationId, groupName ->
+                    navController.navigate(
+                        MainRoutes.Chat.create(conversationId, "", groupName),
+                    )
                 },
                 onFriendRequestClick = {
                     navController.navigate(MainRoutes.FriendRequests.route)
@@ -375,6 +383,23 @@ fun navigateToTab(
         composable(MainRoutes.FriendRequests.route) {
             com.holocall.contacts.presentation.FriendRequestsScreen(
                 onBack = { navController.popBackStack() },
+                viewModel = hiltViewModel(),
+            )
+        }
+
+        // HOLO MOMENTS: 24h stories (me + accepted friends), all real data
+        composable(MainRoutes.Moments.route) {
+            com.holocall.home.presentation.MomentsScreen(
+                onBack = { navController.popBackStack() },
+                onReplyToUser = { userId, username ->
+                    // Reply = open (or create) the DIRECT conversation with them.
+                    val momentsReplyViewModel: HomeViewModel = hiltViewModel()
+                    momentsReplyViewModel.startConversationWith(userId) { conversationId ->
+                        navController.navigate(
+                            MainRoutes.Chat.create(conversationId, userId, username),
+                        )
+                    }
+                },
                 viewModel = hiltViewModel(),
             )
         }

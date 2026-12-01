@@ -37,6 +37,24 @@ class ContactsViewModel @Inject constructor(
         loadPendingCount()
     }
 
+    /** Messenger-style group chat with accepted friends (real backend group). */
+    fun createGroup(name: String, memberIds: List<String>, onCreated: (String) -> Unit) {
+        if (memberIds.isEmpty()) return
+        viewModelScope.launch {
+            when (val r = safeApiCall {
+                apiClient.createConversation(
+                    com.holocall.network.data.model.CreateConversationRequest(
+                        groupMemberIds = memberIds,
+                        groupName = name,
+                    ),
+                )
+            }) {
+                is Result.Success -> r.data.body()?.id?.let { onCreated(it) }
+                else -> {}
+            }
+        }
+    }
+
     fun loadPendingCount() {
         viewModelScope.launch {
             when (val r = safeApiCall { apiClient.getPendingRequests() }) {
@@ -64,7 +82,7 @@ class ContactsViewModel @Inject constructor(
                                 displayName = c.displayName,
                                 profileImageKey = c.profile?.profileImageKey,
                                 avatarPreviewKey = c.avatar?.previewStorageKey,
-                                isOnline = true, // TODO: Real status
+                                isOnline = c.isOnline,
                             )
                         }
                         _contactsState.value = ContactsState.Success(contacts)

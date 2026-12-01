@@ -180,6 +180,18 @@ export class GeminiService {
     return this.toProfile(parsed);
   }
 
+  /**
+   * Generic single-turn generation for HOLOCALL AI features (translate,
+   * summarize). Returns null when Gemini is unconfigured or unavailable —
+   * callers must degrade honestly, never fabricate output.
+   */
+  async generateText(prompt: string): Promise<string | null> {
+    if (!this.apiKey) {
+      return null;
+    }
+    return this.generate([{ text: prompt }]);
+  }
+
   // ------------------------------------------------------------------
   // internals
   // ------------------------------------------------------------------

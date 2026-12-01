@@ -157,6 +157,7 @@ model User {
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
   deletedAt      DateTime?     @map("deleted_at")
+  lastSeenAt     DateTime?     @map("last_seen_at")
 
   // Relations
   profile           Profile?
@@ -173,6 +174,8 @@ model User {
   beingBlocked      Block[]       @relation("Blocked")
   notifications     Notification[]
   subscriptions     Subscription[]
+  moments           Moment[]
+  momentViews       MomentView[]
   avatarJobs        AvatarJob[]
   conversations     ConversationMember[]
   callSessions      CallSession[]
@@ -539,4 +542,34 @@ model AdminAuditLog {
   @@index([action])
   @@index([createdAt])
   @@map("admin_audit_logs")
+}
+
+model Moment {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  kind      String   @default("TEXT")
+  text      String?
+  mediaId   String?  @map("media_id") @db.Uuid
+  audience  String   @default("FRIENDS")
+  createdAt DateTime @default(now()) @map("created_at")
+  expiresAt DateTime @map("expires_at")
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  views MomentView[]
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("moments")
+}
+
+model MomentView {
+  id       String   @id @default(uuid()) @db.Uuid
+  momentId String   @map("moment_id") @db.Uuid
+  viewerId String   @map("viewer_id") @db.Uuid
+  viewedAt DateTime @default(now()) @map("viewed_at")
+
+  moment Moment @relation(fields: [momentId], references: [id], onDelete: Cascade)
+
+  @@unique([momentId, viewerId])
+  @@map("moment_views")
 }

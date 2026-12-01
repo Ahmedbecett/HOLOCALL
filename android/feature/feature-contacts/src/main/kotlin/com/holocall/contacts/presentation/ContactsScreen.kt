@@ -24,6 +24,7 @@ import com.holocall.design.theme.HolocallColors
 fun ContactsScreen(
     selectedTab: String = com.holocall.design.components.NavTabs.CONTACTS,
     onNavigateTab: (String) -> Unit = {},
+    onGroupCreated: (conversationId: String, groupName: String) -> Unit = { _, _ -> },
     onStartCall: (contactId: String, callMode: String) -> Unit,
     onStartChat: (contactId: String) -> Unit,
     onAddFriend: () -> Unit,
@@ -34,6 +35,11 @@ fun ContactsScreen(
     val contactsState by viewModel?.contactsState?.collectAsState() ?: remember {
         mutableStateOf(ContactsState.Loading)
     }
+
+    // New-group dialog state (real friends multi-select)
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var groupName by remember { mutableStateOf("") }
+    val selectedMembers = remember { mutableStateListOf<String>() }
 
     var searchQuery by remember { mutableStateOf("") }
     // Call-mode chooser state (product spec: mode chosen per call).
@@ -49,6 +55,11 @@ fun ContactsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Contacts", color = HolocallColors.TextPrimary) },
+                actions = {
+                    IconButton(onClick = { showGroupDialog = true }) {
+                        Icon(Icons.Default.GroupAdd, "New group", tint = HolocallColors.PrimaryBlue)
+                    }
+                },
                 actions = {
                     IconButton(onClick = onFriendRequestClick) {
                         val pending by viewModel?.pendingRequests?.collectAsState() ?: remember { mutableStateOf(0) }
@@ -168,6 +179,80 @@ fun ContactsScreen(
     }
 
     // Call-mode chooser (product spec) — Standard / 3D Human / AR per call.
+    // New group (real backend GROUP conversation with accepted friends)
+    if (showGroupDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                showGroupDialog = false
+                selectedMembers.clear()
+                groupName = ""
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = groupName.trim().ifBlank { "Group" }
+                        val members = selectedMembers.toList()
+                        showGroupDialog = false
+                        selectedMembers.clear()
+                        groupName = ""
+                        viewModel?.createGroup(name, members) { convId ->
+                            onGroupCreated(convId, name)
+                        }
+                    },
+                    enabled = selectedMembers.isNotEmpty(),
+                ) { Text("Create", color = HolocallColors.PrimaryBlue) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showGroupDialog = false
+                    selectedMembers.clear()
+                }) { Text("Cancel", color = HolocallColors.TextSecondary) }
+            },
+            title = { Text("New group", color = HolocallColors.TextPrimary) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = groupName,
+                        onValueChange = { groupName = it },
+                        placeholder = { Text("Group name", color = HolocallColors.TextSecondary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val contacts = (contactsState as? ContactsState.Success)?.contacts ?: emptyList()
+                    contacts.forEach { c ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (selectedMembers.contains(c.id)) selectedMembers.remove(c.id)
+                                else selectedMembers.add(c.id)
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = selectedMembers.contains(c.id),
+                                onCheckedChange = {
+                                    if (it) selectedMembers.add(c.id) else selectedMembers.remove(c.id)
+                                },
+                            )
+                            Text(
+                                c.displayName ?: c.username,
+                                color = HolocallColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (c.isOnline) {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = HolocallColors.Success,
+                                    modifier = Modifier.size(8.dp),
+                                ) {}
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     pendingContactId?.let { contactId ->
         com.holocall.design.components.CallModeChooserDialog(
             onDismiss = { pendingContactId = null },

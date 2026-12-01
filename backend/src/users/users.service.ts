@@ -17,6 +17,12 @@ export class UsersService {
   ) {}
 
   async findById(userId: string) {
+    // Presence heartbeat: any authenticated "who am I" refresh marks the user online.
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { lastSeenAt: new Date() },
+    }).catch(() => undefined);
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {

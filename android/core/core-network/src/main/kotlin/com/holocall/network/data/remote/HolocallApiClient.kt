@@ -69,6 +69,26 @@ interface HolocallApiClient {
     // Contacts
     // ============================================
 
+    // ========================= HOLO MOMENTS =========================
+    @GET("moments")
+    suspend fun getMoments(): Response<List<MomentResponse>>
+
+    @POST("moments")
+    suspend fun createMoment(@Body body: CreateMomentRequest): Response<MomentResponse>
+
+    @POST("moments/{id}/view")
+    suspend fun viewMoment(@Path("id") id: String): Response<Map<String, Any>>
+
+    @DELETE("moments/{id}")
+    suspend fun deleteMoment(@Path("id") id: String): Response<Map<String, Any>>
+
+    // ========================= HOLOCALL AI =========================
+    @POST("ai/translate")
+    suspend fun aiTranslate(@Body body: AiTranslateRequest): Response<AiResultResponse>
+
+    @POST("ai/summarize")
+    suspend fun aiSummarize(@Body body: AiSummarizeRequest): Response<AiResultResponse>
+
     @GET("contacts")
     suspend fun getContacts(
         @Query("page") page: Int = 1,
@@ -160,6 +180,13 @@ interface HolocallApiClient {
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 50,
     ): Response<PaginatedResponse<MessageResponse>>
+
+    @POST("conversations/{conversationId}/messages/{messageId}/react")
+    suspend fun reactToMessage(
+        @Path("conversationId") conversationId: String,
+        @Path("messageId") messageId: String,
+        @Body body: ReactMessageRequest,
+    ): Response<Map<String, Any>>
 
     @POST("conversations/{id}/read-all")
     suspend fun markAllMessagesRead(@Path("id") id: String): Response<Map<String, Int>>

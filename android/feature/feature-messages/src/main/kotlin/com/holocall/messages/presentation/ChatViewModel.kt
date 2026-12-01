@@ -14,6 +14,9 @@ import androidx.lifecycle.viewModelScope
 import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
 import com.holocall.network.data.model.MessageResponse
+import com.holocall.network.data.model.AiSummarizeRequest
+import com.holocall.network.data.model.AiTranslateRequest
+import com.holocall.network.data.model.ReactMessageRequest
 import com.holocall.network.data.model.SendMessageRequest
 import com.holocall.network.data.model.MediaUploadResponse
 import com.holocall.network.data.remote.HolocallApiClient
@@ -46,6 +49,14 @@ data class ChatMessage(
     val longitude: Double?,
     val durationSec: Int?,
     val createdAt: String,
+    /** Sender display name (groups); null in 1:1 chats. */
+    val senderName: String? = null,
+    /** Quoted-message block (reply feature). */
+    val replyToId: String? = null,
+    val replyToPreview: String? = null,
+    val replyToSender: String? = null,
+    /** userId -> emoji, stored inside the message payload by the backend. */
+    val reactions: Map<String, String> = emptyMap(),
 )
 
 data class ChatState(
@@ -63,6 +74,22 @@ data class ChatState(
     val peerName: String = "",
     // Location permission granted?
     val hasLocationPermission: Boolean = false,
+    // ===== Messenger-grade chat features =====
+    val isGroup: Boolean = false,
+    /** Display title: group members' names or the peer name. */
+    val conversationTitle: String? = null,
+    /** Message currently being replied to (bar above the composer). */
+    val replyTo: ChatMessage? = null,
+    /** Typing indicator from the peer (WebSocket bridge). */
+    val peerTyping: Boolean = false,
+    /** HOLOCALL AI: result dialog text / loading. */
+    val aiLoading: Boolean = false,
+    val aiResult: String? = null,
+    /** Forward dialog: real conversations to forward into. */
+    val forwardTargets: List<Pair<String, String>> = emptyList(),
+    val showForwardDialog: Boolean = false,
+    /** Long-press action sheet target. */
+    val actionTarget: ChatMessage? = null,
 )
 
 /**
@@ -75,6 +102,7 @@ class ChatViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val apiClient: HolocallApiClient,
     tokenManager: com.holocall.network.data.local.TokenManager,
+    private val typingBridge: ChatTypingBridge,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatState())
@@ -90,6 +118,11 @@ class ChatViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             _authHeader.value = "Bearer " + (tokenManager.getAccessToken() ?: "")
+        }
+        viewModelScope.launch {
+            typingBridge.peerTyping.collect { typing ->
+                _state.value = _state.value.copy(peerTyping = typing)
+            }
         }
     }
 
@@ -107,6 +140,8 @@ class ChatViewModel @Inject constructor(
     fun start(conversationId: String, peerId: String) {
         this.conversationId = conversationId
         this.peerId = peerId
+        typingBridge.start(conversationId)
+        loadConversationMeta()
         _state.value = _state.value.copy(hasLocationPermission = hasLocationPermission())
         refreshMe()
         // Poll loop — stops when the ViewModel is cleared.
@@ -168,6 +203,10 @@ class ChatViewModel @Inject constructor(
             ?: (payload["lng"] as? Number)?.toDouble()
         val duration = (payload["durationSec"] as? Number)?.toInt()
             ?: (payload["duration"] as? Number)?.toInt()
+        val reply = payload["replyTo"] as? Map<*, *>
+        val reactions = (payload["reactions"] as? Map<*, *>)
+            ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> (v as? String)?.let { key to it } } }
+            ?.toMap() ?: emptyMap()
         return ChatMessage(
             id = id,
             senderId = senderId,
@@ -179,14 +218,165 @@ class ChatViewModel @Inject constructor(
             longitude = lng,
             durationSec = duration,
             createdAt = createdAt,
+            senderName = sender?.displayName ?: sender?.username,
+            replyToId = reply?.get("id") as? String,
+            replyToPreview = reply?.get("preview") as? String,
+            replyToSender = reply?.get("sender") as? String,
+            reactions = reactions,
         )
     }
 
     private fun MessageResponse.contentOrNull(): String? = null
 
+    /** Throttled "I'm typing" ping for the typing indicator. */
+    fun notifyTyping() {
+        typingBridge.notifyTyping()
+    }
+
+    fun setReplyTo(message: ChatMessage?) {
+        _state.value = _state.value.copy(replyTo = message)
+    }
+
+    fun setActionTarget(message: ChatMessage?) {
+        _state.value = _state.value.copy(actionTarget = message)
+    }
+
+    fun showForwardDialog(show: Boolean) {
+        if (show) loadForwardTargets()
+        _state.value = _state.value.copy(showForwardDialog = show)
+    }
+
+    private fun loadForwardTargets() {
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.getConversations() }) {
+                is Result.Success -> {
+                    val body = r.data.body() ?: emptyList()
+                    _state.value = _state.value.copy(
+                        forwardTargets = body.mapNotNull { c ->
+                            val name = c.otherUser?.displayName ?: c.otherUser?.username ?: "Chat"
+                            if (c.id != conversationId) c.id to name else null
+                        },
+                    )
+                }
+                else -> {}
+            }
+        }
+    }
+
+    /** Messenger forward: resend this message's content/media to another chat. */
+    fun forwardTo(message: ChatMessage, targetConversationId: String) {
+        viewModelScope.launch {
+            val req = when (message.type) {
+                "TEXT" -> SendMessageRequest(
+                    messageType = "TEXT",
+                    content = message.text,
+                    mediaStorageKey = null,
+                    metadata = if (message.text != null) mapOf("forwarded" to true) else null,
+                )
+                "LOCATION" -> SendMessageRequest(
+                    messageType = "LOCATION",
+                    content = null,
+                    mediaStorageKey = null,
+                    metadata = buildMap<String, Any?> {
+                        message.latitude?.let { put("latitude", it) }
+                        message.longitude?.let { put("longitude", it) }
+                        put("forwarded", true)
+                    },
+                )
+                else -> SendMessageRequest(
+                    messageType = message.type,
+                    content = null,
+                    mediaStorageKey = message.mediaStorageKey,
+                    metadata = mapOf("forwarded" to true),
+                )
+            }
+            safeApiCall { apiClient.sendMessage(targetConversationId, req) }
+            _state.value = _state.value.copy(showForwardDialog = false)
+        }
+    }
+
+    /** Messenger-style emoji reaction (toggle). */
+    fun react(message: ChatMessage, emoji: String) {
+        val myEmoji = message.reactions[myUserId]
+        val reactions = message.reactions.toMutableMap()
+        if (myEmoji == emoji) reactions.remove(myUserId) else reactions[myUserId] = emoji
+        _state.value = _state.value.copy(
+            messages = _state.value.messages.map {
+                if (it.id == message.id) it.copy(reactions = reactions) else it
+            },
+            actionTarget = null,
+        )
+        viewModelScope.launch {
+            safeApiCall { apiClient.reactToMessage(conversationId, message.id, ReactMessageRequest(emoji)) }
+        }
+    }
+
+    /** HOLOCALL AI: translate any message text. */
+    fun translate(message: ChatMessage) {
+        val text = message.text ?: return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(aiLoading = true, aiResult = null, actionTarget = null)
+            when (val r = safeApiCall { apiClient.aiTranslate(AiTranslateRequest(text, "Arabic")) }) {
+                is Result.Success -> {
+                    val body = r.data.body()
+                    _state.value = _state.value.copy(
+                        aiLoading = false,
+                        aiResult = if (body?.ok == true) body.translated else (body?.reason ?: "Translation unavailable"),
+                    )
+                }
+                is Result.Error -> _state.value = _state.value.copy(aiLoading = false, aiResult = r.message)
+                is Result.Loading -> {}
+            }
+        }
+    }
+
+    /** HOLOCALL AI: summarize this conversation (last 50 messages). */
+    fun summarize() {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(aiLoading = true, aiResult = null)
+            when (val r = safeApiCall { apiClient.aiSummarize(AiSummarizeRequest(conversationId = conversationId)) }) {
+                is Result.Success -> {
+                    val body = r.data.body()
+                    _state.value = _state.value.copy(
+                        aiLoading = false,
+                        aiResult = if (body?.ok == true) body.summary else (body?.reason ?: "AI unavailable"),
+                    )
+                }
+                is Result.Error -> _state.value = _state.value.copy(aiLoading = false, aiResult = r.message)
+                is Result.Loading -> {}
+            }
+        }
+    }
+
+    fun clearAiResult() {
+        _state.value = _state.value.copy(aiResult = null)
+    }
+
+    /** Group metadata: title + isGroup from the real conversations list. */
+    private fun loadConversationMeta() {
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.getConversations() }) {
+                is Result.Success -> {
+                    val conv = r.data.body()?.firstOrNull { it.id == conversationId } ?: return@launch
+                    val isGroup = conv.conversationType.equals("GROUP", true)
+                    val others = conv.groupMembers.filter { it.id != myUserId }
+                    val title = if (isGroup) {
+                        others.take(2).joinToString(", ") { it.displayName ?: it.username }
+                            .ifBlank { "Group chat" }
+                    } else {
+                        conv.otherUser?.displayName ?: conv.otherUser?.username
+                    }
+                    _state.value = _state.value.copy(isGroup = isGroup, conversationTitle = title)
+                }
+                else -> {}
+            }
+        }
+    }
+
     fun sendText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || conversationId.isEmpty()) return
+        val replyTo = _state.value.replyTo
         viewModelScope.launch {
             _state.value = _state.value.copy(sending = true)
             val result = safeApiCall {
@@ -196,12 +386,26 @@ class ChatViewModel @Inject constructor(
                         messageType = "TEXT",
                         content = trimmed,
                         mediaStorageKey = null,
+                        metadata = replyTo?.let {
+                            mapOf(
+                                "replyTo" to mapOf(
+                                    "id" to it.id,
+                                    "preview" to (it.text ?: when (it.type) {
+                                        "AUDIO" -> "🎤 Voice message"
+                                        "IMAGE" -> "📷 Photo"
+                                        "LOCATION" -> "📍 Location"
+                                        else -> "Message"
+                                    }),
+                                    "sender" to (it.senderName ?: ""),
+                                ),
+                            )
+                        },
                     ),
                 )
             }
             when (result) {
                 is Result.Success -> {
-                    _state.value = _state.value.copy(sending = false)
+                    _state.value = _state.value.copy(sending = false, replyTo = null)
                     loadMessages(showSpinner = false)
                 }
                 is Result.Error -> {
@@ -468,6 +672,7 @@ class ChatViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        typingBridge.stop()
         if (_state.value.recording) stopRecording(send = false)
         stopPlayback()
         super.onCleared()

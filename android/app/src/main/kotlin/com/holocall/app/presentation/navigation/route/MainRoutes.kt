@@ -8,6 +8,7 @@ sealed class MainRoutes(val route: String) {
     data object Contacts : MainRoutes("contacts")
     data object AddFriend : MainRoutes("add_friend")
     data object FriendRequests : MainRoutes("friend_requests")
+    data object Moments : MainRoutes("moments")
     data object Calls : MainRoutes("calls")
     data object Messages : MainRoutes("messages")
     data object Chat : MainRoutes("chat/{conversationId}/{peerId}/{peerName}") {

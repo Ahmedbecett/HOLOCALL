@@ -124,6 +124,7 @@ data class ContactResponse(
     @SerializedName("displayName") val displayName: String?,
     @SerializedName("profile") val profile: ContactProfile?,
     @SerializedName("avatar") val avatar: AvatarSummary?,
+    @SerializedName("isOnline") val isOnline: Boolean = false,
 )
 
 data class ContactProfile(
@@ -326,7 +327,9 @@ data class CallUser(
 // ============================================
 
 data class CreateConversationRequest(
-    @SerializedName("otherUserId") val otherUserId: String,
+    @SerializedName("otherUserId") val otherUserId: String? = null,
+    @SerializedName("groupMemberIds") val groupMemberIds: List<String>? = null,
+    @SerializedName("groupName") val groupName: String? = null,
 )
 
 data class ConversationResponse(
@@ -335,6 +338,7 @@ data class ConversationResponse(
     @SerializedName("otherUser") val otherUser: ContactResponse?,
     @SerializedName("lastMessage") val lastMessage: LastMessage?,
     @SerializedName("unreadCount") val unreadCount: Int = 0,
+    @SerializedName("groupMembers") val groupMembers: List<ContactResponse> = emptyList(),
 )
 
 data class LastMessage(
@@ -372,6 +376,55 @@ data class MessageResponse(
     @SerializedName("mediaStorageKey") val mediaStorageKey: String?,
     @SerializedName("createdAt") val createdAt: String,
     @SerializedName("readAt") val readAt: String?,
+)
+
+// ============================================
+// Moments (24h stories, friends-only)
+// ============================================
+
+data class MomentResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("userId") val userId: String,
+    @SerializedName("mine") val mine: Boolean = false,
+    @SerializedName("kind") val kind: String,
+    @SerializedName("text") val text: String?,
+    @SerializedName("mediaId") val mediaId: String?,
+    @SerializedName("createdAt") val createdAt: String,
+    @SerializedName("expiresAt") val expiresAt: String,
+    @SerializedName("user") val user: ContactResponse?,
+    @SerializedName("viewersCount") val viewersCount: Int = 0,
+    @SerializedName("viewedByMe") val viewedByMe: Boolean = false,
+)
+
+data class CreateMomentRequest(
+    @SerializedName("kind") val kind: String,
+    @SerializedName("text") val text: String? = null,
+    @SerializedName("mediaId") val mediaId: String? = null,
+)
+
+data class ReactMessageRequest(
+    @SerializedName("emoji") val emoji: String,
+)
+
+// ============================================
+// HOLOCALL AI
+// ============================================
+
+data class AiTranslateRequest(
+    @SerializedName("text") val text: String,
+    @SerializedName("target") val target: String,
+)
+
+data class AiSummarizeRequest(
+    @SerializedName("conversationId") val conversationId: String? = null,
+    @SerializedName("text") val text: String? = null,
+)
+
+data class AiResultResponse(
+    @SerializedName("ok") val ok: Boolean,
+    @SerializedName("translated") val translated: String? = null,
+    @SerializedName("summary") val summary: String? = null,
+    @SerializedName("reason") val reason: String? = null,
 )
 
 // ============================================
