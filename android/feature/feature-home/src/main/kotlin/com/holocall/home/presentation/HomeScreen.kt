@@ -32,7 +32,7 @@ fun HomeScreen(
     onNavigateToMessages: () -> Unit,
     onNavigateToProfile: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    onOpenConversation: (conversationId: String, peerName: String) -> Unit,
+    onOpenConversation: (conversationId: String, peerId: String, peerName: String) -> Unit,
     onStartCall: (contactId: String, callMode: String) -> Unit,
     viewModel: HomeViewModel? = null,
 ) {

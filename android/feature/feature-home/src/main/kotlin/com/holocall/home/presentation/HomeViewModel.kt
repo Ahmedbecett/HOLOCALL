@@ -75,15 +75,16 @@ class HomeViewModel @Inject constructor(
             is Result.Success -> {
                 val body = result.data.body() ?: emptyList()
                 body.map { c ->
+                    val lm = c.lastMessage
                     HomeChatRow(
                         conversationId = c.id,
                         peerId = c.otherUser?.id ?: "",
                         peerName = c.otherUser?.displayName ?: c.otherUser?.username ?: "Unknown",
                         peerProfileImage = c.otherUser?.profile?.profileImageKey,
-                        lastMessageType = c.lastMessage?.messageType,
-                        lastMessageContent = c.lastMessage?.content,
-                        lastMessageMine = c.lastMessage?.senderId != null && c.lastMessage.senderId == myUserId,
-                        lastMessageTime = c.lastMessage?.createdAt,
+                        lastMessageType = lm?.messageType,
+                        lastMessageContent = lm?.content,
+                        lastMessageMine = lm?.senderId != null && lm.senderId == myUserId,
+                        lastMessageTime = lm?.createdAt,
                         unreadCount = c.unreadCount,
                     )
                 }

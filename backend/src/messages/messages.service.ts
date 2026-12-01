@@ -65,13 +65,18 @@ export class MessagesService {
         })
       : [];
     const unreadByConv = new Map<string, number>(
-      unreadGroups.map((g) => [g.conversationId, g._count._all]),
+      unreadGroups.map((g): [string, number] => [g.conversationId, g._count._all]),
     );
 
     return conversations.map((conv) => {
       const otherMember = conv.members.find((m) => m.userId !== userId);
       const lastMessage = conv.messages[0];
-      const payload = (lastMessage?.encryptedPayload || {}) as Record<string, unknown>;
+      const payload: Record<string, unknown> =
+        lastMessage?.encryptedPayload &&
+        typeof lastMessage.encryptedPayload === 'object' &&
+        !Array.isArray(lastMessage.encryptedPayload)
+          ? (lastMessage.encryptedPayload as unknown as Record<string, unknown>)
+          : {};
 
       return {
         id: conv.id,
