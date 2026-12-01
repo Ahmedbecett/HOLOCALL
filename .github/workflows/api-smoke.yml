@@ -60,6 +60,41 @@ jobs:
               raise SystemExit(1)
           PYE
 
+      - name: Appwrite setup probe (always — Neon-independent, full body echo)
+        if: always()
+        run: |
+          set +e
+          OIDC=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=holocall-schema-apply" | python3 -c "import json,sys; print(json.load(sys.stdin)['value'])")
+          echo "oidc token length: ${#OIDC}"
+          CODE=$(curl -sS -m 600 -o /tmp/aw.json -w "%{http_code}" -X POST \
+            "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
+            -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC")
+          echo "appwrite setup: HTTP $CODE"
+          head -c 400 /tmp/aw.json; echo
+          python3 - <<'PYE'
+          import json
+          try:
+              d = json.load(open('/tmp/aw.json'))
+          except Exception:
+              raw = open('/tmp/aw.json','rb').read()[:300].decode('utf-8','replace')
+              print(f"::error::appwrite setup non-JSON body: {raw}")
+              raise SystemExit(0)
+          lines = [f"keyValid={d.get('keyValid')} complete={d.get('complete')} project={d.get('projectName')}"]
+          if d.get('scopeError'): lines.append(f"scopeError={str(d.get('scopeError'))[:200]}")
+          db = d.get('database', {}); lines.append(f"db={db.get('id')} exists={db.get('exists')} created={db.get('created')}")
+          cols = d.get('collections', [])
+          ready = sum(1 for c in cols if c.get('attributesReady') and c.get('indexesReady'))
+          lines.append(f"collectionsReady={ready}/{len(cols)}")
+          for c in cols:
+              if not (c.get('attributesReady') and c.get('indexesReady')):
+                  lines.append(f"NR-{c.get('id')}: attrs={c.get('attributesReady')} idx={c.get('indexesReady')} err={str(c.get('error'))[:80]}")
+          sb = d.get('storageBucket', {}); lines.append(f"bucket={sb.get('exists')}/{sb.get('created')}")
+          for k, v in (d.get('tests') or {}).items():
+              lines.append(f"{k}={str(v)[:60]}")
+          print(f"::notice::APPWRITE~{'~'.join(lines)[:2800]}")
+          PYE
+
       - name: Generate schema DDL from prisma/schema.prisma
         working-directory: backend
         run: |
