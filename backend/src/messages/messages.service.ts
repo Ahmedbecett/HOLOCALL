@@ -38,14 +38,40 @@ export class MessagesService {
         messages: {
           take: 1,
           orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            senderId: true,
+            messageType: true,
+            encryptedPayload: true,
+            createdAt: true,
+          },
         },
       },
       orderBy: { updatedAt: 'desc' },
     });
 
+    // Real unread counts: incoming messages not read yet.
+    const convIds = conversations.map((c) => c.id);
+    const unreadGroups = convIds.length
+      ? await this.prisma.message.groupBy({
+          by: ['conversationId'],
+          where: {
+            conversationId: { in: convIds },
+            senderId: { not: userId },
+            readAt: null,
+            deletedAt: null,
+          },
+          _count: { _all: true },
+        })
+      : [];
+    const unreadByConv = new Map<string, number>(
+      unreadGroups.map((g) => [g.conversationId, g._count._all]),
+    );
+
     return conversations.map((conv) => {
       const otherMember = conv.members.find((m) => m.userId !== userId);
       const lastMessage = conv.messages[0];
+      const payload = (lastMessage?.encryptedPayload || {}) as Record<string, unknown>;
 
       return {
         id: conv.id,
@@ -54,10 +80,13 @@ export class MessagesService {
         lastMessage: lastMessage
           ? {
               id: lastMessage.id,
+              senderId: lastMessage.senderId,
               messageType: lastMessage.messageType,
+              content: typeof payload.content === 'string' ? (payload.content as string) : null,
               createdAt: lastMessage.createdAt,
             }
           : null,
+        unreadCount: unreadByConv.get(conv.id) ?? 0,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
       };
@@ -158,6 +187,26 @@ export class MessagesService {
         hasPreviousPage: page > 1,
       },
     };
+  }
+
+  /** Messenger-style: opening a chat marks every incoming message read. */
+  async markAllRead(userId: string, conversationId: string) {
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: { conversationId, userId },
+    });
+    if (!membership) {
+      throw new ForbiddenException('Not a member of this conversation');
+    }
+    const res = await this.prisma.message.updateMany({
+      where: {
+        conversationId,
+        senderId: { not: userId },
+        readAt: null,
+        deletedAt: null,
+      },
+      data: { readAt: new Date() },
+    });
+    return { marked: res.count };
   }
 
   async sendMessage(userId: string, conversationId: string, dto: SendMessageDto) {

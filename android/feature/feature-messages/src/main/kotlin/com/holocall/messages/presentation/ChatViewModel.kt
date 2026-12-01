@@ -74,10 +74,24 @@ data class ChatState(
 class ChatViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val apiClient: HolocallApiClient,
+    tokenManager: com.holocall.network.data.local.TokenManager,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    /** Bearer header for rendering shared images from /media (JWT-guarded). */
+    private val _authHeader = MutableStateFlow("")
+    val authHeader: StateFlow<String> = _authHeader.asStateFlow()
+
+    var peerId: String = ""
+        private set
+
+    init {
+        viewModelScope.launch {
+            _authHeader.value = "Bearer " + (tokenManager.getAccessToken() ?: "")
+        }
+    }
 
     var conversationId: String = ""
         private set
@@ -90,8 +104,9 @@ class ChatViewModel @Inject constructor(
     private var player: MediaPlayer? = null
     private var playingId: String? = null
 
-    fun start(conversationId: String) {
+    fun start(conversationId: String, peerId: String) {
         this.conversationId = conversationId
+        this.peerId = peerId
         _state.value = _state.value.copy(hasLocationPermission = hasLocationPermission())
         refreshMe()
         // Poll loop — stops when the ViewModel is cleared.
@@ -129,6 +144,10 @@ class ChatViewModel @Inject constructor(
                         error = null,
                         messages = items.map { it.toChatMessage() },
                     )
+                    // Messenger behavior: opening/refreshing the chat reads it.
+                    if (items.any { it.senderId != myUserId && it.readAt == null }) {
+                        safeApiCall { apiClient.markAllMessagesRead(conversationId) }
+                    }
                 }
                 is Result.Error -> {
                     _state.value = _state.value.copy(
@@ -189,6 +208,55 @@ class ChatViewModel @Inject constructor(
                     _state.value = _state.value.copy(sending = false, error = result.message ?: "Send failed")
                 }
                 else -> {}
+            }
+        }
+    }
+
+    // ========================= IMAGES =========================
+
+    /** Photo picker result → POST /media → IMAGE message. */
+    fun sendImage(uri: android.net.Uri) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(sending = true)
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val f = File(appContext.cacheDir, "img_${System.currentTimeMillis()}.jpg")
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        f.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Cannot open image")
+                    f
+                }
+                val uploaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val body = file.asRequestBody("image/jpeg".toMediaType())
+                        val part = MultipartBody.Part.createFormData("file", file.name, body)
+                        apiClient.uploadMedia(part)
+                    }
+                }
+                file.delete()
+                val response = uploaded.getOrNull()
+                val media = if (response?.isSuccessful == true) response.body() else null
+                if (media == null) {
+                    _state.value = _state.value.copy(sending = false, error = "Image upload failed")
+                    return@launch
+                }
+                val sent = safeApiCall {
+                    apiClient.sendMessage(
+                        conversationId,
+                        SendMessageRequest(
+                            messageType = "IMAGE",
+                            content = null,
+                            mediaStorageKey = "db:${media.mediaId}",
+                        ),
+                    )
+                }
+                _state.value = _state.value.copy(
+                    sending = false,
+                    error = (sent as? Result.Error)?.message,
+                )
+                loadMessages(showSpinner = false)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(sending = false, error = e.message ?: "Send failed")
             }
         }
     }

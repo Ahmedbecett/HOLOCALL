@@ -4,6 +4,7 @@ package com.holocall.home.presentation
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -24,6 +25,8 @@ import com.holocall.home.data.ContactItem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
+    selectedTab: String = com.holocall.design.components.NavTabs.HOME,
+    onNavigateTab: (String) -> Unit = {},
     onNavigateToContacts: () -> Unit,
     onNavigateToCalls: () -> Unit,
     onNavigateToMessages: () -> Unit,
@@ -39,6 +42,8 @@ fun HomeScreen(
     // Call-mode chooser (product requirement): the caller picks Standard
     // Video / 3D Human / AR Presence per call — never forced.
     var pendingContactId by remember { mutableStateOf<String?>(null) }
+    // Messenger-style chat search (client-side filter over REAL conversations).
+    var chatQuery by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -65,70 +70,12 @@ fun HomeScreen(
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = HolocallColors.SecondaryBackground,
-            ) {
-                NavigationBarItem(
-                    selected = true,
-                    onClick = {},
-                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                    label = { Text("Home") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = HolocallColors.PrimaryBlue,
-                        selectedTextColor = HolocallColors.PrimaryBlue,
-                        unselectedIconColor = HolocallColors.TextSecondary,
-                        unselectedTextColor = HolocallColors.TextSecondary,
-                    ),
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = onNavigateToContacts,
-                    icon = { Icon(Icons.Default.People, contentDescription = "Contacts") },
-                    label = { Text("Contacts") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = HolocallColors.PrimaryBlue,
-                        selectedTextColor = HolocallColors.PrimaryBlue,
-                        unselectedIconColor = HolocallColors.TextSecondary,
-                        unselectedTextColor = HolocallColors.TextSecondary,
-                    ),
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = onNavigateToCalls,
-                    icon = { Icon(Icons.Default.Phone, contentDescription = "Calls") },
-                    label = { Text("Calls") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = HolocallColors.PrimaryBlue,
-                        selectedTextColor = HolocallColors.PrimaryBlue,
-                        unselectedIconColor = HolocallColors.TextSecondary,
-                        unselectedTextColor = HolocallColors.TextSecondary,
-                    ),
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = onNavigateToMessages,
-                    icon = { Icon(Icons.Default.Message, contentDescription = "Messages") },
-                    label = { Text("Messages") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = HolocallColors.PrimaryBlue,
-                        selectedTextColor = HolocallColors.PrimaryBlue,
-                        unselectedIconColor = HolocallColors.TextSecondary,
-                        unselectedTextColor = HolocallColors.TextSecondary,
-                    ),
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = onNavigateToProfile,
-                    icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                    label = { Text("Profile") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = HolocallColors.PrimaryBlue,
-                        selectedTextColor = HolocallColors.PrimaryBlue,
-                        unselectedIconColor = HolocallColors.TextSecondary,
-                        unselectedTextColor = HolocallColors.TextSecondary,
-                    ),
-                )
-            }
+            com.holocall.design.components.HolocallNavBar(
+                selectedTab = selectedTab,
+                onNavigateTab = onNavigateTab,
+                unreadMessages = if (homeState is HomeState.Success)
+                    (homeState as HomeState.Success).data.chats.sumOf { it.unreadCount } else 0,
+            )
         },
     ) { paddingValues ->
         when (homeState) {
@@ -171,6 +118,10 @@ fun HomeScreen(
             }
             is HomeState.Success -> {
                 val data = (homeState as HomeState.Success).data
+                val visibleChats = data.chats.filter {
+                    chatQuery.isBlank() ||
+                        it.peerName.contains(chatQuery, ignoreCase = true)
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -193,6 +144,21 @@ fun HomeScreen(
                                 Text("Add Friend", color = HolocallColors.PrimaryBlue)
                             }
                         }
+                        // Search chats
+                        OutlinedTextField(
+                            value = chatQuery,
+                            onValueChange = { chatQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("Search chats…", color = HolocallColors.TextSecondary) },
+                            leadingIcon = { Icon(Icons.Default.Search, null, tint = HolocallColors.TextSecondary) },
+                            singleLine = true,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = HolocallColors.PrimaryBlue,
+                                unfocusedBorderColor = HolocallColors.Divider,
+                            ),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     if (data.chats.isEmpty()) {
@@ -226,10 +192,21 @@ fun HomeScreen(
                         }
                     }
 
-                    items(data.chats) { chat ->
+                    if (data.chats.isNotEmpty() && visibleChats.isEmpty()) {
+                        item {
+                            Text(
+                                "No chats match \"$chatQuery\"",
+                                color = HolocallColors.TextSecondary,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    items(visibleChats) { chat ->
                         ChatRowItem(
                             chat = chat,
-                            onClick = { onOpenConversation(chat.conversationId, chat.peerName) },
+                            onClick = { onOpenConversation(chat.conversationId, chat.peerId, chat.peerName) },
                         )
                     }
 
@@ -294,16 +271,30 @@ private fun ChatRowItem(
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            shape = androidx.compose.foundation.shape.CircleShape,
-            color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
-        ) {
-            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    chat.peerName.take(1).uppercase(),
-                    color = HolocallColors.PrimaryBlue,
-                    style = MaterialTheme.typography.titleMedium,
-                )
+        // Real profile photo when the peer uploaded one; initial otherwise.
+        val mediaUrl = chat.peerProfileImage?.takeIf { it.startsWith("db:") }
+            ?.let { "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}" }
+        if (mediaUrl != null) {
+            coil.compose.AsyncImage(
+                model = mediaUrl,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape),
+            )
+        } else {
+            Surface(
+                shape = androidx.compose.foundation.shape.CircleShape,
+                color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
+            ) {
+                Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        chat.peerName.take(1).uppercase(),
+                        color = HolocallColors.PrimaryBlue,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -320,20 +311,51 @@ private fun ChatRowItem(
                     "IMAGE" -> "📷 Photo"
                     "FILE" -> "📎 File"
                     null -> "Tap to start chatting"
-                    else -> "Message"
+                    else -> chat.lastMessageContent?.takeIf { it.isNotBlank() } ?: "Message"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = HolocallColors.TextSecondary,
+                color = if (chat.unreadCount > 0) HolocallColors.TextPrimary else HolocallColors.TextSecondary,
                 maxLines = 1,
             )
         }
-        Icon(
-            Icons.Default.ChatBubble,
-            contentDescription = "Open chat",
-            tint = HolocallColors.PrimaryBlue,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            chat.lastMessageTime?.let { t ->
+                Text(
+                    formatChatTime(t),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = HolocallColors.TextSecondary,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            if (chat.unreadCount > 0) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    color = HolocallColors.PrimaryBlue,
+                ) {
+                    Text(
+                        chat.unreadCount.toString(),
+                        color = HolocallColors.TextPrimary,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
     }
 }
+
+/** ISO → Messenger-style time label (HH:mm today, weekday this week, date). */
+private fun formatChatTime(iso: String): String = runCatching {
+    val instant = java.time.Instant.parse(iso)
+    val local = java.time.LocalDateTime.ofInstant(instant, java.time.ZoneId.systemDefault())
+    val today = java.time.LocalDate.now()
+    val d = local.toLocalDate()
+    when {
+        d == today -> local.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        d.isAfter(today.minusDays(7)) -> local.format(java.time.format.DateTimeFormatter.ofPattern("EEE"))
+        else -> local.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))
+    }
+}.getOrDefault("")
 
 @Composable
 private fun ContactListItem(

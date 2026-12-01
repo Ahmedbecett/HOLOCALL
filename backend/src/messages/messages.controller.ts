@@ -47,6 +47,16 @@ export class MessagesController {
     return this.messagesService.sendMessage(userId, id, dto);
   }
 
+  @Post(':id/read-all')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark every incoming message in the conversation as read' })
+  async markAllRead(
+    @CurrentUser('id') userId: string,
+    @Param('id') conversationId: string,
+  ) {
+    return this.messagesService.markAllRead(userId, conversationId);
+  }
+
   @Post(':conversationId/messages/:messageId/read')
   @ApiOperation({ summary: 'Mark message as read' })
   async markAsRead(

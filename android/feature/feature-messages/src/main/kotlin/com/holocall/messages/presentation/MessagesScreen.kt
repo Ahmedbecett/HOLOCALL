@@ -22,7 +22,9 @@ import com.holocall.messages.data.ConversationItem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MessagesScreen(
-    onOpenConversation: (conversationId: String, peerName: String) -> Unit,
+    selectedTab: String = com.holocall.design.components.NavTabs.MESSAGES,
+    onNavigateTab: (String) -> Unit = {},
+    onOpenConversation: (conversationId: String, peerId: String, peerName: String) -> Unit,
     onNewMessage: () -> Unit,
     viewModel: MessagesViewModel? = null,
 ) {
@@ -37,6 +39,12 @@ fun MessagesScreen(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = HolocallColors.PrimaryBackground,
                 ),
+            )
+        },
+        bottomBar = {
+            com.holocall.design.components.HolocallNavBar(
+                selectedTab = selectedTab,
+                onNavigateTab = onNavigateTab,
             )
         },
         floatingActionButton = {
@@ -85,7 +93,7 @@ fun MessagesScreen(
                         items(conversations) { conversation ->
                             ConversationListItem(
                                 conversation = conversation,
-                                onClick = { onOpenConversation(conversation.id, conversation.otherUserName) },
+                                onClick = { onOpenConversation(conversation.id, conversation.otherUserId, conversation.otherUserName) },
                             )
                         }
                     }

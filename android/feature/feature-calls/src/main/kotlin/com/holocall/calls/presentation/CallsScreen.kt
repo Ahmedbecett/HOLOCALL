@@ -23,6 +23,8 @@ import com.holocall.common.util.toRelativeTimeString
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallsScreen(
+    selectedTab: String = com.holocall.design.components.NavTabs.CALLS,
+    onNavigateTab: (String) -> Unit = {},
     onCallContact: (contactId: String, callMode: String) -> Unit,
     onNavigateToContacts: () -> Unit,
     viewModel: CallsViewModel? = null,
@@ -36,6 +38,12 @@ fun CallsScreen(
     var pendingContactId by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
+        bottomBar = {
+            com.holocall.design.components.HolocallNavBar(
+                selectedTab = selectedTab,
+                onNavigateTab = onNavigateTab,
+            )
+        },
         topBar = {
             TopAppBar(
                 title = { Text("Call History", color = HolocallColors.TextPrimary) },

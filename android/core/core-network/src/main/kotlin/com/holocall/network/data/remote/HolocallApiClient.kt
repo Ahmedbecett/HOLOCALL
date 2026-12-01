@@ -161,6 +161,9 @@ interface HolocallApiClient {
         @Query("limit") limit: Int = 50,
     ): Response<PaginatedResponse<MessageResponse>>
 
+    @POST("conversations/{id}/read-all")
+    suspend fun markAllMessagesRead(@Path("id") id: String): Response<Map<String, Int>>
+
     @POST("conversations/{id}/messages")
     suspend fun sendMessage(
         @Path("id") id: String,

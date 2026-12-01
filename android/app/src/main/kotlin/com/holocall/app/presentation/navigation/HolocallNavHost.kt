@@ -127,10 +127,32 @@ fun HolocallNavHost(
             )
         }
 
+
+/** Messenger-style tab navigation: single-top over the Home root, state preserved. */
+private fun navigateToTab(
+    navController: androidx.navigation.NavHostController,
+    tab: String,
+) {
+    val route = when (tab) {
+        com.holocall.design.components.NavTabs.CONTACTS -> MainRoutes.Contacts.route
+        com.holocall.design.components.NavTabs.CALLS -> MainRoutes.Calls.route
+        com.holocall.design.components.NavTabs.MESSAGES -> MainRoutes.Messages.route
+        com.holocall.design.components.NavTabs.PROFILE -> MainRoutes.Profile.route
+        else -> MainRoutes.Home.route
+    }
+    navController.navigate(route) {
+        launchSingleTop = true
+        popUpTo(MainRoutes.Home.route) { saveState = true; inclusive = false }
+        restoreState = true
+    }
+}
+
         // Main app flow
         composable(MainRoutes.Home.route) {
             val homeViewModel: HomeViewModel = hiltViewModel()
             HomeScreen(
+                selectedTab = com.holocall.design.components.NavTabs.HOME,
+                onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = homeViewModel,
                 onNavigateToContacts = {
                     navController.navigate(MainRoutes.Contacts.route)
@@ -147,8 +169,8 @@ fun HolocallNavHost(
                 onNavigateToSettings = {
                     navController.navigate(MainRoutes.Settings.route)
                 },
-                onOpenConversation = { conversationId, peerName ->
-                    navController.navigate(MainRoutes.Chat.create(conversationId, peerName))
+                onOpenConversation = { conversationId, peerId, peerName ->
+                    navController.navigate(MainRoutes.Chat.create(conversationId, peerId, peerName))
                 },
                 onStartCall = { contactId, callMode ->
                     // Create the call on the backend (row + FCM push to the
@@ -173,6 +195,8 @@ fun HolocallNavHost(
         composable(MainRoutes.Contacts.route) {
             val contactsCallViewModel: HomeViewModel = hiltViewModel()
             ContactsScreen(
+                selectedTab = com.holocall.design.components.NavTabs.CONTACTS,
+                onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = hiltViewModel(),
                 onStartCall = { contactId, callMode ->
                     // Same flow as Home: create the call on the backend
@@ -208,6 +232,8 @@ fun HolocallNavHost(
         composable(MainRoutes.Calls.route) {
             val callsCallViewModel: HomeViewModel = hiltViewModel()
             CallsScreen(
+                selectedTab = com.holocall.design.components.NavTabs.CALLS,
+                onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = hiltViewModel(),
                 onCallContact = { contactId, callMode ->
                     callsCallViewModel.startCall(contactId, callMode) { call ->
@@ -231,9 +257,11 @@ fun HolocallNavHost(
 
         composable(MainRoutes.Messages.route) {
             MessagesScreen(
+                selectedTab = com.holocall.design.components.NavTabs.MESSAGES,
+                onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = hiltViewModel(),
-                onOpenConversation = { conversationId, peerName ->
-                    navController.navigate(MainRoutes.Chat.create(conversationId, peerName))
+                onOpenConversation = { conversationId, peerId, peerName ->
+                    navController.navigate(MainRoutes.Chat.create(conversationId, peerId, peerName))
                 },
                 onNewMessage = {
                     navController.navigate(MainRoutes.Contacts.route)
@@ -248,6 +276,10 @@ fun HolocallNavHost(
                 androidx.navigation.navArgument("conversationId") {
                     type = androidx.navigation.NavType.StringType
                 },
+                androidx.navigation.navArgument("peerId") {
+                    type = androidx.navigation.NavType.StringType
+                    defaultValue = ""
+                },
                 androidx.navigation.navArgument("peerName") {
                     type = androidx.navigation.NavType.StringType
                     defaultValue = ""
@@ -255,23 +287,43 @@ fun HolocallNavHost(
             ),
         ) { backStackEntry ->
             val conversationId = backStackEntry.arguments?.getString("conversationId") ?: ""
+            val peerIdArg = backStackEntry.arguments?.getString("peerId") ?: ""
             val peerNameArg = backStackEntry.arguments?.getString("peerName") ?: ""
+            val chatCallViewModel: HomeViewModel = hiltViewModel()
             com.holocall.messages.presentation.ChatScreen(
                 conversationId = conversationId,
+                peerId = peerIdArg,
                 peerName = peerNameArg,
                 onBack = { navController.popBackStack() },
+                onStartCall = { targetPeerId, callMode ->
+                    // Real call creation (row + FCM push) then the call screen.
+                    chatCallViewModel.startCall(targetPeerId, callMode) { call ->
+                        navController.context.startActivity(
+                            CallActivity.createIntent(
+                                context = navController.context,
+                                callId = call.callId,
+                                contactId = targetPeerId,
+                                contactName = peerNameArg,
+                                callType = callMode,
+                                isCaller = true,
+                            ),
+                        )
+                    }
+                },
                 viewModel = hiltViewModel(),
             )
         }
 
         composable(MainRoutes.Profile.route) {
             ProfileScreen(
+                selectedTab = com.holocall.design.components.NavTabs.PROFILE,
+                onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = hiltViewModel(),
                 onEditProfile = {
                     // TODO: Navigate to edit profile
                 },
-                onNavigateToAvatar = {
-                    navController.navigate(MainRoutes.AvatarCreation.route)
+                onNavigateToContacts = {
+                    navController.navigate(MainRoutes.Contacts.route)
                 },
                 onNavigateToSettings = {
                     navController.navigate(MainRoutes.Settings.route)

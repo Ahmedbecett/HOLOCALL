@@ -10,9 +10,9 @@ sealed class MainRoutes(val route: String) {
     data object FriendRequests : MainRoutes("friend_requests")
     data object Calls : MainRoutes("calls")
     data object Messages : MainRoutes("messages")
-    data object Chat : MainRoutes("chat/{conversationId}/{peerName}") {
-        fun create(conversationId: String, peerName: String): String =
-            "chat/$conversationId/${android.net.Uri.encode(peerName)}"
+    data object Chat : MainRoutes("chat/{conversationId}/{peerId}/{peerName}") {
+        fun create(conversationId: String, peerId: String, peerName: String): String =
+            "chat/$conversationId/$peerId/${android.net.Uri.encode(peerName)}"
     }
     data object Profile : MainRoutes("profile")
     data object Settings : MainRoutes("settings")

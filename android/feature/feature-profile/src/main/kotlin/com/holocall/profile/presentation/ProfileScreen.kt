@@ -30,8 +30,10 @@ import com.holocall.network.BuildConfig
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
+    selectedTab: String = com.holocall.design.components.NavTabs.PROFILE,
+    onNavigateTab: (String) -> Unit = {},
     onEditProfile: () -> Unit,
-    onNavigateToAvatar: () -> Unit,
+    onNavigateToContacts: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onLogout: () -> Unit,
     viewModel: ProfileViewModel? = null,
@@ -75,6 +77,12 @@ fun ProfileScreen(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = HolocallColors.PrimaryBackground,
                 ),
+            )
+        },
+        bottomBar = {
+            com.holocall.design.components.HolocallNavBar(
+                selectedTab = selectedTab,
+                onNavigateTab = onNavigateTab,
             )
         },
     ) { paddingValues ->
@@ -192,41 +200,12 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    // Avatar section
+                    // Friends (REAL accepted count) → opens Contacts
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        onClick = onNavigateToAvatar,
-                        colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.ViewInAr, contentDescription = null, tint = HolocallColors.PrimaryBlue)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("3D Avatar", style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
-                                Text(
-                                    text = "Status: ${profile.avatarStatus}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HolocallColors.TextSecondary,
-                                )
-                            }
-                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Friends count
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                        onClick = onNavigateToContacts,
                         colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
                     ) {
                         Row(
@@ -237,12 +216,21 @@ fun ProfileScreen(
                         ) {
                             Icon(Icons.Default.People, contentDescription = null, tint = HolocallColors.PrimaryBlue)
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("${profile.friendCount}", style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
-                                Text("Friends", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${profile.friendCount} Friends", style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
+                                Text("Find new friends", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
                             }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Quick links (Messenger-style rows)
+                    ProfileLinkRow(Icons.Default.Notifications, "Notifications")
+                    ProfileLinkRow(Icons.Default.Shield, "Privacy & Security")
+                    ProfileLinkRow(Icons.Default.Info, "About HOLOCALL")
+                    ProfileLinkRow(Icons.Default.HelpOutline, "Help & Support")
 
                     Spacer(modifier = Modifier.height(24.dp))
 
@@ -350,6 +338,29 @@ fun ProfileScreen(
                     TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun ProfileLinkRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        onClick = { /* summarized sections; full control lives in Settings (gear) */ },
+        colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
         }
     }
 }
