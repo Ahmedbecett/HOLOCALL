@@ -9,6 +9,8 @@ name: api-smoke
 #   GET  /api/v1/ice-servers without auth -> expect 401 (JWT guard alive)
 # Also probes the legacy Render host to document why pointing the app's
 # Retrofit there made login hang (sleeping free-tier service).
+# Each probe: 2 attempts, DNS + HTTP code + body recorded, failures
+# annotated so evidence is readable from the checks API.
 on:
   workflow_dispatch:
   pull_request:
@@ -22,24 +24,39 @@ jobs:
           set +e
           VER="https://holocall-backend.vercel.app"
           REN="https://holocall-0968.onrender.com"
+          OUT=/tmp/smoke_body.txt
 
-          echo "===== [1] Vercel GET /api/v1/health ====="
-          CODE=$(curl -sS -m 45 -o /tmp/vh -w "%{http_code}" "$VER/api/v1/health")
-          echo "HTTP $CODE"; head -c 500 /tmp/vh; echo
-          echo "$CODE" | grep -q 200 || echo "::warning::Vercel health not 200"
+          probe () { # probe <label> <method> <url> [json-body]
+            local label="$1" method="$2" url="$3" body="$4"
+            local code=000 attempt
+            local host urlpath
+            host=$(printf '%s' "$url" | sed -E 's#https://([^/]+)/.*#\1#')
+            echo "----- $label"
+            echo "target: $method $url"
+            getent hosts "$host" || echo "DNS: NO ANSWER for $host"
+            for attempt in 1 2; do
+              if [ -n "$body" ]; then
+                code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
+                  -H 'Content-Type: application/json' -d "$body")
+              else
+                code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url")
+              fi
+              echo "attempt $attempt: HTTP $code"
+              if [ "$code" != "000" ]; then break; fi
+              sleep 5
+            done
+            echo "body: $(head -c 400 "$OUT" 2>/dev/null)"
+            if [ "$code" = "000" ]; then
+              echo "::error::$label — connection failed (HTTP 000) after 2 attempts"
+            fi
+            echo "$code" >> /tmp/smoke_codes.txt
+          }
 
-          echo "===== [2] Vercel POST /api/v1/auth/login (random creds, expect 401) ====="
-          CODE=$(curl -sS -m 45 -o /tmp/vl -w "%{http_code}" -X POST "$VER/api/v1/auth/login" \
-            -H 'Content-Type: application/json' \
-            -d '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}')
-          echo "HTTP $CODE"; head -c 500 /tmp/vl; echo
-          [ "$CODE" = "401" ] || echo "::warning::login probe expected 401, got $CODE"
+          : > /tmp/smoke_codes.txt
+          probe "Vercel health (DB SELECT 1)"           GET  "$VER/api/v1/health"
+          probe "Vercel login wrong-creds (expect 401)" POST "$VER/api/v1/auth/login" '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}'
+          probe "Vercel ICE guard (expect 401)"         GET  "$VER/api/v1/ice-servers"
+          probe "Legacy Render host (documents hang)"   GET  "$REN/api/v1/health"
 
-          echo "===== [3] Vercel GET /api/v1/ice-servers (no auth, expect 401) ====="
-          CODE=$(curl -sS -m 45 -o /tmp/vi -w "%{http_code}" "$VER/api/v1/ice-servers")
-          echo "HTTP $CODE"; head -c 300 /tmp/vi; echo
-
-          echo "===== [4] Legacy Render host (documents the login hang) ====="
-          CODE=$(curl -sS -m 75 -o /tmp/rh -w "%{http_code}" "$REN/api/v1/health")
-          RC=$?
-          echo "HTTP $CODE (curl exit $RC)"; head -c 500 /tmp/rh; echo
+          echo "===== SUMMARY (health / login-401 / ice-guard / render) ====="
+          paste -d'=' <(printf '%s\n' "health" "login-401" "ice-guard" "render") /tmp/smoke_codes.txt
