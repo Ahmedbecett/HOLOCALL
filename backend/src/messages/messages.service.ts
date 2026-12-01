@@ -144,13 +144,19 @@ export class MessagesService {
       return group;
     }
 
+    // DIRECT: requires the other user id.
+    if (!dto.otherUserId) {
+      throw new BadRequestException('otherUserId (direct) or groupMemberIds (group) is required');
+    }
+    const otherUserId: string = dto.otherUserId;
+
     // Check if conversation already exists between these users
     const existing = await this.prisma.conversation.findFirst({
       where: {
         conversationType: 'DIRECT',
         members: {
           every: {
-            userId: { in: [userId, dto.otherUserId] },
+            userId: { in: [userId, otherUserId] },
           },
         },
         AND: {
@@ -169,8 +175,8 @@ export class MessagesService {
     const block = await this.prisma.block.findFirst({
       where: {
         OR: [
-          { blockerId: dto.otherUserId, blockedUserId: userId },
-          { blockerId: userId, blockedUserId: dto.otherUserId },
+          { blockerId: otherUserId, blockedUserId: userId },
+          { blockerId: userId, blockedUserId: otherUserId },
         ],
       },
     });
@@ -183,7 +189,7 @@ export class MessagesService {
       data: {
         conversationType: 'DIRECT',
         members: {
-          create: [{ userId }, { userId: dto.otherUserId }],
+          create: [{ userId }, { userId: otherUserId }],
         },
       },
     });
