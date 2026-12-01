@@ -31,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.holocall.design.theme.HolocallColors
 
+@androidx.compose.runtime.Composable
 private fun lightDark(light: androidx.compose.ui.graphics.Color, dark: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color =
     if (androidx.compose.foundation.isSystemInDarkTheme()) dark else light
 

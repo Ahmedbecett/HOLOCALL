@@ -111,6 +111,7 @@ class ChatViewModel @Inject constructor(
                     loadMessages(showSpinner = true)
                 }
                 is Result.Error -> loadMessages(showSpinner = true)
+                else -> {}
             }
         }
     }
@@ -135,6 +136,7 @@ class ChatViewModel @Inject constructor(
                         error = result.message ?: "Network error",
                     )
                 }
+                else -> {}
             }
         }
     }
@@ -186,6 +188,7 @@ class ChatViewModel @Inject constructor(
                 is Result.Error -> {
                     _state.value = _state.value.copy(sending = false, error = result.message ?: "Send failed")
                 }
+                else -> {}
             }
         }
     }
@@ -321,6 +324,7 @@ class ChatViewModel @Inject constructor(
                 is Result.Error -> {
                     _state.value = _state.value.copy(sending = false, error = result.message ?: "Send failed")
                 }
+                else -> {}
             }
         }
     }

@@ -123,6 +123,9 @@ class ProfileViewModel @Inject constructor(
                     apiClient.updateProfile(
                         com.holocall.network.data.model.UpdateProfileRequest(
                             bio = bio?.takeIf { it.isNotBlank() },
+                            countryCode = null,
+                            language = null,
+                            privacySettings = null,
                             profileImageKey = imageKey,
                         ),
                     )

@@ -105,12 +105,12 @@ data class ProfileResponse(
 )
 
 data class UpdateProfileRequest(
-    @SerializedName("bio") val bio: String?,
-    @SerializedName("countryCode") val countryCode: String?,
-    @SerializedName("language") val language: String?,
-    @SerializedName("privacySettings") val privacySettings: Map<String, Any>?,
-    // Facebook-style profile picture: upload via POST storage/upload-url
-    // (presigned PUT to R2), then reference the returned fileKey here.
+    @SerializedName("bio") val bio: String? = null,
+    @SerializedName("countryCode") val countryCode: String? = null,
+    @SerializedName("language") val language: String? = null,
+    @SerializedName("privacySettings") val privacySettings: Map<String, Any>? = null,
+    // Facebook-style profile picture: reference the media key returned by
+    // POST /media upload, e.g. "db:<mediaId>".
     @SerializedName("profileImageKey") val profileImageKey: String? = null,
 )
 
