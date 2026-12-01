@@ -15,19 +15,31 @@ export class HealthController {
     const dbHealth = await this.checkDatabase();
 
     return {
-      status: dbHealth ? 'healthy' : 'unhealthy',
+      status: dbHealth ? 'healthy' : 'degraded',
       timestamp: new Date().toISOString(),
       services: {
         database: dbHealth ? 'up' : 'down',
+        databaseError: dbHealth ? null : this.prisma.dbError(),
         redis: process.env.REDIS_HOST ? 'configured' : 'not_configured',
       },
-      version: '1.0.0',
+      version: '1.3.1',
     };
   }
 
+  /**
+   * Guarded probe: a hung database (TCP blackhole to a dead/suspended
+   * provider) must degrade /health to an honest `degraded` answer within
+   * 5s — never hang the endpoint itself. No hosts or credentials in the
+   * response.
+   */
   private async checkDatabase(): Promise<boolean> {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await Promise.race([
+        this.prisma.$queryRaw`SELECT 1`,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('DB_PING_TIMEOUT')), 5_000),
+        ),
+      ]);
       return true;
     } catch {
       return false;

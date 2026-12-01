@@ -62,7 +62,7 @@ jobs:
             if [ "$code" = "000" ]; then
               echo "::error::$label — HTTP 000 ×2 | curl says: $err"
             else
-              echo "::notice::$label — HTTP $code"
+              echo "::notice::$label — HTTP $code | body: $(head -c 300 "$OUT" 2>/dev/null)"
             fi
             echo "$code" >> /tmp/smoke_codes.txt
           }
