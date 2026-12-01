@@ -191,3 +191,22 @@ Proprietary — All rights reserved.
 ---
 
 *HOLOCALL v1.0 — Project Master Specification*
+
+---
+
+## 🩺 Live API Smoke (CI)
+
+Every PR runs `api-smoke` — READ-ONLY probes against production (no DB writes, no secrets):
+
+| Probe | Expectation |
+|---|---|
+| `GET /api/ping` | 200 — pure-Node bisection function |
+| `GET /api/v1/health` | 200 — honest `healthy`/`degraded` + coarse DB error class |
+| `POST /api/v1/auth/login` (random creds) | 401 — DB lookup + JWT pipeline alive |
+| `GET /api/v1/ice-servers` (no auth) | 401 — JWT guard alive |
+| Legacy Render REST host | documented (idle/sleeping) |
+
+Results are surfaced as GitHub check annotations. This workflow exists because
+v1.3.0 shipped with login silently broken (app pointed at the retired Render
+REST host) and the Vercel Nest function hung on a guarded Prisma connect —
+neither visible until live probes ran.

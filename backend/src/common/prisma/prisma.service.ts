@@ -36,7 +36,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit(): Promise<void> {
-    const CONNECT_GUARD_MS = 10_000;
+    const CONNECT_GUARD_MS = 8_000;
     let settle: () => void;
     const settled = new Promise<void>((resolve) => (settle = resolve));
     const guard = new Promise<void>((_resolve) =>
