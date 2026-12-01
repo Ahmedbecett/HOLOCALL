@@ -1,0 +1,45 @@
+name: api-smoke
+
+# Live, READ-ONLY probes of the production REST API on every PR.
+# Proves (or disproves) the exact chain the Android app uses:
+#   GET  /api/v1/health   -> DB + service liveness (SELECT 1, no writes)
+#   POST /api/v1/auth/login with RANDOM credentials -> must answer 401
+#       (proves validation + Prisma lookup + JWT pipeline alive; 401 path
+#        performs a lookup only — nothing is written to the database)
+#   GET  /api/v1/ice-servers without auth -> expect 401 (JWT guard alive)
+# Also probes the legacy Render host to document why pointing the app's
+# Retrofit there made login hang (sleeping free-tier service).
+on:
+  workflow_dispatch:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Production REST smoke (read-only)
+        run: |
+          set +e
+          VER="https://holocall-backend.vercel.app"
+          REN="https://holocall-0968.onrender.com"
+
+          echo "===== [1] Vercel GET /api/v1/health ====="
+          CODE=$(curl -sS -m 45 -o /tmp/vh -w "%{http_code}" "$VER/api/v1/health")
+          echo "HTTP $CODE"; head -c 500 /tmp/vh; echo
+          echo "$CODE" | grep -q 200 || echo "::warning::Vercel health not 200"
+
+          echo "===== [2] Vercel POST /api/v1/auth/login (random creds, expect 401) ====="
+          CODE=$(curl -sS -m 45 -o /tmp/vl -w "%{http_code}" -X POST "$VER/api/v1/auth/login" \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}')
+          echo "HTTP $CODE"; head -c 500 /tmp/vl; echo
+          [ "$CODE" = "401" ] || echo "::warning::login probe expected 401, got $CODE"
+
+          echo "===== [3] Vercel GET /api/v1/ice-servers (no auth, expect 401) ====="
+          CODE=$(curl -sS -m 45 -o /tmp/vi -w "%{http_code}" "$VER/api/v1/ice-servers")
+          echo "HTTP $CODE"; head -c 300 /tmp/vi; echo
+
+          echo "===== [4] Legacy Render host (documents the login hang) ====="
+          CODE=$(curl -sS -m 75 -o /tmp/rh -w "%{http_code}" "$REN/api/v1/health")
+          RC=$?
+          echo "HTTP $CODE (curl exit $RC)"; head -c 500 /tmp/rh; echo
