@@ -161,6 +161,12 @@ class HologramRenderer : GLSurfaceView.Renderer {
     @Volatile
     private var personSourceAspect = 0.5625f
 
+    // "Emerges from the phone screen" entrance: time of the first cut-out
+    // arrival drives a 0→1 progress that lifts the person out of the
+    // projection base with a brightness burst (replayed on reconnection).
+    @Volatile
+    private var personFirstTsNanos = 0L
+
     private var personQuadBuffer: FloatBuffer? = null
 
     private var bgQuadBuffer: FloatBuffer? = null
@@ -348,7 +354,17 @@ class HologramRenderer : GLSurfaceView.Renderer {
         personBitmap = bitmap
         personActive = bitmap != null
         if (bitmap != null && sourceAspect > 0.05f) personSourceAspect = sourceAspect
+        if (bitmap != null && personFirstTsNanos == 0L) personFirstTsNanos = System.nanoTime()
+        if (bitmap == null) personFirstTsNanos = 0L
         personDirty = true
+    }
+
+    /** Entrance progress: 0 = inside the base, 1 = fully risen (≈1.4 s). */
+    private fun emergenceProgress(): Float {
+        if (personFirstTsNanos == 0L) return 1f
+        val elapsed = (System.nanoTime() - personFirstTsNanos) / 1.4e9f
+        val p = elapsed.coerceIn(0f, 1f)
+        return p * p * (3f - 2f * p) // smoothstep
     }
 
     /** GL-thread upload of the latest cut-out into the person texture. */
@@ -416,9 +432,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
         Matrix.setIdentityM(mvp, 0)
         GLES20.glUniformMatrix4fv(uniform(personProgram, "uMVP"), 1, false, viewProjection, 0)
-
         GLES20.glUniform1f(uniform(personProgram, "uTime"), timeSeconds)
         GLES20.glUniform1f(uniform(personProgram, "uSpeaking"), speakingLevel)
+        GLES20.glUniform1f(uniform(personProgram, "uEmergence"), emergenceProgress())
         GLES20.glUniform3f(uniform(personProgram, "uTint"), glowColor[0], glowColor[1], glowColor[2])
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
@@ -683,6 +699,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val PERSON_VERTEX = """
         uniform mat4 uMVP;
+        uniform float uEmergence;
         attribute vec3 aPos;
         attribute vec2 aUV;
         varying vec2 vUV;
@@ -690,7 +707,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
         void main() {
             vUV = aUV;
             vH = clamp(aPos.y / 1.8, 0.0, 1.0);
-            gl_Position = uMVP * vec4(aPos, 1.0);
+            // Holographic emergence: the person rises out of the projection base.
+            vec3 p = aPos;
+            p.y += (1.0 - uEmergence) * -0.85 * (1.0 - vH);
+            gl_Position = uMVP * vec4(p, 1.0);
         }
     """
 
@@ -701,6 +721,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         uniform sampler2D uTex;
         uniform float uTime;
         uniform float uSpeaking;
+        uniform float uEmergence;
         uniform vec3 uTint;
         void main() {
             vec4 tex = texture2D(uTex, vUV);
@@ -711,7 +732,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
             vec3 col = tex.rgb * (0.55 + 0.45 * uTint) * scan * bands * flicker;
             float glowBand = smoothstep(0.0, 0.12, vH) * (1.0 - smoothstep(0.86, 1.0, vH));
             col += uTint * (0.25 + uSpeaking * 0.35) * glowBand;
-            float alpha = tex.a * (0.62 + 0.38 * flicker);
+            // Brighter while emerging (materialization burst).
+            col += uTint * (1.0 - uEmergence) * 0.9;
+            float alpha = tex.a * (0.62 + 0.38 * flicker) * uEmergence;
             gl_FragColor = vec4(col, alpha);
         }
     """

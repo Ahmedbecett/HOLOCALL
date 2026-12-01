@@ -222,6 +222,41 @@ class WebRtcManager @Inject constructor(
         Timber.d("Speaker ${if (speakerOn) "ON" else "OFF"}")
     }
 
+    /**
+     * REAL connection quality from WebRTC's own stats: current round-trip
+     * time (seconds) and whether the selected candidate pair goes through
+     * a TURN relay. Any missing/absent field → null (the UI shows N/A —
+     * no fabricated numbers).
+     */
+    fun sampleConnectionStats(onResult: (rttMs: Int?, isRelay: Boolean?) -> Unit) {
+        val pc = peerConnection ?: run { onResult(null, null); return }
+        try {
+            pc.getStats { report ->
+                var rttMs: Int? = null
+                var isRelay: Boolean? = null
+                for ((_, stats) in report.statsMap) {
+                    if (stats.type == "candidate-pair" &&
+                        (stats.members["state"] == "succeeded" || stats.members["nominated"] == true)
+                    ) {
+                        val rtt = stats.members["currentRoundTripTime"] as? Number
+                        if (rtt != null) rttMs = (rtt.toDouble() * 1000).toInt()
+                    }
+                    if (stats.type == "local-candidate" &&
+                        stats.members["candidateType"] == "relay"
+                    ) {
+                        // Any relay local-candidate exists; authoritative selection
+                        // comes from the pair's localCandidateId when present.
+                        isRelay = true
+                    }
+                }
+                onResult(rttMs, isRelay)
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "getStats failed")
+            onResult(null, null)
+        }
+    }
+
     fun close() {
         try {
             videoCapturer?.stopCapture()

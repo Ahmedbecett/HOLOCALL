@@ -6,6 +6,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,10 +21,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import com.google.ar.core.ArCoreApk
+import com.holocall.app.ar.ArHologramView
 import com.holocall.app.BuildConfig
+import com.holocall.app.presence.DeviceInfoCollector
 import com.holocall.app.service.CallService
 import com.holocall.app.signaling.SignalingClient
 import com.holocall.app.webrtc.FaceTrackingSink
@@ -35,9 +40,11 @@ import com.holocall.calls.presentation.ActiveCallScreen
 import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
 import com.holocall.design.theme.HolocallTheme
+import com.holocall.network.data.local.CallPreferences
 import com.holocall.network.data.local.TokenManager
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.webrtc.IceCandidate
@@ -131,9 +138,45 @@ class CallActivity : ComponentActivity() {
     private val livePersonAspectState = mutableStateOf(0.5625f)
     private var personSegmenter: LivePersonSegmenter? = null
 
+    // Digital glass mirror + REAL connection stats (getStats) + AR support.
+    private val peerDeviceState = mutableStateOf<JSONObject?>(null)
+    private val netRttState = mutableStateOf<Int?>(null)
+    private val netRelayState = mutableStateOf<Boolean?>(null)
+    private val arStatusState = mutableStateOf("")
+    private var callPreferences: CallPreferences? = null
+    private var deviceInfoJob: kotlinx.coroutines.Job? = null
+    private var statsJob: kotlinx.coroutines.Job? = null
+
+    @Volatile
+    private var arSupported = false
+
+    /** Honest ARCore support check (optional feature — never blocks the call). */
+    private fun checkArSupport() {
+        arSupported = try {
+            val availability = ArCoreApk.getInstance().checkAvailability(this)
+            if (availability == ArCoreApk.Availability.UNKNOWN_CHECKING ||
+                availability == ArCoreApk.Availability.UNKNOWN_TIMED_OUT
+            ) {
+                Thread {
+                    arSupported = ArCoreApk.getInstance().checkAvailability(this).isSupported
+                }.apply { isDaemon = true }.start()
+                false
+            } else {
+                availability.isSupported
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "ARCore availability check failed")
+            false
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Holographic Presence: consent store + honest ARCore support check.
+        callPreferences = CallPreferences(this)
+        checkArSupport()
 
         // The hologram stage is a full-screen GLSurfaceView: its surface is
         // composited BELOW the window, so the window background must be
@@ -211,6 +254,34 @@ class CallActivity : ComponentActivity() {
                         presenceSmile = peerPresenceSmile.value,
                         livePerson = livePersonState.value,
                         livePersonAspect = livePersonAspectState.value,
+                        peerDeviceDescribe = DeviceInfoCollector.describe(peerDeviceState.value),
+                        peerBattery = DeviceInfoCollector.batteryPercent(peerDeviceState.value),
+                        peerCharging = DeviceInfoCollector.isCharging(peerDeviceState.value),
+                        netRttMs = netRttState.value,
+                        netRelay = netRelayState.value,
+                        arStatus = arStatusState.value,
+                        arStage = if (callData.callType == "AR" && arSupported) { {
+                            AndroidView(
+                                factory = { ctx ->
+                                    ArHologramView(ctx, onReady = { ok ->
+                                        if (!ok) {
+                                            arSupported = false
+                                            runOnUiThread {
+                                                Toast.makeText(
+                                                    this@CallActivity,
+                                                    "AR unavailable on this device — 3D hologram stage",
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
+                                        }
+                                    }).apply {
+                                        onStatus = { st -> arStatusState.value = st }
+                                        setLivePerson(livePersonState.value)
+                                    }
+                                },
+                                update = { view -> view.setLivePerson(livePersonState.value) },
+                            )
+                        } } else null,
                         onToggleMic = { handleToggleMic() },
                         onToggleSpeaker = { handleToggleSpeaker() },
                         onToggleCamera = { handleToggleCamera() },
@@ -391,6 +462,10 @@ class CallActivity : ComponentActivity() {
                 }
             }
 
+            override fun onDeviceInfo(device: JSONObject) {
+                runOnUiThread { peerDeviceState.value = device }
+            }
+
             override fun onAuthError(message: String) {
                 Timber.w("Signaling auth error: $message")
                 runOnUiThread { callEndedSignal.value = true }
@@ -410,6 +485,34 @@ class CallActivity : ComponentActivity() {
         // the call sends) drives the peer's hologram head + smile.
         faceSink = FaceTrackingSink { yaw, roll, smile -> client.sendPresence(id, yaw, roll, smile) }
         webrtcManager.addLocalFrameSink(faceSink!!)
+
+        // Digital glass mirror (Phase C): send THIS device's info every 60 s
+        // — ONLY if the user enabled consent in Settings (privacy-first).
+        deviceInfoJob = lifecycleScope.launch {
+            while (true) {
+                try {
+                    if (callPreferences?.shareDeviceInfoOnce() == true) {
+                        client.sendDeviceInfo(id, DeviceInfoCollector.collect(this@CallActivity))
+                    }
+                } catch (t: Throwable) {
+                    Timber.w(t, "device-info send failed")
+                }
+                kotlinx.coroutines.delay(60_000)
+            }
+        }
+
+        // REAL connection truth for the mirror panel: WebRTC getStats every 5 s.
+        statsJob = lifecycleScope.launch {
+            while (true) {
+                webrtcManager.sampleConnectionStats { rtt, relay ->
+                    runOnUiThread {
+                        netRttState.value = rtt
+                        netRelayState.value = relay
+                    }
+                }
+                kotlinx.coroutines.delay(5_000)
+            }
+        }
 
         client.joinRoom(id)
     }
@@ -531,6 +634,8 @@ class CallActivity : ComponentActivity() {
         faceSink?.close()
         personSegmenter?.close()
         personSegmenter = null
+        deviceInfoJob?.cancel()
+        statsJob?.cancel()
         faceSink = null
         // Only tear down media when the user really leaves (not on rotation —
         // configChanges handles orientation; this activity only dies on finish).

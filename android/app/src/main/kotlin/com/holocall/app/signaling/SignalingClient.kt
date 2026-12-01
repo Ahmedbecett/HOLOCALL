@@ -51,6 +51,12 @@ class SignalingClient(
         /** Peer's facial presence: head yaw/roll in degrees (-35..35) + smile 0..1. */
         fun onPresence(yaw: Float, roll: Float, smile: Float) {}
 
+        /**
+         * Peer's device mirror (battery/manufacturer/model) — delivered
+         * only when the PEER enabled the share consent in their Settings.
+         */
+        fun onDeviceInfo(device: JSONObject) {}
+
         /** JWT invalid/missing — the server will disconnect us. */
         fun onAuthError(message: String)
 
@@ -132,6 +138,11 @@ class SignalingClient(
                 data.optDouble("s", 0.0).toFloat(),
             )
         }
+        on("device-info") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            val device = data.optJSONObject("device") ?: return@on
+            listener.onDeviceInfo(device)
+        }
 
         socket.connect()
     }
@@ -182,6 +193,11 @@ class SignalingClient(
             "r" to roll.toDouble(),
             "s" to smile.toDouble(),
         )
+    }
+
+    /** Device mirror payload (consent-gated on the SENDER side in Settings). */
+    fun sendDeviceInfo(roomId: String, device: JSONObject) {
+        emit("device-info", roomId, "device" to device)
     }
 
     fun disconnect() {

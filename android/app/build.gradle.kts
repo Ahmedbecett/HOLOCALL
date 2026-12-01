@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 16
-        versionName = "1.2.7"
+        versionCode = 17
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -104,6 +104,10 @@ dependencies {
 
     // MediaPipe Tasks Vision (Apache-2.0) — SelfieSegmenter for Holographic Presence (Phase C).
     implementation(libs.mediapipe.tasks.vision)
+
+    // ARCore (Google, free) — AR Holographic Presence: plane detection,
+    // anchors, instant placement, depth (Phase C).
+    implementation(libs.ar.core)
 
     // AndroidX Core
     implementation(libs.core.ktx)
