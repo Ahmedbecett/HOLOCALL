@@ -43,6 +43,14 @@
       "destination": "/api/probes/appmodule"
     },
     {
+      "source": "/api/probe/idx1",
+      "destination": "/api/probes/idx1"
+    },
+    {
+      "source": "/api/probe/idx2",
+      "destination": "/api/probes/idx2"
+    },
+    {
       "source": "/api/docs",
       "destination": "/api/index"
     },
