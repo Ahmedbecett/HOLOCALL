@@ -232,7 +232,8 @@ jobs:
             PEER=$(python3 -c "import json;d=json.load(open('/tmp/srch.json')) if open('/tmp/srch.json').read().startswith('[') else [];print(next((x['id'] for x in d if isinstance(x,dict)), ''))" 2>/dev/null || echo "")
             CNVC=000; SNDC=000; RDC=000; MSC=0
             if [ -n "$PEER" ]; then
-              curl -sS -m 60 -o /tmp/cnv.json -w "%{http_code}" -X POST "$VER/api/v1/conversations" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" -d "{"otherUserId":"$PEER"}" > /tmp/cnvc.txt
+              CNV_BODY='{"otherUserId":"'"$PEER"'"}'
+              curl -sS -m 60 -o /tmp/cnv.json -w "%{http_code}" -X POST "$VER/api/v1/conversations" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" -d "$CNV_BODY" > /tmp/cnvc.txt
               CNVC=$(cat /tmp/cnvc.txt)
               CID=$(python3 -c "import json;print(json.load(open('/tmp/cnv.json')).get('id',''))" 2>/dev/null || echo "")
               if [ -n "$CID" ]; then
