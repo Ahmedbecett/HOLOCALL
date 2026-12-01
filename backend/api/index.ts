@@ -12,21 +12,34 @@
  * is NOT supported by serverless — it keeps living on the Render free
  * deployment (WS_SIGNALING_URL in the Android app is unchanged).
  *
- * The handler is cached across warm invocations; cold starts rebuild it.
+ * ## Why every heavy import is DYNAMIC and guarded
+ *
+ * A static `import { AppModule } from '../src/app.module'` loads the whole
+ * dependency graph (Prisma engines, firebase-admin, socket.io, bull, ...)
+ * at MODULE-LOAD time — before this handler ever runs. If any of those
+ * steps hangs or hard-crashes the isolate, the request produces ZERO bytes
+ * forever and NO diagnostic can ever fire. That was the "server is silent"
+ * incident: /api/ping (pure Node, no deps) answered instantly while every
+ * /api/v1 route hung indefinitely.
+ *
+ * Now each heavy step is a dynamic import raced against its own guard, in
+ * order: prisma client import → prisma engine construction → app module
+ * import → Nest context creation → wiring → init. The bootStage breadcrumb
+ * travels into every diagnostic response (503 watchdog / 500 fallback), so
+ * production pinpoints the exact hung step. A guard timeout does NOT cache
+ * anything: the pending load keeps running in the background and the next
+ * warm invocation picks up wherever it reached.
  */
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
 // compression ships a CJS `module.exports` (the middleware function itself).
-// CI's tsc (esModuleInterop=false) accepts a namespace import, but Vercel's
-// @vercel/node FORCES esModuleInterop=true, where `import * as compression`
-// is a non-callable namespace (TS2349). A plain require() works identically
-// in both environments — same trick documented in src/main.ts.
+// A default import compiles to `compression_1.default(...)` and crashes at
+// boot under Vercel's esModuleInterop=true — namespace/require works in both.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const compression = require('compression') as (...args: any[]) => any;
 import serverless from 'serverless-http';
-import { AppModule } from '../src/app.module';
 import { ConfigService } from '@nestjs/config';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor';
@@ -34,11 +47,10 @@ import { RequestIdMiddleware } from '../src/common/middleware/request-id.middlew
 
 let cachedHandler: any = null;
 
-// Boot-stage breadcrumb: the 503 watchdog diagnostic reports the LAST
-// completed stage so a hung cold start is pinpointed (e.g. stuck inside
-// NestFactory.create = module init, vs stuck before init = wiring).
+// Boot-stage breadcrumb: reported in every diagnostic response so a hung
+// cold start is pinpointed to the exact step.
 const bootStage: { stage: string; since: number } = {
-  stage: 'not-started',
+  stage: 'handler-entered',
   since: Date.now(),
 };
 
@@ -48,13 +60,40 @@ function markStage(stage: string): void {
   console.log(`[BOOT-STAGE] ${stage}`);
 }
 
+/** Race a (dynamic-import or boot) step against a guard; label the timeout. */
+async function guarded<T>(step: () => Promise<T>, label: string, ms: number): Promise<T> {
+  return Promise.race([
+    step(),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`GUARD_TIMEOUT:${label}(${ms}ms)`)), ms),
+    ),
+  ]);
+}
+
 async function createHandler(): Promise<any> {
   const logger = new Logger('VercelBootstrap');
   logger.log('Cold start: building Nest application context');
 
   try {
+    // ---- STEP 1: prisma client import (schema + engine binding paths) ----
+    markStage('import-prisma-client');
+    const prismaModule = await guarded(() => import('@prisma/client'), 'import @prisma/client', 20_000);
+    markStage('import-prisma-client-done');
+
+    // ---- STEP 2: prisma engine construction (spawns the query engine) ----
+    markStage('prisma-engine-construct');
+    const probeClient = new prismaModule.PrismaClient();
+    markStage('prisma-engine-constructed');
+    void probeClient.$disconnect().catch(() => undefined);
+
+    // ---- STEP 3: the full Nest dependency graph ----
+    markStage('import-app-module');
+    const appModule = await guarded(() => import('../src/app.module'), 'import src/app.module', 40_000);
+    markStage('app-module-imported');
+
+    // ---- STEP 4: Nest context ----
     markStage('nest-create');
-    const app = await NestFactory.create(AppModule, { bufferLogs: true });
+    const app = await NestFactory.create(appModule.AppModule, { bufferLogs: true });
     markStage('modules-created');
     const configService = app.get(ConfigService);
     const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');
@@ -94,7 +133,7 @@ async function createHandler(): Promise<any> {
       .addBearerAuth()
       .addTag('auth', 'Authentication endpoints')
       .addTag('users', 'User management')
-      .addTag('profiles', 'User profiles')
+      .addTag('profiles', 'Profile management')
       .addTag('contacts', 'Contacts and friendships')
       .addTag('avatars', 'Digital avatar management')
       .addTag('calls', 'Call management')
@@ -110,6 +149,7 @@ async function createHandler(): Promise<any> {
     // bridges the express instance to Vercel's request/response model.
     await app.init();
     markStage('init-done');
+
     cachedHandler = serverless(app.getHttpAdapter().getInstance());
     return cachedHandler;
   } catch (error: any) {
@@ -118,13 +158,14 @@ async function createHandler(): Promise<any> {
     // surfaced as JSON in the HTTP response itself.
     const message = error?.message || String(error);
     const stack = (error?.stack || '').split('\n').slice(0, 8).join(' | ');
-    console.error('[BOOT-FAILURE]', message, stack);
+    console.error('[BOOT-FAILURE]', bootStage.stage, message, stack);
     return async (_req: any, res: any) => {
       res.statusCode = 500;
       res.setHeader('content-type', 'application/json');
       res.end(
         JSON.stringify({
           boot: 'failed',
+          lastBootStage: bootStage.stage,
           error: message,
           stack,
           hint: 'Send this JSON to the developer — it is the real cause.',
@@ -137,12 +178,11 @@ async function createHandler(): Promise<any> {
 export default async function handler(req: any, res: any) {
   try {
     if (!cachedHandler) {
-      // WATCHDOG: cold start (Nest context + Prisma connect) must NEVER hang
-      // a request silently. Race boot against 12s; on timeout answer an
-      // honest 503 diagnostic WITHOUT caching — boot keeps running in the
-      // background and the next invocation uses it once ready (e.g. a
-      // suspended Neon compute that woke up mid-flight).
-      const BOOT_GUARD_MS = 25_000;
+      // WATCHDOG: cold start must NEVER hang a request silently. Race boot
+      // against 40s; on timeout answer an honest 503 diagnostic WITHOUT
+      // caching — boot keeps running in the background and the next warm
+      // invocation uses it once ready.
+      const BOOT_GUARD_MS = 40_000;
       const bootPromise = createHandler();
       const winner = await Promise.race([
         bootPromise,
@@ -161,7 +201,7 @@ export default async function handler(req: any, res: any) {
         JSON.stringify({
           boot: 'slow',
           lastBootStage: bootStage.stage,
-          hint: 'Cold start exceeded the 25s watchdog. lastBootStage pinpoints where it is stuck (prisma connect is guarded to 8s and cannot be the sole cause of >25s). The function keeps booting; retry in a few seconds.',
+          hint: 'Cold start exceeded the 40s watchdog. lastBootStage pinpoints the step in progress (each import/engine step is separately guarded and will surface a GUARD_TIMEOUT label if it truly hangs). Retry in a few seconds.',
         }),
       );
       return;
@@ -177,6 +217,7 @@ export default async function handler(req: any, res: any) {
       res.end(
         JSON.stringify({
           stage: 'request',
+          lastBootStage: bootStage.stage,
           error: message,
           stack,
         }),
@@ -184,4 +225,3 @@ export default async function handler(req: any, res: any) {
     }
   }
 }
-
