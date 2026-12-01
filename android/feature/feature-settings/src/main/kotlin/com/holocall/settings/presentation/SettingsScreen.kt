@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.holocall.design.theme.HolocallColors
 
 /**
@@ -50,6 +51,63 @@ fun SettingsScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // ===== Language ("all the languages of the world") =====
+            var showLangDialog by remember { mutableStateOf(false) }
+            var selectedLang by remember { mutableStateOf("") }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            LaunchedEffect(Unit) {
+                selectedLang = com.holocall.common.util.LanguageManager.selected(context)
+            }
+
+            SettingsSection(title = "Language / اللغة") {
+                SettingsItem(
+                    icon = Icons.Default.Language,
+                    title = "App language",
+                    subtitle = if (selectedLang.isBlank()) "🌐 System (device language)"
+                    else com.holocall.common.util.LanguageManager.SUPPORTED
+                        .firstOrNull { it.first == selectedLang }?.second ?: selectedLang,
+                    onClick = { showLangDialog = true },
+                )
+            }
+
+            if (showLangDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLangDialog = false },
+                    title = { Text("App language") },
+                    text = {
+                        Column {
+                            com.holocall.common.util.LanguageManager.SUPPORTED.forEach { (code, label) ->
+                                TextButton(
+                                    onClick = {
+                                        com.holocall.common.util.LanguageManager.setSelected(context, code)
+                                        selectedLang = code
+                                        showLangDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (selectedLang == code) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (selectedLang == code) HolocallColors.PrimaryBlue else HolocallColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(label, color = HolocallColors.TextPrimary)
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Default follows your device language — restarting the app applies it fully.",
+                                fontSize = 11.sp,
+                                color = HolocallColors.TextSecondary,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showLangDialog = false }) { Text("Done") }
+                    },
+                )
+            }
+
             // Account section
             SettingsSection(title = "Account") {
                 SettingsItem(

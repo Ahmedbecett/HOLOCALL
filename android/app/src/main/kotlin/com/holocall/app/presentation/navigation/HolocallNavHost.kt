@@ -238,12 +238,35 @@ fun HolocallNavHost(
         composable(MainRoutes.Messages.route) {
             MessagesScreen(
                 viewModel = hiltViewModel(),
-                onOpenConversation = { conversationId ->
-                    // TODO: Open conversation
+                onOpenConversation = { conversationId, peerName ->
+                    navController.navigate(MainRoutes.Chat.create(conversationId, peerName))
                 },
                 onNewMessage = {
-                    // TODO: Navigate to new message
+                    navController.navigate(MainRoutes.Contacts.route)
                 },
+            )
+        }
+
+        // Chat detail: text + voice notes + location sharing
+        composable(
+            MainRoutes.Chat.route,
+            arguments = listOf(
+                androidx.navigation.navArgument("conversationId") {
+                    type = androidx.navigation.NavType.StringType
+                },
+                androidx.navigation.navArgument("peerName") {
+                    type = androidx.navigation.NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { backStackEntry ->
+            val conversationId = backStackEntry.arguments?.getString("conversationId") ?: ""
+            val peerNameArg = backStackEntry.arguments?.getString("peerName") ?: ""
+            com.holocall.messages.presentation.ChatScreen(
+                conversationId = conversationId,
+                peerName = peerNameArg,
+                onBack = { navController.popBackStack() },
+                viewModel = hiltViewModel(),
             )
         }
 

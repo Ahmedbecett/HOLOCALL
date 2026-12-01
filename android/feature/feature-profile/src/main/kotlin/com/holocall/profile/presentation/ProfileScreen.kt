@@ -2,17 +2,27 @@
 
 package com.holocall.profile.presentation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.holocall.design.theme.HolocallColors
+import com.holocall.network.BuildConfig
 
 /**
  * Profile Screen - Shows user's profile, avatar, and actions.
@@ -28,6 +38,29 @@ fun ProfileScreen(
 ) {
     val profileState by viewModel?.profileState?.collectAsState() ?: remember {
         mutableStateOf(ProfileState.Loading)
+    }
+    val editState by viewModel?.editState?.collectAsState() ?: remember {
+        mutableStateOf(EditProfileState())
+    }
+    val authHeader by viewModel?.authHeader?.collectAsState() ?: remember {
+        mutableStateOf("")
+    }
+
+    val context = LocalContext.current
+    var showEditDialog by remember { mutableStateOf(false) }
+    var pickedImageUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var bioInput by remember { mutableStateOf("") }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri -> if (uri != null) pickedImageUri = uri }
+
+    // Close the dialog when the save completes
+    LaunchedEffect(editState.done) {
+        if (editState.done) {
+            showEditDialog = false
+            pickedImageUri = null
+        }
     }
 
     Scaffold(
@@ -62,20 +95,69 @@ fun ProfileScreen(
                 is ProfileState.Success -> {
                     val profile = (profileState as ProfileState.Success).data
 
-                    // Avatar display
-                    Surface(
-                        modifier = Modifier.size(100.dp),
-                        shape = MaterialTheme.shapes.medium,
-                        color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.Person,
-                                contentDescription = "Avatar",
-                                modifier = Modifier.size(50.dp),
-                                tint = HolocallColors.PrimaryBlue,
+                    // Profile photo (uploaded via POST /media, streamed via GET /media/:id
+                    // with the JWT header) — tap to choose a new photo from the phone.
+                    Box(contentAlignment = Alignment.Center) {
+                        val imgKey = (profileState as? ProfileState.Success)?.data?.profileImageKey
+                        val mediaUrl = imgKey?.takeIf { it.startsWith("db:") }
+                            ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
+                        if (mediaUrl != null) {
+                            AsyncImage(
+                                model = coil.request.ImageRequest.Builder(context)
+                                    .data(mediaUrl)
+                                    .addHeader("Authorization", authHeader)
+                                    .build(),
+                                contentDescription = "Profile photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(110.dp)
+                                    .clip(CircleShape)
+                                    .clickable { photoPicker.launch("image/*") },
                             )
+                        } else {
+                            Surface(
+                                modifier = Modifier
+                                    .size(100.dp)
+                                    .clickable { photoPicker.launch("image/*") },
+                                shape = CircleShape,
+                                color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Person,
+                                        contentDescription = "Avatar",
+                                        modifier = Modifier.size(50.dp),
+                                        tint = HolocallColors.PrimaryBlue,
+                                    )
+                                }
+                            }
                         }
+                        // Small camera badge
+                        Surface(
+                            shape = CircleShape,
+                            color = HolocallColors.PrimaryBlue,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(30.dp)
+                                .clickable { photoPicker.launch("image/*") },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.CameraAlt,
+                                    contentDescription = "Change photo",
+                                    tint = HolocallColors.TextPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (pickedImageUri != null) {
+                        Text(
+                            "Photo selected — open Edit Profile to save",
+                            fontSize = 12.sp,
+                            color = HolocallColors.Success,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -166,7 +248,10 @@ fun ProfileScreen(
 
                     // Actions
                     OutlinedButton(
-                        onClick = onEditProfile,
+                        onClick = {
+                            bioInput = (profileState as? ProfileState.Success)?.data?.bio ?: ""
+                            showEditDialog = true
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
@@ -190,21 +275,81 @@ fun ProfileScreen(
                 }
 
                 is ProfileState.Error -> {
-                    Text(
-                        text = (profileState as ProfileState.Error).message,
-                        color = HolocallColors.Error,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = { viewModel?.loadProfile() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HolocallColors.PrimaryBlue,
-                        ),
-                    ) {
-                        Text("Retry")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            (profileState as ProfileState.Error).message,
+                            color = HolocallColors.Error,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(onClick = { viewModel?.loadProfile() }) { Text("Retry") }
                     }
                 }
+
+                else -> {}
             }
+        }
+
+        // Facebook-style Edit Profile: display name (read-only username shown), bio + photo
+        if (showEditDialog) {
+            AlertDialog(
+                onDismissRequest = { showEditDialog = false },
+                title = { Text("Edit Profile") },
+                text = {
+                    Column {
+                        if (pickedImageUri != null) {
+                            Text("New photo selected ✓", color = HolocallColors.Success, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                        OutlinedButton(
+                            onClick = { photoPicker.launch("image/*") },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Choose profile photo")
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = bioInput,
+                            onValueChange = { bioInput = it },
+                            label = { Text("Bio") },
+                            placeholder = { Text("Tell people about yourself…") },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (editState.error != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(editState.error ?: "", color = HolocallColors.Error, fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel?.saveProfile(
+                                bio = bioInput,
+                                imageUri = pickedImageUri,
+                            )
+                        },
+                        enabled = !editState.working,
+                    ) {
+                        if (editState.working) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = HolocallColors.TextPrimary,
+                            )
+                        } else {
+                            Text("Save")
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
+                },
+            )
         }
     }
 }

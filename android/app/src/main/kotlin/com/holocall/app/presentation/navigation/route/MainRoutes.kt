@@ -8,6 +8,10 @@ sealed class MainRoutes(val route: String) {
     data object Contacts : MainRoutes("contacts")
     data object Calls : MainRoutes("calls")
     data object Messages : MainRoutes("messages")
+    data object Chat : MainRoutes("chat/{conversationId}/{peerName}") {
+        fun create(conversationId: String, peerName: String): String =
+            "chat/$conversationId/${android.net.Uri.encode(peerName)}"
+    }
     data object Profile : MainRoutes("profile")
     data object Settings : MainRoutes("settings")
     data object AvatarCreation : MainRoutes("avatar_creation")

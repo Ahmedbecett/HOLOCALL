@@ -40,6 +40,11 @@ object HolocallColors {
     val SurfaceDark = Color(0xFF1A1F2E)
     val SurfaceCard = Color(0xFF1E2333)
     val Divider = Color(0xFF2A3040)
+
+    // Light-mode surfaces (theme follows the device — do NOT force dark)
+    val LightSurface = Color(0xFFF6F7FB)
+    val LightBubble = Color(0xFFFFFFFF)
+    val TextOnLight = Color(0xFF14161D)
 }
 
 /**
@@ -66,15 +71,41 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 /**
+ * Light color scheme — mirrors the dark palette's hues on light surfaces so
+ * HOLOCALL adapts to the device theme (user request: do NOT force dark mode;
+ * follow the phone).
+ */
+private val LightColorScheme = lightColorScheme(
+    primary = HolocallColors.PrimaryBlue,
+    onPrimary = Color.White,
+    primaryContainer = HolocallColors.PrimaryBlue.copy(alpha = 0.15f),
+    onPrimaryContainer = Color(0xFF0A2A66),
+    secondary = HolocallColors.PrimaryPurple,
+    onSecondary = Color.White,
+    secondaryContainer = HolocallColors.PrimaryPurple.copy(alpha = 0.15f),
+    onSecondaryContainer = Color(0xFF3A1B77),
+    background = Color(0xFFF6F7FB),
+    onBackground = Color(0xFF14161D),
+    surface = Color.White,
+    onSurface = Color(0xFF14161D),
+    surfaceVariant = Color(0xFFE7EAF2),
+    onSurfaceVariant = Color(0xFF4A5266),
+    error = HolocallColors.Error,
+    onError = Color.White,
+    outline = Color(0xFFC6CCDA),
+)
+
+/**
  * HOLOCALL Theme composable.
- * Forces dark theme as per the design specification.
+ * Follows the DEVICE theme by default (light during the day / dark at night
+ * per system setting). The app no longer forces dark mode.
  */
 @Composable
 fun HolocallTheme(
-    useDarkTheme: Boolean = true, // HOLOCALL is dark-only per spec
+    useDarkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (useDarkTheme) DarkColorScheme else DarkColorScheme // Always dark
+    val colorScheme = if (useDarkTheme) DarkColorScheme else LightColorScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -88,11 +119,11 @@ fun HolocallTheme(
                     ctx = ctx.baseContext
                 }
                 val window = (ctx as? Activity)?.window ?: return@runCatching
-                window.statusBarColor = HolocallColors.PrimaryBackground.toArgb()
-                window.navigationBarColor = HolocallColors.PrimaryBackground.toArgb()
+                window.statusBarColor = colorScheme.background.toArgb()
+                window.navigationBarColor = colorScheme.background.toArgb()
                 WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = false
-                    isAppearanceLightNavigationBars = false
+                    isAppearanceLightStatusBars = !useDarkTheme
+                    isAppearanceLightNavigationBars = !useDarkTheme
                 }
             }
         }

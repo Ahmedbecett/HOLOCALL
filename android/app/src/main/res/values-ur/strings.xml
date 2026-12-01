@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_title">HOLOCALL میں خوش آمدید</string>
+    <string name="welcome_subtitle">3D ڈیجیٹل انسانوں سے جڑیں</string>
+    <string name="create_account">اکاؤنٹ بنائیں</string>
+    <string name="login">سائن ان</string>
+    <string name="email">ای میل</string>
+    <string name="password">پاس ورڈ</string>
+    <string name="username">صارف نام</string>
+    <string name="home">ہوم</string>
+    <string name="contacts">رابطے</string>
+    <string name="calls">کالز</string>
+    <string name="messages">پیغامات</string>
+    <string name="profile">پروفائل</string>
+    <string name="settings">ترتیبات</string>
+    <string name="incoming_call">آنے والی کال</string>
+    <string name="call_ended">کال ختم ہو گئی</string>
+    <string name="answer">جواب دیں</string>
+    <string name="decline">مسترد کریں</string>
+    <string name="mute">خاموش</string>
+    <string name="unmute">آواز کھولیں</string>
+    <string name="end_call">کال ختم کریں</string>
+    <string name="add_friend">دوست شامل کریں</string>
+    <string name="accept">قبول کریں</string>
+    <string name="reject">مسترد</string>
+    <string name="block">بلاک</string>
+    <string name="type_message">پیغام لکھیں…</string>
+    <string name="send">بھیجیں</string>
+    <string name="voice_message">صوتی پیغام</string>
+    <string name="edit_profile">پروفائل ترمیم کریں</string>
+</resources>

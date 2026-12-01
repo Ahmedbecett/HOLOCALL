@@ -1,6 +1,8 @@
 package com.holocall.network.data.remote
 
 import com.holocall.network.data.model.*
+import okhttp3.MultipartBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.*
 
@@ -155,6 +157,18 @@ interface HolocallApiClient {
         @Path("id") id: String,
         @Body request: SendMessageRequest,
     ): Response<MessageResponse>
+
+    // ============================================
+    // Media (avatars, voice notes) — DB-backed, JWT required
+    // ============================================
+
+    @Multipart
+    @POST("media")
+    suspend fun uploadMedia(@Part file: MultipartBody.Part): Response<MediaUploadResponse>
+
+    @Streaming
+    @GET("media/{id}")
+    suspend fun fetchMedia(@Path("id") id: String): Response<ResponseBody>
 
     // ============================================
     // Devices (FCM push token registration)
