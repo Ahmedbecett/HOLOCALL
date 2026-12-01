@@ -47,15 +47,15 @@
     },
     {
       "source": "/api/docs",
-      "destination": "/api/index"
+      "destination": "/api/gateway"
     },
     {
       "source": "/api/v1",
-      "destination": "/api/index"
+      "destination": "/api/gateway"
     },
     {
       "source": "/api/v1/(.*)",
-      "destination": "/api/index"
+      "destination": "/api/gateway"
     }
   ]
 }
