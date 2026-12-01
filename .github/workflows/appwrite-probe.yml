@@ -50,6 +50,16 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=holocall-schema-apply" | python3 -c "import json,sys; print(json.load(sys.stdin)['value'])")
           echo "oidc token length: ${#OIDC}"
 
+          # Wait until the setup endpoint EXISTS on prod (404 => deploy not live yet).
+          for i in $(seq 1 25); do
+            PRE=$(curl -sS -m 20 -o /dev/null -w "%{http_code}" -X POST \
+              "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
+              -H 'Content-Type: application/json' -d '{}')
+            echo "endpoint pre-check $i: HTTP $PRE (404 = not deployed yet)"
+            [ "$PRE" != "404" ] && [ "$PRE" != "000" ] && break
+            sleep 12
+          done
+
           for ATTEMPT in 1 2 3; do
             CODE=$(curl -sS -m 330 -o /tmp/aw.json -w "%{http_code}" -X POST \
               "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
@@ -66,7 +76,8 @@ jobs:
           try:
               d = json.load(open('/tmp/aw.json'))
           except Exception:
-              print("::error::appwrite probe: no/invalid report JSON"); raise SystemExit(0)
+              print("::error::appwrite probe: no/invalid report JSON — setup call failed (see step log)")
+              raise SystemExit(1)
           lines = []
           lines.append(f"keyValid={d.get('keyValid')} project={d.get('projectName')} complete={d.get('complete')}")
           if d.get('scopeError'):

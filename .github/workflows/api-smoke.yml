@@ -34,6 +34,32 @@ jobs:
         with:
           node-version: 22
 
+      - name: Prod DB reachability (health-first — fail fast with the real error)
+        run: |
+          set +e
+          H=$(curl -sS -m 60 "https://holocall-backend.vercel.app/api/v1/health")
+          echo "health: $(printf '%s' "$H" | head -c 500)"
+          echo "$H" > /tmp/health.json
+          python3 - <<'PYE'
+          import json
+          try:
+              d = json.load(open('/tmp/health.json'))
+              sv = d.get('services', {})
+              db = sv.get('database'); err = d.get('services', {}).get('databaseError') or d.get('databaseError')
+              lines = [f"database={db}", f"databaseError={str(err)[:180]}", f"cockroachdb={sv.get('cockroachdb')}", f"appwrite={sv.get('appwrite')}"]
+              print(f"::notice::PROD HEALTH~{'~'.join(lines)}")
+              if db != 'up':
+                  print(f"::error::Prod database NOT up (status={db}) — {err}. If this is Neon quota exhaustion, data is kept; check Neon Console → Project → Usage.")
+                  raise SystemExit(1)
+          except SystemExit:
+              raise
+          except Exception as e:
+              raw = open('/tmp/health.json','rb').read()[:220].decode('utf-8','replace')
+              print(f"::error::prod /health non-JSON ({e}) — body: {raw}")
+              print("::error::Every DB-touching path is failing while /api/ping stays alive — the production database (Neon) is refusing connections. If this is Neon free-tier compute-hours exhaustion, data is kept; check Neon Console → Project → Usage, or upgrade the plan to restore immediately.")
+              raise SystemExit(1)
+          PYE
+
       - name: Generate schema DDL from prisma/schema.prisma
         working-directory: backend
         run: |
