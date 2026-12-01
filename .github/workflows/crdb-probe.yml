@@ -77,6 +77,20 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{"name":"holocall","provider":"AWS","plan":"BASIC","spec":{"serverless":{"regions":["us-east-1"]}}}')
           echo "create: HTTP $HTTP"
+          if [ "$HTTP" = "409" ]; then
+            echo "::notice::cluster 'holocall' already exists — continuing"
+            CID=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 30 \
+              https://cockroachlabs.cloud/api/v1/clusters \
+              -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '[.clusters[] | select(.name=="holocall")][0].id // empty')
+            echo "cluster_id=$CID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$HTTP" = "403" ]; then
+            echo "::warning::API key is VALID but lacks cluster-create permission (HTTP 403)."
+            echo "::warning::ACTION: either (a) create cluster manually in CockroachDB Cloud Console — name 'holocall', plan Basic, provider AWS, region us-east-1 — then re-run this workflow; or (b) grant the key's service account the Cluster Admin / Cluster Creator role."
+            echo "::error::cluster create forbidden (403) — see warnings above"
+            exit 1
+          fi
           if [ "$HTTP" != "201" ] && [ "$HTTP" != "200" ]; then
             echo "::error::cluster create returned $HTTP: $(head -c 400 /tmp/create.json)"
             exit 1
