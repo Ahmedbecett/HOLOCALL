@@ -70,6 +70,16 @@ jobs:
           : > /tmp/smoke_codes.txt
           : > /tmp/smoke_results.txt
 
+          echo "===== DEPLOYMENT PIN (wait for the commit under test) ====="
+          HEADSHA=$(printf '%s' "${{ github.event.pull_request.head.sha || github.sha }}" | head -c 7)
+          echo "expecting commit prefix: $HEADSHA"
+          for i in $(seq 1 40); do
+            PB=$(curl -sS -m 15 "$VER/api/ping" 2>/dev/null)
+            echo "ping poll $i: $(printf '%s' "$PB" | head -c 200)"
+            printf '%s' "$PB" | grep -q "$HEADSHA" && { echo "deployment matched"; break; }
+            sleep 12
+          done
+
           echo "===== CONTROL (runner egress sanity) ====="
           CTRL=$(curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>&1 >/dev/null; curl -sS -m 30 -o /dev/null -w "%{http_code}" "https://api.github.com" 2>/dev/null)
           echo "::notice::CONTROL api.github.com -> HTTP ${CTRL##*$'\n'}"
