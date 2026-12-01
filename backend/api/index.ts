@@ -34,18 +34,35 @@ import { RequestIdMiddleware } from '../src/common/middleware/request-id.middlew
 
 let cachedHandler: any = null;
 
+// Boot-stage breadcrumb: the 503 watchdog diagnostic reports the LAST
+// completed stage so a hung cold start is pinpointed (e.g. stuck inside
+// NestFactory.create = module init, vs stuck before init = wiring).
+const bootStage: { stage: string; since: number } = {
+  stage: 'not-started',
+  since: Date.now(),
+};
+
+function markStage(stage: string): void {
+  bootStage.stage = stage;
+  bootStage.since = Date.now();
+  console.log(`[BOOT-STAGE] ${stage}`);
+}
+
 async function createHandler(): Promise<any> {
   const logger = new Logger('VercelBootstrap');
   logger.log('Cold start: building Nest application context');
 
   try {
+    markStage('nest-create');
     const app = await NestFactory.create(AppModule, { bufferLogs: true });
+    markStage('modules-created');
     const configService = app.get(ConfigService);
     const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');
 
     // Security + perf (same as src/main.ts)
     app.use(helmet());
     app.use(compression());
+    markStage('middleware-set');
 
     app.setGlobalPrefix(apiPrefix);
 
@@ -87,10 +104,12 @@ async function createHandler(): Promise<any> {
       .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);
     SwaggerModule.setup('api/docs', app, document);
+    markStage('swagger-done');
 
     // init() wires routes WITHOUT opening a TCP listener — serverless-http
     // bridges the express instance to Vercel's request/response model.
     await app.init();
+    markStage('init-done');
     cachedHandler = serverless(app.getHttpAdapter().getInstance());
     return cachedHandler;
   } catch (error: any) {
@@ -123,7 +142,7 @@ export default async function handler(req: any, res: any) {
       // honest 503 diagnostic WITHOUT caching — boot keeps running in the
       // background and the next invocation uses it once ready (e.g. a
       // suspended Neon compute that woke up mid-flight).
-      const BOOT_GUARD_MS = 12_000;
+      const BOOT_GUARD_MS = 25_000;
       const bootPromise = createHandler();
       const winner = await Promise.race([
         bootPromise,
@@ -141,8 +160,8 @@ export default async function handler(req: any, res: any) {
       res.end(
         JSON.stringify({
           boot: 'slow',
-          stage: 'nest-context (>12s)',
-          hint: 'Cold start exceeded the watchdog — usually a hung database connect. The function keeps booting; retry in a few seconds.',
+          lastBootStage: bootStage.stage,
+          hint: 'Cold start exceeded the 25s watchdog. lastBootStage pinpoints where it is stuck (prisma connect is guarded to 8s and cannot be the sole cause of >25s). The function keeps booting; retry in a few seconds.',
         }),
       );
       return;
