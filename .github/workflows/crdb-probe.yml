@@ -44,9 +44,10 @@ jobs:
         id: clusters
         if: steps.guard.outputs.ok == 'true'
         run: |
-          HTTP=$(curl -sS -m 30 -o /tmp/clusters.json -w "%{http_code}" \
+          HTTP=$(curl -sS --retry 5 --retry-all-errors --retry-delay 4 -m 30 -o /tmp/clusters.json -w "%{http_code}" \
             https://api.cockroachlabs.cloud/api/v1/clusters \
             -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}")
+          getent hosts api.cockroachlabs.cloud || echo "dns: no resolution (retrying curls above handle transient failures)"
           echo "org API: HTTP $HTTP"
           if [ "$HTTP" != "200" ]; then
             echo "::error::org API key rejected (HTTP $HTTP): $(head -c 300 /tmp/clusters.json)"
@@ -82,13 +83,13 @@ jobs:
           CID="${{ steps.create.outputs.cluster_id || steps.clusters.outputs.cluster_id }}"
           if [ -z "$CID" ]; then
             # fall back to first cluster of any name
-            CID=$(curl -sS -m 30 https://api.cockroachlabs.cloud/api/v1/clusters \
+            CID=$(curl -sS --retry 5 --retry-all-errors --retry-delay 4 -m 30 https://api.cockroachlabs.cloud/api/v1/clusters \
               -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '.clusters[0].id // empty')
           fi
           [ -n "$CID" ] || { echo "::error::no cluster id resolved"; exit 1; }
           # wait for ACTIVE (serverless activates quickly; bounded 20min)
           for i in $(seq 1 40); do
-            ST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID" \
+            ST=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID" \
               -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" \
               -o /tmp/one.json -w "%{http_code}")
             if [ "$ST" = "200" ]; then
@@ -128,7 +129,7 @@ jobs:
         if: steps.guard.outputs.ok == 'true'
         run: |
           CID="${{ steps.active.outputs.cluster_id }}"
-          HOST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID/client-connections" \
+          HOST=$(curl -sS --retry 5 --retry-all-errors --retry-delay 4 -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID/client-connections" \
             -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '.[0].host // empty')
           if [ -z "$HOST" ]; then
             HOST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID" \
