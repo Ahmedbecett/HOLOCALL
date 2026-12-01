@@ -66,23 +66,18 @@ export class OpsController {
       throw new ForbiddenException({ code: 'NO_SQL', message: 'Body must contain {"sql": "..."}.' });
     }
 
-    // 3) Idempotency marker.
-    await this.prisma.$executeRawUnsafe(
-      'CREATE TABLE IF NOT EXISTS "_holocall_schema_version" ("version" TEXT NOT NULL, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())',
-    );
-    const applied = await this.prisma.$queryRawUnsafe<Array<{ version: string }>>(
-      'SELECT version FROM "_holocall_schema_version" WHERE version = $1',
-      'schema-baseline-1',
-    );
-    if (Array.isArray(applied) && applied.length > 0) {
-      return { applied: false, reason: 'already applied (schema-baseline-1)' };
-    }
-
-    // 4) Execute the DDL statement-by-statement; tolerate "already exists".
+    // 3) Execute the DDL statement-by-statement; tolerate "already exists".
+    // NOTE: no pre-existing-marker short-circuit — an earlier run inserted the
+    // marker before the DDL actually landed (empty-payload bug), which would
+    // lock the endpoint forever. The DB_NOT_EMPTY guard above is the real
+    // protection; re-running additive DDL on an empty DB is harmless.
     const statements = sql
       .split(';')
       .map((s: string) => s.trim())
       .filter((s: string) => s.length > 0 && !s.startsWith('--'));
+    if (statements.length === 0) {
+      throw new ForbiddenException({ code: 'EMPTY_STATEMENTS', message: 'Parsed SQL contained 0 statements.' });
+    }
     let ok = 0;
     let skipped = 0;
     const errors: Array<{ stmt: string; error: string }> = [];
@@ -100,17 +95,30 @@ export class OpsController {
       }
     }
 
-    await this.prisma.$executeRawUnsafe(
-      "INSERT INTO \"_holocall_schema_version\" (\"version\") VALUES ('schema-baseline-1')",
-    );
+    // 4) Verify + only then write the informational marker.
+    const tablesAfter = await this.publicTables();
+    const usersExists = tablesAfter.includes('users');
+    if (usersExists) {
+      await this.prisma
+        .$executeRawUnsafe(
+          'CREATE TABLE IF NOT EXISTS "_holocall_schema_version" ("version" TEXT NOT NULL, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())',
+        )
+        .catch(() => undefined);
+      await this.prisma
+        .$executeRawUnsafe(
+          "INSERT INTO \"_holocall_schema_version\" (\"version\") VALUES ('schema-baseline-1')",
+        )
+        .catch(() => undefined);
+    }
 
     return {
-      applied: true,
+      applied: ok > 0,
       statementsTotal: statements.length,
       ok,
       skippedAlreadyExists: skipped,
       errors: errors.slice(0, 10),
-      publicTables: await this.publicTables(),
+      usersExists,
+      publicTables: tablesAfter,
     };
   }
 
