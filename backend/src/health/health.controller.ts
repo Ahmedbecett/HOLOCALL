@@ -2,11 +2,15 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { CockroachdbService } from '../common/cockroach/cockroachdb.service';
 
 @ApiTags('health')
 @Controller('health')
 export class HealthController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cockroachdb: CockroachdbService,
+  ) {}
 
   @Get()
   @Public()
@@ -21,6 +25,8 @@ export class HealthController {
         database: dbHealth ? 'up' : 'down',
         databaseError: dbHealth ? null : this.prisma.dbError(),
         redis: process.env.REDIS_HOST ? 'configured' : 'not_configured',
+        // CockroachDB standby (optional; bounded probe, never blocks the API)
+        cockroachdb: (await this.cockroachdb.ping()).status,
       },
       version: '1.3.1',
     };
