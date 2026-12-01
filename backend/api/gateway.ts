@@ -17,7 +17,6 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const compression = require('compression') as (...args: any[]) => any;
-import serverless from 'serverless-http';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
