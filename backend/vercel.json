@@ -11,6 +11,38 @@
       "destination": "/api/health-ping"
     },
     {
+      "source": "/api/probe/nest",
+      "destination": "/api/probes/nest"
+    },
+    {
+      "source": "/api/probe/swagger",
+      "destination": "/api/probes/swagger"
+    },
+    {
+      "source": "/api/probe/prisma",
+      "destination": "/api/probes/prisma"
+    },
+    {
+      "source": "/api/probe/firebase",
+      "destination": "/api/probes/firebase"
+    },
+    {
+      "source": "/api/probe/aws",
+      "destination": "/api/probes/aws"
+    },
+    {
+      "source": "/api/probe/socket",
+      "destination": "/api/probes/socket"
+    },
+    {
+      "source": "/api/probe/native",
+      "destination": "/api/probes/native"
+    },
+    {
+      "source": "/api/probe/appmodule",
+      "destination": "/api/probes/appmodule"
+    },
+    {
       "source": "/api/docs",
       "destination": "/api/index"
     },
