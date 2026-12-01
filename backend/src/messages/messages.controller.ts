@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Delete, Body, Param, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Delete,
+  Body,
+  Param,
+  Query,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { MessagesService } from './messages.service';
 import { SendMessageDto } from './dto/send-message.dto';
@@ -45,6 +55,13 @@ export class MessagesController {
     @Body() dto: SendMessageDto,
   ) {
     return this.messagesService.sendMessage(userId, id, dto);
+  }
+
+  @Post(':id/read-all')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark every incoming message in the conversation as read' })
+  async markAllRead(@CurrentUser('id') userId: string, @Param('id') conversationId: string) {
+    return this.messagesService.markAllRead(userId, conversationId);
   }
 
   @Post(':conversationId/messages/:messageId/read')

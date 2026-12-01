@@ -47,7 +47,7 @@ class HomeViewModel @Inject constructor(
                             userCache.saveUser(com.google.gson.Gson().toJson(user))
                         } catch (_: Throwable) {
                         }
-                        val chats = loadConversations()
+                        val chats = loadConversations(myUserId = user.id)
                         _homeState.value = HomeState.Success(
                             HomeData(
                                 userId = user.id,
@@ -70,18 +70,22 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadConversations(): List<HomeChatRow> {
+    private suspend fun loadConversations(myUserId: String = ""): List<HomeChatRow> {
         return when (val result = safeApiCall { apiClient.getConversations() }) {
             is Result.Success -> {
                 val body = result.data.body() ?: emptyList()
                 body.map { c ->
+                    val lm = c.lastMessage
                     HomeChatRow(
                         conversationId = c.id,
                         peerId = c.otherUser?.id ?: "",
                         peerName = c.otherUser?.displayName ?: c.otherUser?.username ?: "Unknown",
                         peerProfileImage = c.otherUser?.profile?.profileImageKey,
-                        lastMessageType = c.lastMessage?.messageType,
-                        lastMessageTime = c.lastMessage?.createdAt,
+                        lastMessageType = lm?.messageType,
+                        lastMessageContent = lm?.content,
+                        lastMessageMine = lm?.senderId != null && lm.senderId == myUserId,
+                        lastMessageTime = lm?.createdAt,
+                        unreadCount = c.unreadCount,
                     )
                 }
             }
@@ -158,7 +162,12 @@ data class HomeChatRow(
     val peerProfileImage: String?,
     /** TEXT | AUDIO | LOCATION | IMAGE | FILE | null */
     val lastMessageType: String?,
+    /** Real preview text of the last message (TEXT content only). */
+    val lastMessageContent: String?,
+    /** True when the last message was sent by ME. */
+    val lastMessageMine: Boolean = false,
     val lastMessageTime: String?,
+    val unreadCount: Int = 0,
 )
 
 data class HomeData(

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
@@ -43,17 +45,20 @@ private fun lightDark(@Suppress("UNUSED_PARAMETER") light: androidx.compose.ui.g
 @Composable
 fun ChatScreen(
     conversationId: String,
+    peerId: String,
     peerName: String,
     onBack: () -> Unit,
+    onStartCall: (peerId: String, callMode: String) -> Unit = { _, _ -> },
     viewModel: ChatViewModel? = null,
 ) {
     val vm = viewModel ?: return
     val state by vm.state.collectAsState()
+    val authHeader by vm.authHeader.collectAsState()
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(conversationId) { vm.start(conversationId) }
+    LaunchedEffect(conversationId, peerId) { vm.start(conversationId, peerId) }
 
     // Pause polling-driven reloads when hidden (the poll loop itself stops with the ViewModel).
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -78,6 +83,10 @@ fun ChatScreen(
         vm.onLocationPermissionResult(grants.values.any { it })
     }
 
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri -> if (uri != null) vm.sendImage(uri) }
+
     var input by remember { mutableStateOf("") }
 
     Scaffold(
@@ -86,22 +95,33 @@ fun ChatScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = androidx.compose.foundation.shape.CircleShape,
                             color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
                         ) {
-                            Text(
-                                " ${peerName.take(1).uppercase()} ",
-                                fontSize = 16.sp,
-                                modifier = Modifier.padding(6.dp),
-                            )
+                            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    peerName.take(1).uppercase(),
+                                    fontSize = 16.sp,
+                                    color = HolocallColors.PrimaryBlue,
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Text(peerName, color = HolocallColors.TextPrimary)
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = HolocallColors.TextPrimary)
+                    }
+                },
+                actions = {
+                    // Real in-chat calling (Messenger-style): audio + video (3D chosen in call)
+                    IconButton(onClick = { onStartCall(vm.peerId, "STANDARD") }) {
+                        Icon(Icons.Default.Call, "Voice call", tint = HolocallColors.PrimaryBlue)
+                    }
+                    IconButton(onClick = { onStartCall(vm.peerId, "HOLOGRAM") }) {
+                        Icon(Icons.Default.Videocam, "Video call", tint = HolocallColors.PrimaryBlue)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -137,6 +157,7 @@ fun ChatScreen(
                         message = msg,
                         playing = state.playingMessageId == msg.id,
                         onPlayPause = { vm.togglePlayback(msg) },
+                        imageAuthHeader = authHeader,
                         onOpenLocation = { lat, lng ->
                             runCatching {
                                 context.startActivity(
@@ -192,7 +213,12 @@ fun ChatScreen(
                     ),
                 )
 
-                // Mic: tap = start recording; tap again = send; long-press cancel handled via send toggle
+                // Attach photo
+                IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !state.sending) {
+                    Icon(Icons.Default.AttachFile, "Send photo", tint = HolocallColors.PrimaryBlue)
+                }
+
+                // Mic: tap = start recording; tap again = send
                 val recordingNow = state.recording
                 IconButton(
                     onClick = {
@@ -251,6 +277,7 @@ private fun MessageBubble(
     playing: Boolean,
     onPlayPause: () -> Unit,
     onOpenLocation: (Double, Double) -> Unit,
+    imageAuthHeader: String,
 ) {
     val bubbleColor = if (message.mine) HolocallColors.PrimaryBlue else HolocallColors.SurfaceCard
     val contentColor = HolocallColors.TextPrimary
@@ -324,7 +351,28 @@ private fun MessageBubble(
                         )
                     }
                 }
-                "IMAGE", "FILE" -> {
+                "IMAGE" -> {
+                    val mediaUrl = message.mediaStorageKey?.takeIf { it.startsWith("db:") }
+                        ?.let { "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}" }
+                    if (mediaUrl != null) {
+                        coil.compose.AsyncImage(
+                            model = coil.request.ImageRequest.Builder(LocalContext.current)
+                                .data(mediaUrl)
+                                .addHeader("Authorization", imageAuthHeader)
+                                .build(),
+                            contentDescription = "Shared photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .width(200.dp)
+                                .height(200.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                        )
+                    } else {
+                        Text("📷 Photo", color = contentColor, fontSize = 14.sp, modifier = Modifier.padding(10.dp))
+                    }
+                }
+                "FILE" -> {
                     Text(
                         "📎 ${message.type}",
                         color = contentColor,

@@ -334,11 +334,14 @@ data class ConversationResponse(
     @SerializedName("conversationType") val conversationType: String,
     @SerializedName("otherUser") val otherUser: ContactResponse?,
     @SerializedName("lastMessage") val lastMessage: LastMessage?,
+    @SerializedName("unreadCount") val unreadCount: Int = 0,
 )
 
 data class LastMessage(
     @SerializedName("id") val id: String,
+    @SerializedName("senderId") val senderId: String?,
     @SerializedName("messageType") val messageType: String,
+    @SerializedName("content") val content: String?,
     @SerializedName("createdAt") val createdAt: String,
 )
 

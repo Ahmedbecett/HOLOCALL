@@ -54,14 +54,16 @@ class ProfileViewModel @Inject constructor(
                             userCache.saveUser(com.google.gson.Gson().toJson(user))
                         } catch (_: Throwable) {
                         }
+                        // REAL friends count (accepted contacts) — no fake data.
+                        val friends = safeApiCall { apiClient.getContacts() }
+                        val count = (friends as? Result.Success)?.data?.body()?.items?.size ?: 0
                         _profileState.value = ProfileState.Success(
                             ProfileData(
                                 userId = user.id,
                                 username = user.username,
                                 displayName = user.displayName,
                                 bio = user.profile?.bio,
-                                avatarStatus = user.avatar?.processingStatus ?: "Not Created",
-                                friendCount = 0, // TODO
+                                friendCount = count,
                                 profileImageKey = user.profile?.profileImageKey,
                                 fromCache = false,
                             )
@@ -167,7 +169,6 @@ class ProfileViewModel @Inject constructor(
                     username = cached.username,
                     displayName = cached.displayName,
                     bio = cached.profile?.bio,
-                    avatarStatus = cached.avatar?.processingStatus ?: "Not Created",
                     friendCount = 0,
                     profileImageKey = cached.profile?.profileImageKey,
                     fromCache = true,
@@ -185,7 +186,6 @@ data class ProfileData(
     val username: String,
     val displayName: String?,
     val bio: String?,
-    val avatarStatus: String,
     val friendCount: Int,
     /** "db:<uuid>" when the user uploaded a Facebook-style profile photo. */
     val profileImageKey: String? = null,

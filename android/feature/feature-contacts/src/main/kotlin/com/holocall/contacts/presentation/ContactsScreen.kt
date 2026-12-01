@@ -22,6 +22,8 @@ import com.holocall.design.theme.HolocallColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsScreen(
+    selectedTab: String = com.holocall.design.components.NavTabs.CONTACTS,
+    onNavigateTab: (String) -> Unit = {},
     onStartCall: (contactId: String, callMode: String) -> Unit,
     onStartChat: (contactId: String) -> Unit,
     onAddFriend: () -> Unit,
@@ -38,6 +40,12 @@ fun ContactsScreen(
     var pendingContactId by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
+        bottomBar = {
+            com.holocall.design.components.HolocallNavBar(
+                selectedTab = selectedTab,
+                onNavigateTab = onNavigateTab,
+            )
+        },
         topBar = {
             TopAppBar(
                 title = { Text("Contacts", color = HolocallColors.TextPrimary) },
