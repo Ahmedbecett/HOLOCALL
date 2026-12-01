@@ -43,10 +43,11 @@ fun ContactsScreen(
                 title = { Text("Contacts", color = HolocallColors.TextPrimary) },
                 actions = {
                     IconButton(onClick = onFriendRequestClick) {
+                        val pending by viewModel?.pendingRequests?.collectAsState() ?: remember { mutableStateOf(0) }
                         Badge(
                             containerColor = HolocallColors.PrimaryBlue,
                         ) {
-                            Text("0") // TODO: Dynamic count
+                            Text(pending.toString())
                         }
                         Icon(
                             Icons.Default.PersonAdd,
