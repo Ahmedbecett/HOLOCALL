@@ -242,7 +242,10 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     const device = {
       manufacturer: str(raw.manufacturer, 40),
       model: str(raw.model, 60),
-      battery: typeof raw.battery === 'number' ? Math.round(Math.max(0, Math.min(100, raw.battery))) : null,
+      battery:
+        typeof raw.battery === 'number'
+          ? Math.round(Math.max(0, Math.min(100, raw.battery)))
+          : null,
       charging: typeof raw.charging === 'boolean' ? raw.charging : null,
     };
     client.to(data.roomId).emit('device-info', {

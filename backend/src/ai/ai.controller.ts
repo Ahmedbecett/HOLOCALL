@@ -73,13 +73,12 @@ export class AiController {
         take: 50,
         select: { senderId: true, messageType: true, encryptedPayload: true },
       });
-      const lines = messages
-        .reverse()
-        .map((m) => {
-          const payload = (m.encryptedPayload || {}) as Record<string, unknown>;
-          const content = typeof payload.content === 'string' ? payload.content : `[${m.messageType}]`;
-          return `- ${m.senderId.slice(0, 6)}: ${content}`;
-        });
+      const lines = messages.reverse().map((m) => {
+        const payload = (m.encryptedPayload || {}) as Record<string, unknown>;
+        const content =
+          typeof payload.content === 'string' ? payload.content : `[${m.messageType}]`;
+        return `- ${m.senderId.slice(0, 6)}: ${content}`;
+      });
       text = lines.join('\n');
     }
     if (!text) {

@@ -111,15 +111,16 @@ export class GeminiService {
     this.apiKey = this.configService.get<string>('GEMINI_API_KEY');
     this.model = this.configService.get<string>('GEMINI_MODEL', 'gemini-2.0-flash');
     // Overridable for integration tests / self-hosted proxies.
-    this.baseUrl = this.configService.get<string>(
-      'GEMINI_BASE_URL',
-      'https://generativelanguage.googleapis.com/v1beta',
-    ).replace(/\/+$/, '');
+    this.baseUrl = this.configService
+      .get<string>('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta')
+      .replace(/\/+$/, '');
 
     if (this.isConfigured) {
       this.logger.log(`Gemini configured (model: ${this.model})`);
     } else {
-      this.logger.log('Gemini NOT configured — AI features gracefully disabled (GEMINI_API_KEY missing)');
+      this.logger.log(
+        'Gemini NOT configured — AI features gracefully disabled (GEMINI_API_KEY missing)',
+      );
     }
   }
 
@@ -134,7 +135,9 @@ export class GeminiService {
    */
   async analyzeAppearancePhotos(
     photos: { mimeType: string; base64: string }[],
-  ): Promise<{ ok: true; profile: GeminiAppearanceProfile } | { ok: false; reason: string } | null> {
+  ): Promise<
+    { ok: true; profile: GeminiAppearanceProfile } | { ok: false; reason: string } | null
+  > {
     if (!this.isConfigured) return null;
     if (!photos.length) return null;
 
@@ -165,14 +168,14 @@ export class GeminiService {
    * Convert a free-text self-description (any language) into a
    * whitelist-locked appearance profile.
    */
-  async customizationFromDescription(
-    description: string,
-  ): Promise<GeminiAppearanceProfile | null> {
+  async customizationFromDescription(description: string): Promise<GeminiAppearanceProfile | null> {
     if (!this.isConfigured) return null;
     const trimmed = (description || '').trim().slice(0, 500);
     if (!trimmed) return null;
 
-    const text = await this.generate([{ text: `${DESCRIPTION_PROMPT}\n\nUser description: ${trimmed}` }]);
+    const text = await this.generate([
+      { text: `${DESCRIPTION_PROMPT}\n\nUser description: ${trimmed}` },
+    ]);
     if (!text) return null;
 
     const parsed = this.extractJson(text);

@@ -18,10 +18,12 @@ export class UsersService {
 
   async findById(userId: string) {
     // Presence heartbeat: any authenticated "who am I" refresh marks the user online.
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { lastSeenAt: new Date() },
-    }).catch(() => undefined);
+    await this.prisma.user
+      .update({
+        where: { id: userId },
+        data: { lastSeenAt: new Date() },
+      })
+      .catch(() => undefined);
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -156,10 +158,7 @@ export class UsersService {
     // Blocked (either direction) → hidden from search results.
     const blocks = await this.prisma.block.findMany({
       where: {
-        OR: [
-          { blockerId: meId },
-          { blockedUserId: meId },
-        ],
+        OR: [{ blockerId: meId }, { blockedUserId: meId }],
       },
       select: { blockerId: true, blockedUserId: true },
     });

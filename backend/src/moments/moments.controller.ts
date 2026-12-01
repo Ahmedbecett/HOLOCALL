@@ -35,7 +35,7 @@ export class MomentsController {
   }
 
   @Get()
-  @ApiOperation({ summary: "Active moments of me + my friends (expiresAt > now)" })
+  @ApiOperation({ summary: 'Active moments of me + my friends (expiresAt > now)' })
   list(@CurrentUser('id') userId: string) {
     return this.momentsService.list(userId);
   }

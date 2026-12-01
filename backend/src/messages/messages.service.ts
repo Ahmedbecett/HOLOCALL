@@ -126,7 +126,20 @@ export class MessagesService {
             create: [userId, ...uniqueIds].map((id) => ({ userId: id })),
           },
         },
-        include: { members: { include: { user: { select: { id: true, username: true, displayName: true, profile: { select: { profileImageKey: true } } } } } } },
+        include: {
+          members: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  displayName: true,
+                  profile: { select: { profileImageKey: true } },
+                },
+              },
+            },
+          },
+        },
       });
       return group;
     }

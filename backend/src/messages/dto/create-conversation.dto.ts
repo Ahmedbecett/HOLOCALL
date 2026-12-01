@@ -1,5 +1,5 @@
 import { IsUUID, IsOptional, IsArray, IsString, ArrayMaxSize, MaxLength } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateConversationDto {
   @ApiPropertyOptional({ description: 'Other user ID for a DIRECT conversation' })

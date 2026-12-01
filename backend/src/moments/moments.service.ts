@@ -123,7 +123,18 @@ export class MomentsService {
     return { viewed: true };
   }
 
-  async viewers(userId: string, momentId: string): Promise<Array<{ id: string; username: string; displayName: string | null; profileImageKey: string | null; viewedAt: Date }>> {
+  async viewers(
+    userId: string,
+    momentId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      username: string;
+      displayName: string | null;
+      profileImageKey: string | null;
+      viewedAt: Date;
+    }>
+  > {
     const moment = await this.prisma.moment.findUnique({ where: { id: momentId } });
     if (!moment || moment.userId !== userId) {
       throw new ForbiddenException('Only the author can see viewers');
@@ -137,7 +148,12 @@ export class MomentsService {
     });
     const users = await this.prisma.user.findMany({
       where: { id: { in: views.map((v) => v.viewerId) } },
-      select: { id: true, username: true, displayName: true, profile: { select: { profileImageKey: true } } },
+      select: {
+        id: true,
+        username: true,
+        displayName: true,
+        profile: { select: { profileImageKey: true } },
+      },
     });
     const byId = new Map(users.map((u) => [u.id, u]));
     return views
