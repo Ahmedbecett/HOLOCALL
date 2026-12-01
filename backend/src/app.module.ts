@@ -11,6 +11,7 @@ import { AvatarsModule } from './avatars/avatars.module';
 import { CallsModule } from './calls/calls.module';
 import { MessagesModule } from './messages/messages.module';
 import { MomentsModule } from './moments/moments.module';
+import { AppwriteModule } from './appwrite/appwrite.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { DevicesModule } from './devices/devices.module';
 import { ReportsModule } from './reports/reports.module';
@@ -70,6 +71,7 @@ import { validationSchema } from './config/validation.schema';
     CallsModule,
     MessagesModule,
     MomentsModule,
+    AppwriteModule,
     NotificationsModule,
     DevicesModule,
     ReportsModule,

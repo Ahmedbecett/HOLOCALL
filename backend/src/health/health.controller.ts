@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { CockroachdbService } from '../common/cockroach/cockroachdb.service';
+import { AppwriteService } from '../appwrite/appwrite.service';
 
 @ApiTags('health')
 @Controller('health')
@@ -10,6 +11,7 @@ export class HealthController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cockroachdb: CockroachdbService,
+    private readonly appwrite: AppwriteService,
   ) {}
 
   @Get()
@@ -27,6 +29,8 @@ export class HealthController {
         redis: process.env.REDIS_HOST ? 'configured' : 'not_configured',
         // CockroachDB standby (optional; bounded probe, never blocks the API)
         cockroachdb: (await this.cockroachdb.ping()).status,
+        // Appwrite central platform (optional; bounded probe)
+        appwrite: (await this.appwrite.ping()).status,
       },
       version: '1.3.1',
     };

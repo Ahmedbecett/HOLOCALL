@@ -1,0 +1,92 @@
+name: appwrite-probe
+
+# Appwrite central-platform integration probe (OIDC-guarded, key stays in
+# the Vercel server env — GitHub never sees the key).
+#
+# What it does post-merge on main:
+#   1. Waits for the deployment carrying THIS commit (ping exposes the SHA).
+#   2. Mints a GitHub Actions OIDC token (audience holocall-schema-apply).
+#   3. Calls POST /api/v1/ops/appwrite/setup — the backend provisions the
+#      14 collections (attributes+indexes), the media bucket, then runs the
+#      LIVE tests (account create+session token, doc CRUD+ownership query,
+#      platform-permission proof, storage upload, realtime handshake,
+#      functions API, 20-parallel load) and returns the full report.
+#   4. Emits the report as workflow annotations (logs are unreadable here).
+# Migration (Neon→Appwrite) is NEVER triggered by CI — it is double-gated
+# (OIDC + explicit confirm phrase) and waits for the user's approval.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+# No pull_request trigger: the probe targets PRODUCTION (deployed main) and
+# the ops/appwrite/setup endpoint only exists there after this PR merges.
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  appwrite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for deployment of this commit + run setup probe
+        run: |
+          set +e
+          HEADSHA="${{ github.event.pull_request.head.sha || github.sha }}"
+          HEADSHA="${HEADSHA::7}"
+          echo "waiting for deployment of commit $HEADSHA ..."
+          MATCHED=0
+          for i in $(seq 1 40); do
+            PB=$(curl -sS -m 15 "https://holocall-backend.vercel.app/api/ping" 2>/dev/null)
+            printf '%s' "$PB" | grep -q "$HEADSHA" && { echo "deployment matched after poll $i"; MATCHED=1; break; }
+            sleep 12
+          done
+          [ "$MATCHED" = "1" ] || echo "::warning::deployment marker not matched in 8min — probing anyway (PR runs hit production of main)"
+
+          OIDC=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=holocall-schema-apply" | python3 -c "import json,sys; print(json.load(sys.stdin)['value'])")
+          echo "oidc token length: ${#OIDC}"
+
+          for ATTEMPT in 1 2 3; do
+            CODE=$(curl -sS -m 330 -o /tmp/aw.json -w "%{http_code}" -X POST \
+              "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
+              -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC")
+            echo "setup attempt $ATTEMPT: HTTP $CODE"
+            COMPLETE=$(python3 -c "import json;d=json.load(open('/tmp/aw.json'));print(d.get('complete', False))" 2>/dev/null || echo False)
+            [ "$CODE" = "200" ] && [ "$COMPLETE" = "True" ] && break
+            sleep 15
+          done
+
+          # Consolidated, masked report → annotations (head-c caps like api-smoke)
+          python3 - <<'PYEOF'
+          import json
+          try:
+              d = json.load(open('/tmp/aw.json'))
+          except Exception:
+              print("::error::appwrite probe: no/invalid report JSON"); raise SystemExit(0)
+          lines = []
+          lines.append(f"keyValid={d.get('keyValid')} project={d.get('projectName')} complete={d.get('complete')}")
+          if d.get('scopeError'):
+              lines.append(f"scopeError: {str(d.get('scopeError'))[:220]}")
+          db = d.get('database', {})
+          lines.append(f"database {db.get('id')}: exists={db.get('exists')} created={db.get('created')}")
+          cols = d.get('collections', [])
+          ready = sum(1 for c in cols if c.get('attributesReady') and c.get('indexesReady'))
+          lines.append(f"collections ready: {ready}/{len(cols)}")
+          for c in cols:
+              if not (c.get('attributesReady') and c.get('indexesReady')):
+                  lines.append(f"  NOT-READY {c.get('id')} attrs={c.get('attributesReady')} idx={c.get('indexesReady')} err={c.get('error')}")
+          sb = d.get('storageBucket', {})
+          lines.append(f"bucket media: exists={sb.get('exists')} created={sb.get('created')}")
+          for k, v in (d.get('tests') or {}).items():
+              lines.append(f"test {k}: {v}")
+          for k, v in (d.get('dataSources') or {}).items():
+              lines.append(f"source {k}: {str(v)[:120]}")
+          for n in (d.get('notes') or [])[:6]:
+              lines.append(f"note: {str(n)[:180]}")
+          blob = ' ~ '.join(lines)[:2900]
+          print(f"::notice::APPWRITE REPORT~{blob}")
+          PYEOF

@@ -1,13 +1,22 @@
 name: crdb-probe
 
-# CockroachDB standby — automated connection/migration/health validation.
-# Honored rules:
-#  - Credentials ONLY from GitHub Secrets (never code/files/chat).
-#  - Neon (DATABASE_URL) is untouched; this probe talks ONLY to CRDB.
-#  - No user data is copied; the standby is validated on an empty cluster.
+# CockroachDB standby — automated cluster provisioning + connection/migration
+# + health validation. Credentials ONLY from GitHub Secrets (never code/files).
+# Neon (DATABASE_URL) is untouched; this probe talks ONLY to CockroachDB.
+# No user data is copied; the standby is validated on an empty cluster.
+#
+# Endpoints (verified against docs.cockroachlabs.com, 2026-11):
+#   GET  https://cockroachlabs.cloud/api/v1/clusters
+#   POST https://cockroachlabs.cloud/api/v1/clusters          (BASIC: spec.serverless.regions)
+#   GET  https://cockroachlabs.cloud/api/v1/clusters/{id}
+#   GET  https://cockroachlabs.cloud/api/v1/clusters/{id}/sql-users
+#   POST https://cockroachlabs.cloud/api/v1/clusters/{id}/sql-users
+# Connection host: <routingId>.<region>.cockroachlabs.cloud:26257 (sslmode=require)
+#
 # Required repo secrets (Settings → Secrets → Actions):
-#  - COCKROACHDB_CLOUD_API_KEY   (org API key)
+#  - COCKROACHDB_CLOUD_API_KEY   (org/service-account API key)
 #  - COCKROACHDB_SQL_PASSWORD    (password for the holocall_app SQL user)
+
 on:
   workflow_dispatch:
   push:
@@ -28,21 +37,25 @@ jobs:
           node-version: 22
 
       - name: Guard — secrets present?
+        id: guard
         run: |
           if [ -z "${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" ]; then
             echo "::warning::COCKROACHDB_CLOUD_API_KEY not set — add it in Repo Settings → Secrets → Actions, then re-run this workflow"
-            exit 0
-          fi
-          if [ -z "${{ secrets.COCKROACHDB_SQL_PASSWORD }}" ]; then
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "${{ secrets.COCKROACHDB_SQL_PASSWORD }}" ]; then
             echo "::warning::COCKROACHDB_SQL_PASSWORD not set — add it in Repo Settings → Secrets → Actions, then re-run this workflow"
-            exit 0
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Validate org API key (list clusters)
         id: clusters
+        if: steps.guard.outputs.ok == 'true'
         run: |
-          HTTP=$(curl -sS -m 30 -o /tmp/clusters.json -w "%{http_code}" \
-            https://api.cockroachlabs.cloud/api/v1/clusters \
+          set +e
+          HTTP=$(curl -sS --retry 5 --retry-all-errors --retry-delay 4 -m 30 -o /tmp/clusters.json -w "%{http_code}" \
+            https://cockroachlabs.cloud/api/v1/clusters \
             -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}")
           echo "org API: HTTP $HTTP"
           if [ "$HTTP" != "200" ]; then
@@ -54,37 +67,53 @@ jobs:
           CID=$(jq -r '[.clusters[] | select(.name=="holocall")][0].id // empty' /tmp/clusters.json)
           echo "cluster_id=$CID" >> "$GITHUB_OUTPUT"
 
-      - name: Create cluster if missing (serverless BASIC)
+      - name: Create cluster if missing (Basic)
         id: create
-        if: steps.clusters.outputs.cluster_id == ''
+        if: steps.guard.outputs.ok == 'true' && steps.clusters.outputs.cluster_id == ''
         run: |
-          HTTP=$(curl -sS -m 60 -o /tmp/create.json -w "%{http_code}" \
-            -X POST https://api.cockroachlabs.cloud/api/v1/clusters \
+          HTTP=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 60 -o /tmp/create.json -w "%{http_code}" \
+            -X POST https://cockroachlabs.cloud/api/v1/clusters \
             -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" \
             -H "Content-Type: application/json" \
-            -d '{"name":"holocall","provider":"AWS","region":"us-east-1","plan":"BASIC","spendLimit":10000}')
+            -d '{"name":"holocall","provider":"AWS","plan":"BASIC","spec":{"serverless":{"regions":["us-east-1"]}}}')
           echo "create: HTTP $HTTP"
-          if [ "$HTTP" != "201" ] && [ "$HTTP" != "200" ]; then
-            echo "::warning::cluster create returned $HTTP: $(head -c 400 /tmp/create.json)"
-          else
-            CID=$(jq -r '.id // empty' /tmp/create.json)
-            echo "::notice::cluster created (id masked)"
+          if [ "$HTTP" = "409" ]; then
+            echo "::notice::cluster 'holocall' already exists — continuing"
+            CID=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 30 \
+              https://cockroachlabs.cloud/api/v1/clusters \
+              -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '[.clusters[] | select(.name=="holocall")][0].id // empty')
             echo "cluster_id=$CID" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [ "$HTTP" = "403" ]; then
+            echo "::warning::API key is VALID but lacks cluster-create permission (HTTP 403)."
+            echo "::warning::ACTION: either (a) create cluster manually in CockroachDB Cloud Console — name 'holocall', plan Basic, provider AWS, region us-east-1 — then re-run this workflow; or (b) grant the key's service account the Cluster Admin / Cluster Creator role."
+            echo "::error::cluster create forbidden (403) — see warnings above"
+            exit 1
+          fi
+          if [ "$HTTP" != "201" ] && [ "$HTTP" != "200" ]; then
+            echo "::error::cluster create returned $HTTP: $(head -c 400 /tmp/create.json)"
+            exit 1
+          fi
+          CID=$(jq -r '.id // empty' /tmp/create.json)
+          echo "::notice::cluster 'holocall' creation started"
+          echo "cluster_id=$CID" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve active cluster id
+      - name: Wait for cluster ACTIVE + resolve connection host
         id: active
+        if: steps.guard.outputs.ok == 'true'
         run: |
           CID="${{ steps.create.outputs.cluster_id || steps.clusters.outputs.cluster_id }}"
           if [ -z "$CID" ]; then
-            # fall back to first cluster of any name
-            CID=$(curl -sS -m 30 https://api.cockroachlabs.cloud/api/v1/clusters \
-              -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '.clusters[0].id // empty')
+            CID=$(curl -sS --retry 5 --retry-all-errors --retry-delay 4 -m 30 \
+              https://cockroachlabs.cloud/api/v1/clusters \
+              -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '[.clusters[] | select(.name=="holocall")][0].id // empty')
           fi
           [ -n "$CID" ] || { echo "::error::no cluster id resolved"; exit 1; }
-          # wait for ACTIVE (serverless activates quickly; bounded 20min)
+          STATE=""
           for i in $(seq 1 40); do
-            ST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID" \
+            ST=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 30 \
+              "https://cockroachlabs.cloud/api/v1/clusters/$CID" \
               -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" \
               -o /tmp/one.json -w "%{http_code}")
             if [ "$ST" = "200" ]; then
@@ -97,61 +126,79 @@ jobs:
             sleep 30
           done
           [ "$STATE" = "ACTIVE" ] || { echo "::error::cluster not ACTIVE (last=$STATE)"; exit 1; }
+          RID=$(jq -r '.routingId // empty' /tmp/one.json)
+          REGION=$(jq -r '.regions[0].name // empty' /tmp/one.json)
+          echo "routingId=$RID region=$REGION"
+          if [ -z "$RID" ]; then
+            echo "::error::cluster JSON missing routingId — full JSON follows for diagnosis"
+            head -c 1200 /tmp/one.json
+            exit 1
+          fi
+          [ -n "$REGION" ] || REGION="aws-us-east-1"
+          HOST="$RID.$REGION.cockroachlabs.cloud"
+          getent hosts "$HOST" || echo "::warning::host $HOST not resolving yet (cluster may still be handing out DNS)"
+          echo "::notice::connection host resolved: $HOST:26257"
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
           echo "cluster_id=$CID" >> "$GITHUB_OUTPUT"
-          echo "::notice::cluster ACTIVE"
 
       - name: Ensure SQL user holocall_app
+        if: steps.guard.outputs.ok == 'true'
         run: |
           CID="${{ steps.active.outputs.cluster_id }}"
-          HTTP=$(curl -sS -m 30 -o /tmp/sqluser.json -w "%{http_code}" \
-            -X POST "https://api.cockroachlabs.cloud/api/v1/clusters/$CID/sql-users" \
+          USERS=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 30 \
+            "https://cockroachlabs.cloud/api/v1/clusters/$CID/sql-users" \
+            -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}")
+          HAVE=$(printf '%s' "$USERS" | jq -r '[.users[]? | select(.name=="holocall_app")] | length')
+          if [ "$HAVE" != "0" ]; then
+            echo "::notice::SQL user holocall_app already exists"
+            exit 0
+          fi
+          HTTP=$(curl -sS --retry 4 --retry-all-errors --retry-delay 4 -m 30 -o /tmp/sqluser.json -w "%{http_code}" \
+            -X POST "https://cockroachlabs.cloud/api/v1/clusters/$CID/sql-users" \
             -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" \
             -H "Content-Type: application/json" \
             -d '{"name":"holocall_app","password":"${{ secrets.COCKROACHDB_SQL_PASSWORD }}"}')
           echo "sql-user create: HTTP $HTTP"
-          if [ "$HTTP" = "409" ] || [ "$HTTP" = "400" ]; then
-            HTTP2=$(curl -sS -m 30 -o /tmp/sqluser2.json -w "%{http_code}" \
-              -X PATCH "https://api.cockroachlabs.cloud/api/v1/clusters/$CID/sql-users/holocall_app" \
-              -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" \
-              -H "Content-Type: application/json" \
-              -d '{"name":"holocall_app","password":"${{ secrets.COCKROACHDB_SQL_PASSWORD }}"}')
-            echo "sql-user patch: HTTP $HTTP2"
-          fi
-
-      - name: Resolve connection host
-        id: host
-        run: |
-          CID="${{ steps.active.outputs.cluster_id }}"
-          HOST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID/client-connections" \
-            -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '.[0].host // empty')
-          if [ -z "$HOST" ]; then
-            HOST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID" \
-              -H "Authorization: Bearer ${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" | jq -r '.host // empty')
-          fi
-          [ -n "$HOST" ] || { echo "::error::no host resolved"; exit 1; }
-          echo "host=$HOST" >> "$GITHUB_OUTPUT"
-          echo "::notice::connection host resolved: $HOST (public endpoint; password stays secret)"
+          [ "$HTTP" = "200" ] || [ "$HTTP" = "201" ] || { echo "::error::sql user create failed: $(head -c 300 /tmp/sqluser.json)"; exit 1; }
+          echo "::notice::SQL user holocall_app created"
 
       - name: Prisma schema push (CockroachDB provider)
+        if: steps.guard.outputs.ok == 'true'
         run: |
-          export COCKROACHDB_URL="postgres://holocall_app:${{ secrets.COCKROACHDB_SQL_PASSWORD }}@${{ steps.host.outputs.host }}:26257/defaultdb?sslmode=require"
-          npm install prisma@5.22.0 --no-save --no-audit --no-fund
-          npx prisma db push --schema prisma/schema.crdb.prisma --skip-generate --accept-data-loss > /tmp/push.log 2>&1 || {
-            echo "::error::db push failed: $(tail -15 /tmp/push.log | tr '\n' '~' | head -c 800)"
-            exit 1
-          }
-          echo "::notice::prisma db push OK — full HOLOCALL schema synced to CockroachDB"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx prisma generate --schema prisma/schema.crdb.prisma
+          export DATABASE_URL="postgres://holocall_app:${{ secrets.COCKROACHDB_SQL_PASSWORD }}@${{ steps.active.outputs.host }}:26257/defaultdb?sslmode=require"
+          OK=0
+          for i in 1 2 3 4 5 6; do
+            if npx prisma db push --schema prisma/schema.crdb.prisma --skip-generate --accept-data-loss; then OK=1; break; fi
+            echo "db push attempt $i failed — DNS/handshake may still be warming; retrying in 20s"
+            sleep 20
+          done
+          [ "$OK" = "1" ] || { echo "::error::prisma db push failed after retries"; exit 1; }
 
       - name: Live health proof (SELECT 1 + real schema query)
+        if: steps.guard.outputs.ok == 'true'
         run: |
-          export COCKROACHDB_URL="postgres://holocall_app:${{ secrets.COCKROACHDB_SQL_PASSWORD }}@${{ steps.host.outputs.host }}:26257/defaultdb?sslmode=require"
-          echo "SELECT 1;" | npx prisma db execute --schema prisma/schema.crdb.prisma --stdin \
-            && echo "::notice::SELECT 1 OK (connection healthy)" \
-            || { echo "::error::SELECT 1 failed"; exit 1; }
-          echo "SELECT count(*) FROM users;" | npx prisma db execute --schema prisma/schema.crdb.prisma --stdin \
-            && echo "::notice::users table query OK (schema real, standby empty — no data copied)" \
-            || { echo "::error::users query failed"; exit 1; }
+          export DATABASE_URL="postgres://holocall_app:${{ secrets.COCKROACHDB_SQL_PASSWORD }}@${{ steps.active.outputs.host }}:26257/defaultdb?sslmode=require"
+          node -e '
+          const { Pool } = require("pg");
+          const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 20000, max: 1 });
+          (async () => {
+            const one = await pool.query("SELECT 1 AS ok");
+            const t = await pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema=$1 ORDER BY table_name", ["public"]);
+            const names = t.rows.map(r => r.table_name);
+            const hasUsers = names.includes("users");
+            const hasMsgs = names.includes("messages");
+            if (!one.rows[0] || one.rows[0].ok !== 1) throw new Error("SELECT 1 failed");
+            if (!hasUsers || !hasMsgs) throw new Error("pushed tables missing: " + names.join(","));
+            console.log("PROOF SELECT 1 = 1; tables:", names.join(","));
+            console.log("::notice::CRDB PROOF~SELECT 1 OK~tables pushed: " + names.length + "~users: yes~messages: yes");
+            await pool.end();
+          })().catch(e => { console.log("::error::CRDB proof failed: " + e.message); process.exit(1); });
+          ' 
 
-      - name: Report
+      - name: Report (masked)
         if: always()
-        run: echo "CockroachDB standby probe finished — see notices above. Neon remains primary; nothing else was touched."
+        run: |
+          echo "CockroachDB standby probe complete. Password never printed."
+          echo "Next step: store COCKROACHDB_URL on Vercel as postgres://holocall_app:<password>@<host>:26257/defaultdb?sslmode=require"
