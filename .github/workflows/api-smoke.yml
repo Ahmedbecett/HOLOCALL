@@ -39,20 +39,20 @@ jobs:
             fi
           }
 
-          probe () { # probe <label> <method> <url> [json-body]
-            local label="$1" method="$2" url="$3" body="$4"
+          probe () { # probe <label> <method> <url> [json-body] [extra-curl-args]
+            local label="$1" method="$2" url="$3" body="$4" extra="$5"
             local code=000 attempt err
             dns_of "$url"
             for attempt in 1 2; do
               err=""
               if [ -n "$body" ]; then
-                err=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
+                err=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
                   -H 'Content-Type: application/json' -d "$body" 2>&1 >/dev/null)
-                code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
+                code=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" \
                   -H 'Content-Type: application/json' -d "$body" 2>/dev/null)
               else
-                err=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>&1 >/dev/null)
-                code=$(curl -sS -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>/dev/null)
+                err=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>&1 >/dev/null)
+                code=$(curl -sS $extra -m 45 -o "$OUT" -w "%{http_code}" -X "$method" "$url" 2>/dev/null)
               fi
               echo "attempt $attempt: HTTP $code ${err:+| curl: $err}"
               if [ "$code" != "000" ]; then break; fi
@@ -74,7 +74,9 @@ jobs:
           echo "::notice::CONTROL api.github.com -> HTTP ${CTRL##*$'\n'}"
 
           echo "===== PRODUCTION PROBES ====="
-          probe "Vercel health (DB SELECT 1)"           GET  "$VER/api/v1/health"
+          probe "Ping bisection (pure node, zero deps)" GET  "$VER/api/ping"
+          probe "DPL URL health (bypass alias)"         GET  "https://holocall-backend-in3oxaucr-ahmed-d33b.vercel.app/api/v1/health"
+          probe "Vercel health browser-UA (bot filter)" GET  "$VER/api/v1/health" "" '-A "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"'
           probe "Vercel login wrong-creds (expect 401)" POST "$VER/api/v1/auth/login" '{"email":"smoke-probe-nobody@example.com","password":"WrongPass123"}'
           probe "Vercel ICE guard (expect 401)"         GET  "$VER/api/v1/ice-servers"
           probe "Legacy Render host (documents hang)"   GET  "$REN/api/v1/health"
