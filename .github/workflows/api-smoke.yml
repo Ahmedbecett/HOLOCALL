@@ -75,16 +75,20 @@ jobs:
             sleep 10
           done
 
-          # Final schema check regardless of apply response quirks
-          ST=$(curl -sS -m 30 "https://holocall-backend.vercel.app/api/v1/ops/schema/status")
-          echo "schema status: $ST"
-          echo "$ST" | grep -q '"users"' && echo "✅ users table exists" || echo "::warning::users table not found yet"
-
-          if [ "$CODE" != "200" ]; then
-            grep -q "DB_NOT_EMPTY" /tmp/apply.json && echo "DB already populated — skipping (data preserved)" || {
-              echo "::error::schema apply failed: $(head -c 300 /tmp/apply.json)"
-              exit 1
-            }
+          # Truth gate: the users table must exist after apply (regardless of
+          # HTTP quirks on the apply call itself).
+          USERS_OK=0
+          for i in $(seq 1 6); do
+            ST=$(curl -sS -m 30 "https://holocall-backend.vercel.app/api/v1/ops/schema/status")
+            echo "schema status poll $i: $ST"
+            if echo "$ST" | grep -q '"users"'; then USERS_OK=1; break; fi
+            sleep 10
+          done
+          if [ "$USERS_OK" = "1" ]; then
+            echo "✅ users table exists — schema applied"
+          else
+            echo "::error::users table still missing after apply — $(head -c 300 /tmp/apply.json)"
+            exit 1
           fi
 
       - name: Production REST smoke (read-only)
