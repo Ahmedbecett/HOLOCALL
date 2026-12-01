@@ -80,7 +80,10 @@ async function createHandler(): Promise<any> {
   coldStartMs = Date.now() - started;
   logger.log(`Cold start complete in ${coldStartMs}ms`);
 
-  cachedHandler = serverless(app.getHttpAdapter().getInstance());
+  // DIRECT bridging: the Express instance is itself a (req, res) Node
+  // handler — exactly the shape Vercel invokes us with. serverless-http
+  // (AWS Lambda event adapter) HANGS here and is the proven culprit.
+  cachedHandler = app.getHttpAdapter().getInstance();
   return cachedHandler;
 }
 
