@@ -2,6 +2,8 @@ import { Body, Controller, ForbiddenException, Get, Post, Req } from '@nestjs/co
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { AppwriteProvisionService } from '../appwrite/appwrite.provision.service';
+import { AppwriteMigrateService } from '../appwrite/appwrite.migrate.service';
 import * as crypto from 'node:crypto';
 
 /**
@@ -28,7 +30,11 @@ import * as crypto from 'node:crypto';
 export class OpsController {
   private static readonly ALLOWED_REPO = process.env.OPS_ALLOWED_REPO || 'Ahmedbecett/HOLOCALL';
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly appwriteProvision: AppwriteProvisionService,
+    private readonly appwriteMigrate: AppwriteMigrateService,
+  ) {}
 
   @Get('schema/status')
   @Public()
@@ -63,7 +69,10 @@ export class OpsController {
 
     const sql = String(body?.sql || '');
     if (!sql.trim()) {
-      throw new ForbiddenException({ code: 'NO_SQL', message: 'Body must contain {"sql": "..."}.' });
+      throw new ForbiddenException({
+        code: 'NO_SQL',
+        message: 'Body must contain {"sql": "..."}.',
+      });
     }
 
     // 3) Execute the DDL statement-by-statement; tolerate "already exists".
@@ -85,7 +94,10 @@ export class OpsController {
       )
       .filter((s: string) => s.length > 0);
     if (statements.length === 0) {
-      throw new ForbiddenException({ code: 'EMPTY_STATEMENTS', message: 'Parsed SQL contained 0 statements.' });
+      throw new ForbiddenException({
+        code: 'EMPTY_STATEMENTS',
+        message: 'Parsed SQL contained 0 statements.',
+      });
     }
     let ok = 0;
     let skipped = 0;
@@ -115,7 +127,7 @@ export class OpsController {
         .catch(() => undefined);
       await this.prisma
         .$executeRawUnsafe(
-          "INSERT INTO \"_holocall_schema_version\" (\"version\") VALUES ('schema-baseline-1')",
+          'INSERT INTO "_holocall_schema_version" ("version") VALUES (\'schema-baseline-1\')',
         )
         .catch(() => undefined);
     }
@@ -230,12 +242,18 @@ export class OpsController {
 
     // Cheap short-circuit (but statements remain idempotent so it's safe to
     // run them even if the marker write was lost).
-    const applied = await this.prisma.$queryRawUnsafe<Array<{ version: string }>>(
-      'SELECT version FROM "_holocall_schema_version" WHERE version = $1',
-      ADDITIVE_VERSION,
-    ).catch(() => [] as Array<{ version: string }>);
+    const applied = await this.prisma
+      .$queryRawUnsafe<Array<{ version: string }>>(
+        'SELECT version FROM "_holocall_schema_version" WHERE version = $1',
+        ADDITIVE_VERSION,
+      )
+      .catch(() => [] as Array<{ version: string }>);
     if (Array.isArray(applied) && applied.length > 0) {
-      return { applied: false, reason: `${ADDITIVE_VERSION} already present`, statementsTotal: STATEMENTS.length };
+      return {
+        applied: false,
+        reason: `${ADDITIVE_VERSION} already present`,
+        statementsTotal: STATEMENTS.length,
+      };
     }
 
     let ok = 0;
@@ -280,9 +298,36 @@ export class OpsController {
    * signature (RS256), issuer, audience, repository and ref claims.
    * No shared secret — trust is anchored to GitHub's published keys.
    */
+  /**
+   * Appwrite provisioning + live tests (OIDC-guarded, resumable, idempotent).
+   * The API key lives in the server env only — GitHub never sees it.
+   */
+  @Post('appwrite/setup')
+  @Public()
+  @ApiOperation({
+    summary: 'Provision Appwrite collections + run live integration tests (CI OIDC only)',
+  })
+  async appwriteSetup(@Req() req: any) {
+    await this.verifyGitHubActionsOidc(req);
+    return this.appwriteProvision.setup();
+  }
+
+  /**
+   * Neon → Appwrite data migration (copy). DOUBLE-GATED: OIDC + explicit
+   * confirm phrase in body. Never runs automatically; Neon is never modified.
+   */
+  @Post('appwrite/migrate')
+  @Public()
+  @ApiOperation({ summary: 'Copy Neon data into Appwrite (requires explicit confirm; OIDC only)' })
+  async runAppwriteMigrate(@Req() req: any, @Body() body: { confirm?: string }) {
+    await this.verifyGitHubActionsOidc(req);
+    const readiness = await this.appwriteMigrate.readiness();
+    const result = await this.appwriteMigrate.migrate(body?.confirm);
+    return { readiness, result };
+  }
+
   private async verifyGitHubActionsOidc(req: any): Promise<void> {
-    const token: string =
-      req?.headers?.['x-github-oidc'] || req?.headers?.['X-GitHub-OIDC'] || '';
+    const token: string = req?.headers?.['x-github-oidc'] || req?.headers?.['X-GitHub-OIDC'] || '';
     if (!token) {
       throw new ForbiddenException({ code: 'NO_OIDC', message: 'x-github-oidc header required' });
     }
@@ -298,10 +343,16 @@ export class OpsController {
       throw new ForbiddenException({ code: 'BAD_ISS' });
     }
     if (String(claims.repository) !== OpsController.ALLOWED_REPO) {
-      throw new ForbiddenException({ code: 'BAD_REPO', message: `repository must be ${OpsController.ALLOWED_REPO}` });
+      throw new ForbiddenException({
+        code: 'BAD_REPO',
+        message: `repository must be ${OpsController.ALLOWED_REPO}`,
+      });
     }
     if (String(claims.ref) !== 'refs/heads/main') {
-      throw new ForbiddenException({ code: 'BAD_REF', message: 'only refs/heads/main may apply schema' });
+      throw new ForbiddenException({
+        code: 'BAD_REF',
+        message: 'only refs/heads/main may apply schema',
+      });
     }
 
     const jwksRes = await fetch('https://token.actions.githubusercontent.com/.well-known/jwks', {

@@ -28,18 +28,21 @@ jobs:
           node-version: 22
 
       - name: Guard — secrets present?
+        id: guard
         run: |
           if [ -z "${{ secrets.COCKROACHDB_CLOUD_API_KEY }}" ]; then
             echo "::warning::COCKROACHDB_CLOUD_API_KEY not set — add it in Repo Settings → Secrets → Actions, then re-run this workflow"
-            exit 0
-          fi
-          if [ -z "${{ secrets.COCKROACHDB_SQL_PASSWORD }}" ]; then
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "${{ secrets.COCKROACHDB_SQL_PASSWORD }}" ]; then
             echo "::warning::COCKROACHDB_SQL_PASSWORD not set — add it in Repo Settings → Secrets → Actions, then re-run this workflow"
-            exit 0
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Validate org API key (list clusters)
         id: clusters
+        if: steps.guard.outputs.ok == 'true'
         run: |
           HTTP=$(curl -sS -m 30 -o /tmp/clusters.json -w "%{http_code}" \
             https://api.cockroachlabs.cloud/api/v1/clusters \
@@ -74,6 +77,7 @@ jobs:
 
       - name: Resolve active cluster id
         id: active
+        if: steps.guard.outputs.ok == 'true'
         run: |
           CID="${{ steps.create.outputs.cluster_id || steps.clusters.outputs.cluster_id }}"
           if [ -z "$CID" ]; then
@@ -101,6 +105,7 @@ jobs:
           echo "::notice::cluster ACTIVE"
 
       - name: Ensure SQL user holocall_app
+        if: steps.guard.outputs.ok == 'true'
         run: |
           CID="${{ steps.active.outputs.cluster_id }}"
           HTTP=$(curl -sS -m 30 -o /tmp/sqluser.json -w "%{http_code}" \
@@ -120,6 +125,7 @@ jobs:
 
       - name: Resolve connection host
         id: host
+        if: steps.guard.outputs.ok == 'true'
         run: |
           CID="${{ steps.active.outputs.cluster_id }}"
           HOST=$(curl -sS -m 30 "https://api.cockroachlabs.cloud/api/v1/clusters/$CID/client-connections" \
@@ -133,6 +139,7 @@ jobs:
           echo "::notice::connection host resolved: $HOST (public endpoint; password stays secret)"
 
       - name: Prisma schema push (CockroachDB provider)
+        if: steps.guard.outputs.ok == 'true'
         run: |
           export COCKROACHDB_URL="postgres://holocall_app:${{ secrets.COCKROACHDB_SQL_PASSWORD }}@${{ steps.host.outputs.host }}:26257/defaultdb?sslmode=require"
           npm install prisma@5.22.0 --no-save --no-audit --no-fund
@@ -143,6 +150,7 @@ jobs:
           echo "::notice::prisma db push OK — full HOLOCALL schema synced to CockroachDB"
 
       - name: Live health proof (SELECT 1 + real schema query)
+        if: steps.guard.outputs.ok == 'true'
         run: |
           export COCKROACHDB_URL="postgres://holocall_app:${{ secrets.COCKROACHDB_SQL_PASSWORD }}@${{ steps.host.outputs.host }}:26257/defaultdb?sslmode=require"
           echo "SELECT 1;" | npx prisma db execute --schema prisma/schema.crdb.prisma --stdin \
