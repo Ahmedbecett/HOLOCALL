@@ -85,6 +85,8 @@ jobs:
           probe "PROBE socket.io"                  GET  "$VER/api/probe/socket"
           probe "PROBE native bcrypt"              GET  "$VER/api/probe/native"
           probe "PROBE appmodule (full graph)"     GET  "$VER/api/probe/appmodule"
+          probe "PROBE idx1 (api/index static head)" GET  "$VER/api/probe/idx1"
+          probe "PROBE idx2 (api/index full clone)"  GET  "$VER/api/probe/idx2"
           probe "Vercel health (DB SELECT 1)"           GET  "$VER/api/v1/health"
           probe "Vercel health AGAIN (warm lambda?)"    GET  "$VER/api/v1/health"
           probe "Vercel health THIRD (repeat)"          GET  "$VER/api/v1/health"
