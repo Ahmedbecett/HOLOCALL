@@ -79,6 +79,14 @@ async function registerAccount(label: string) {
   return { id, token, username: dto.username };
 }
 
+/** Labeled equality — mismatches surface as annotations. */
+function eq<T>(label: string, actual: T, expected: T): void {
+  if (actual !== expected) {
+    console.log(`::error::FRN EQ ${label}: expected ${JSON.stringify(expected)} got ${JSON.stringify(actual)}`);
+  }
+  expect(actual).toBe(expected);
+}
+
 const SEARCH_OK = (res: Res, otherId: string, expected: string, wantReqId: boolean) => {
   const users: any[] = Array.isArray(res.body) ? res.body : [];
   const hit = users.find((u) => u.id === otherId);
@@ -137,7 +145,7 @@ describe('Friend request system (e2e, two real accounts)', () => {
       token: A.token,
       ok: [200],
     });
-    expect(s0.status).toBe(200);
+    eq('s0.status', s0.status, 200);
     expect(SEARCH_OK(s0, B.id, 'NONE', false)).toBe(true);
 
     // 2) A sends the friend request
@@ -146,10 +154,10 @@ describe('Friend request system (e2e, two real accounts)', () => {
       body: { userId: B.id },
       ok: [201],
     });
-    expect(send.status).toBe(201);
-    expect(send.body.status).toBe('PENDING');
-    expect(send.body.requesterId).toBe(A.id);
-    expect(send.body.receiverId).toBe(B.id);
+    eq('send.status', send.status, 201);
+    eq('send.body.status', send.body.status, 'PENDING');
+    eq('send.body.requesterId', send.body.requesterId, A.id);
+    eq('send.body.receiverId', send.body.receiverId, B.id);
     const requestId: string = send.body.id;
 
     // 3) Direction-aware search
@@ -194,8 +202,8 @@ describe('Friend request system (e2e, two real accounts)', () => {
       token: B.token,
       ok: [201],
     });
-    expect(acc.status).toBe(201);
-    expect(acc.body.status).toBe('ACCEPTED');
+    eq('acc.status', acc.status, 201);
+    eq('acc.body.status', acc.body.status, 'ACCEPTED');
 
     // 7) Double-accept refused (no re-processing)
     const acc2 = await call('double accept', 'post', `/api/v1/contacts/requests/${requestId}/accept`, {
@@ -224,7 +232,10 @@ describe('Friend request system (e2e, two real accounts)', () => {
       body: { otherUserId: B.id },
       ok: [200, 201],
     });
-    const conversationId: string = conv.body.id;
+    const conversationId: string = conv.body?.id;
+    if (!conversationId) {
+      console.log(`::error::FRN conv.id missing — body=${JSON.stringify(conv.body).slice(0, 240)}`);
+    }
     expect(conversationId).toBeTruthy();
 
     const msg = await call('A sends message', 'post', `/api/v1/conversations/${conversationId}/messages`, {
@@ -232,7 +243,7 @@ describe('Friend request system (e2e, two real accounts)', () => {
       body: { content: 'hello from A', messageType: 'TEXT' },
       ok: [200, 201],
     });
-    expect(msg.body.content).toBe('hello from A');
+    eq('msg.body.content', msg.body?.content, 'hello from A');
 
     const msgs = await call('B reads messages', 'get', `/api/v1/conversations/${conversationId}/messages`, {
       token: B.token,
