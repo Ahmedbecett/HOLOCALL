@@ -8,6 +8,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,9 +46,31 @@ jobs:
         run: |
           ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle.log 2>&1
           echo "=== APK check ==="
-          find android/app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
+          find app/build/outputs -name '*.apk' | head -5 | while IFS= read -r f; do
             echo "APK produced: $f ($(wc -c < "$f") bytes)"
           done
+
+      - name: Normalize APKs for direct downloads
+        run: |
+          set -euo pipefail
+          mkdir -p release-apks
+          COUNT=0
+          while IFS= read -r file; do
+            case "$file" in
+              *arm64-v8a*)   name="HOLOCALL-arm64.apk" ;;
+              *armeabi-v7a*) name="HOLOCALL-arm32.apk" ;;
+              *x86_64*)      name="HOLOCALL-x86_64.apk" ;;
+              *universal*)   name="HOLOCALL-universal.apk" ;;
+              *)             name="HOLOCALL-debug.apk" ;;
+            esac
+            cp "$file" "release-apks/$name"
+            echo "Prepared $name ($(wc -c < "$file") bytes)"
+            COUNT=$((COUNT + 1))
+          done < <(find android/app/build/outputs/apk -type f -name '*.apk' | sort)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No APK files were produced"
+            exit 1
+          fi
 
       - name: Publish gradle failure details (as annotations)
         if: failure()
@@ -65,3 +89,23 @@ jobs:
             android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish direct APK downloads
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -1)
+          SHORT_SHA=$(git rev-parse --short "$GITHUB_SHA")
+          TAG="holocall-${VERSION}-${SHORT_SHA}-build-${GITHUB_RUN_NUMBER}"
+          NOTES=$(printf '%s\n' \
+            "Android debug APK built from commit $GITHUB_SHA." \
+            "" \
+            "Choose HOLOCALL-arm64.apk for most modern Android phones, HOLOCALL-arm32.apk for older 32-bit phones, or HOLOCALL-universal.apk for broad compatibility.")
+          gh release create "$TAG" release-apks/*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "HOLOCALL $VERSION — Android APK" \
+            --notes "$NOTES"
+          echo "APK release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
