@@ -40,6 +40,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     @Volatile var autoRotate: Boolean = true
 
+    /** Optional visual particle layer; disable on low-end devices to save GPU time. */
+    @Volatile var effectsEnabled: Boolean = true
+
     @Volatile var speaking: Boolean = false
         set(value) {
             field = value
@@ -146,7 +149,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private var personTexture = -1
 
     // Phase C — live segmented person (Holographic Presence). The bitmap is
-    // replaced ~10 fps by LivePersonSegmenter and uploaded to the GL texture
+    // replaced about 5 fps by LivePersonSegmenter and uploaded to the GL texture
     // on the render thread; while active it REPLACES the 3D avatar mesh so
     // the stage shows the peer's real body as a glowing hologram.
     @Volatile
@@ -330,7 +333,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         Matrix.rotateM(modelRotate, 0, timeSeconds * 12f, 0f, 1f, 0f)
         Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
         drawGlow(coneBuffer, 288, coneColor, 1.0f, mvp)
-        drawParticles()
+        if (effectsEnabled) drawParticles()
 
         // ---- 5) Holographic Presence: live person beats the 3D avatar ------
         // When segmentation is active the peer's REAL body (background

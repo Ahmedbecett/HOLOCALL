@@ -27,6 +27,7 @@ import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,8 +120,8 @@ data class VoiceToolResult(
 
 /**
  * Chat detail ViewModel: text + voice notes + location sharing.
- * Polls GET conversations/:id/messages every 3s (standard mode, zero-cost
- * realtime approximation) while the screen is active.
+ * Polls GET conversations/:id/messages every 5s only while the chat is visible;
+ * returning from another screen refreshes immediately.
  */
 @HiltViewModel
 class ChatViewModel @Inject constructor(
@@ -161,6 +162,11 @@ class ChatViewModel @Inject constructor(
     private var recordingStartMs: Long = 0
     private var player: MediaPlayer? = null
     private var playingId: String? = null
+    private var chatVisible = false
+    private var messagePollJob: Job? = null
+    private var messageLoadJob: Job? = null
+    private var messageLoadConversationId: String? = null
+    private var messageLoadActive = false
 
 
     /** Real presence dot: peer's isOnline from the contacts list (<120s). */
@@ -171,7 +177,8 @@ class ChatViewModel @Inject constructor(
                 apiClient.getContacts(page = 1, limit = 100)
             }) {
                 is Result.Success -> {
-                    val body = r.data.body()?.items.orEmpty()
+                    if (this@ChatViewModel.peerId != peerId) return@launch
+                    val body = r.data.body()?.items.orEmpty().filterNotNull()
                     val peer = body.firstOrNull { it.id == peerId }
                     _state.value = _state.value.copy(
                         peerOnline = peer?.isOnline ?: false,
@@ -184,18 +191,46 @@ class ChatViewModel @Inject constructor(
     }
 
     fun start(conversationId: String, peerId: String) {
+        if (this.conversationId == conversationId && this.peerId == peerId) return
+        messagePollJob?.cancel()
+        messagePollJob = null
+        messageLoadJob?.cancel()
+        messageLoadJob = null
+        messageLoadConversationId = null
+        messageLoadActive = false
+        typingBridge.stop()
+
         this.conversationId = conversationId
-        fetchPeerPresence(peerId)
         this.peerId = peerId
-        typingBridge.start(conversationId)
-        loadConversationMeta()
-        _state.value = _state.value.copy(hasLocationPermission = hasLocationPermission())
+        _state.value = ChatState(hasLocationPermission = hasLocationPermission())
+        fetchPeerPresence(peerId)
+        loadConversationMeta(conversationId)
         refreshMe()
-        // Poll loop — stops when the ViewModel is cleared.
-        viewModelScope.launch {
-            while (isActive) {
-                loadMessages(showSpinner = false)
-                delay(3000)
+        if (chatVisible) startMessagePolling()
+    }
+
+    /** Poll only while the chat is visible; hidden chats do no background network work. */
+    fun setChatVisible(visible: Boolean) {
+        chatVisible = visible
+        if (!visible) {
+            messagePollJob?.cancel()
+            messagePollJob = null
+            typingBridge.stop()
+            return
+        }
+        startMessagePolling()
+    }
+
+    private fun startMessagePolling() {
+        if (!chatVisible || conversationId.isBlank() || messagePollJob?.isActive == true) return
+        typingBridge.start(conversationId)
+        val pollingConversationId = conversationId
+        messagePollJob = viewModelScope.launch {
+            while (isActive && chatVisible && conversationId == pollingConversationId) {
+                delay(5000)
+                if (chatVisible && conversationId == pollingConversationId) {
+                    loadMessages(showSpinner = false)
+                }
             }
         }
     }
@@ -214,30 +249,50 @@ class ChatViewModel @Inject constructor(
     }
 
     fun loadMessages(showSpinner: Boolean) {
-        if (conversationId.isEmpty()) return
-        viewModelScope.launch {
-            if (showSpinner) _state.value = _state.value.copy(loading = true)
-            when (val result = safeApiCall { apiClient.getMessages(conversationId) }) {
-                is Result.Success -> {
-                    val body = result.data.body()
-                    val items = body?.items ?: emptyList()
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        error = null,
-                        messages = items.map { it.toChatMessage() },
-                    )
-                    // Messenger behavior: opening/refreshing the chat reads it.
-                    if (items.any { it.senderId != myUserId && it.readAt == null }) {
-                        safeApiCall { apiClient.markAllMessagesRead(conversationId) }
+        val requestedConversationId = conversationId
+        if (requestedConversationId.isBlank()) return
+        if (messageLoadActive) {
+            if (messageLoadConversationId == requestedConversationId) return
+            messageLoadJob?.cancel()
+        }
+        messageLoadActive = true
+        messageLoadConversationId = requestedConversationId
+        messageLoadJob = viewModelScope.launch {
+            if (showSpinner && conversationId == requestedConversationId) {
+                _state.value = _state.value.copy(loading = true)
+            }
+            try {
+                when (val result = safeApiCall { apiClient.getMessages(requestedConversationId) }) {
+                    is Result.Success -> {
+                        if (conversationId != requestedConversationId) return@launch
+                        val body = result.data.body()
+                        val items = body?.items.orEmpty().filterNotNull()
+                        _state.value = _state.value.copy(
+                            loading = false,
+                            error = null,
+                            messages = items.map { it.toChatMessage() },
+                        )
+                        // Messenger behavior: opening/refreshing the chat reads it.
+                        if (items.any { it.senderId != myUserId && it.readAt == null }) {
+                            safeApiCall { apiClient.markAllMessagesRead(requestedConversationId) }
+                        }
                     }
+                    is Result.Error -> {
+                        if (conversationId == requestedConversationId) {
+                            _state.value = _state.value.copy(
+                                loading = false,
+                                error = result.message ?: "Network error",
+                            )
+                        }
+                    }
+                    else -> Unit
                 }
-                is Result.Error -> {
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        error = result.message ?: "Network error",
-                    )
+            } finally {
+                if (messageLoadConversationId == requestedConversationId) {
+                    messageLoadActive = false
+                    messageLoadConversationId = null
+                    messageLoadJob = null
                 }
-                else -> {}
             }
         }
     }
@@ -400,22 +455,50 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Group metadata: title + isGroup from the real conversations list. */
-    private fun loadConversationMeta() {
+    private fun loadConversationMeta(requestedConversationId: String) {
+        if (requestedConversationId.isBlank()) return
         viewModelScope.launch {
             when (val r = safeApiCall { apiClient.getConversations() }) {
                 is Result.Success -> {
-                    val conv = r.data.body()?.firstOrNull { it.id == conversationId } ?: return@launch
-                    val isGroup = conv.conversationType.equals("GROUP", true)
-                    val others = conv.groupMembers.filter { it.id != myUserId }
+                    // Gson can deserialize explicit null collections/items despite non-null Kotlin types.
+                    val conv = r.data.body()
+                        .orEmpty()
+                        .filterNotNull()
+                        .firstOrNull { it.id == requestedConversationId }
+                        ?: return@launch
+                    if (conversationId != requestedConversationId) return@launch
+
+                    val isGroup = conv.conversationType.equals("GROUP", ignoreCase = true)
+                    val others = conv.groupMembers.orEmpty()
+                        .filterNotNull()
+                        .filter { it.id != myUserId }
                     val title = if (isGroup) {
                         others.take(2).joinToString(", ") { it.displayName ?: it.username }
                             .ifBlank { "Group chat" }
                     } else {
-                        conv.otherUser?.displayName ?: conv.otherUser?.username
+                        conv.otherUser?.displayName?.takeIf { it.isNotBlank() }
+                            ?: conv.otherUser?.username?.takeIf { it.isNotBlank() }
                     }
-                    _state.value = _state.value.copy(isGroup = isGroup, conversationTitle = title)
+                    val canonicalPeerId = if (isGroup) {
+                        peerId
+                    } else {
+                        conv.otherUser?.id?.takeIf { it.isNotBlank() } ?: peerId
+                    }
+                    val peerIdChanged = !isGroup && this@ChatViewModel.peerId != canonicalPeerId
+                    if (peerIdChanged) this@ChatViewModel.peerId = canonicalPeerId
+                    if (conversationId == requestedConversationId) {
+                        _state.value = _state.value.copy(
+                            isGroup = isGroup,
+                            conversationTitle = title,
+                            peerProfileImage = if (isGroup) null else conv.otherUser?.profile?.profileImageKey,
+                            peerOnline = if (isGroup) false else (conv.otherUser?.isOnline ?: _state.value.peerOnline),
+                        )
+                        if (peerIdChanged && canonicalPeerId.isNotBlank()) {
+                            fetchPeerPresence(canonicalPeerId)
+                        }
+                    }
                 }
-                else -> {}
+                else -> Unit
             }
         }
     }

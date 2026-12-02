@@ -16,17 +16,21 @@ import org.webrtc.VideoSink
 import timber.log.Timber
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Phase B2 — live facial presence.
  *
  * Sits on the LOCAL WebRTC video track (CPU I420 frames from the Camera1
- * capturer), samples ~8 fps, detects the local user's head yaw / roll /
+ * capturer), samples ~4 fps, detects the local user's head yaw / roll /
  * smile with ML Kit (bundled model, no Play Services needed) and reports
  * it so the PEER's hologram mirrors the real person:
  *
- *   camera frames -> I420 -> NV21 -> JPEG -> Bitmap -> ML Kit
+ * camera frames -> I420 -> NV21 -> JPEG -> Bitmap -> ML Kit
  *                 -> (eulerY, eulerZ, smilingProbability)
+ *
+ * Work is capped at ~4 samples/second and has a single-frame in-flight guard,
+ * so slower phones drop stale samples instead of building a memory/CPU queue.
  *
  * The mouth itself stays voice-driven (MicLevelMeter, Phase B1) which is
  * tighter than per-frame lips analysis on a call budget.
@@ -55,16 +59,18 @@ class FaceTrackingSink(
     @Volatile
     private var lastSampleMs = 0L
 
+    /** Drop frames while a previous ML Kit inference is still running. */
+    private val processing = AtomicBoolean(false)
+
     @Volatile
     private var closed = false
 
     override fun onFrame(frame: VideoFrame) {
         if (closed) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastSampleMs < 110) return // ~8 fps is plenty
+        if (now - lastSampleMs < 250) return // ~4 fps is enough for subtle presence cues.
         val buffer = frame.buffer as? JavaI420Buffer ?: return // texture frames unsupported
-        lastSampleMs = now
-
+        if (!processing.compareAndSet(false, true)) return // never build an inference backlog
         val w = buffer.width
         val h = buffer.height
         val yStride = buffer.strideY
@@ -72,41 +78,76 @@ class FaceTrackingSink(
         val vStride = buffer.strideV
         val chromaW = (w + 1) / 2
         val chromaH = (h + 1) / 2
-
-        val y = ByteArray(yStride * h)
-        val u = ByteArray(uStride * chromaH)
-        val v = ByteArray(vStride * chromaH)
-        buffer.dataY.rewind(); buffer.dataY.get(y)
-        buffer.dataU.rewind(); buffer.dataU.get(u)
-        buffer.dataV.rewind(); buffer.dataV.get(v)
+        val planes = try {
+            val y = ByteArray(yStride * h)
+            val u = ByteArray(uStride * chromaH)
+            val v = ByteArray(vStride * chromaH)
+            val yData = buffer.dataY.duplicate().apply { rewind() }
+            val uData = buffer.dataU.duplicate().apply { rewind() }
+            val vData = buffer.dataV.duplicate().apply { rewind() }
+            yData.get(y)
+            uData.get(u)
+            vData.get(v)
+            Triple(y, u, v)
+        } catch (t: Throwable) {
+            processing.set(false)
+            Timber.w(t, "FaceTracking: I420 plane copy failed")
+            return
+        }
+        lastSampleMs = now
+        val (y, u, v) = planes
         val rotation = frame.rotation
 
-        executor.execute {
-            if (closed) return@execute
-            try {
-                val nv21 = i420ToNv21(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH)
-                val jpeg = ByteArrayOutputStream().use { out ->
-                    YuvImage(nv21, ImageFormat.NV21, w, h, null)
-                        .compressToJpeg(Rect(0, 0, w, h), 85, out)
-                    out.toByteArray()
+        try {
+            executor.execute {
+                if (closed) {
+                    processing.set(false)
+                    return@execute
                 }
-                val raw = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return@execute
-                val rotated = rotate(raw, rotation)
-                if (closed) { return@execute }
-                // NOTE: bitmaps are handed to ML Kit and left to the GC —
-                // recycling before process() completes would race the detector.
-                detector.process(InputImage.fromBitmap(rotated, 0))
-                    .addOnSuccessListener { faces ->
-                        val face = faces.firstOrNull() ?: return@addOnSuccessListener
-                        val yaw = face.headEulerAngleY.coerceIn(-35f, 35f)
-                        val roll = face.headEulerAngleZ.coerceIn(-35f, 35f)
-                        val smile = (face.smilingProbability ?: 0f).coerceIn(0f, 1f)
-                        onPresence(yaw, roll, smile)
+                var bitmapToRecycle: Bitmap? = null
+                try {
+                    val nv21 = i420ToNv21(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH)
+                    val jpeg = ByteArrayOutputStream().use { out ->
+                        YuvImage(nv21, ImageFormat.NV21, w, h, null)
+                            .compressToJpeg(Rect(0, 0, w, h), 75, out)
+                        out.toByteArray()
                     }
-                    .addOnFailureListener { Timber.w("FaceTracking: ${it.message}") }
-            } catch (t: Throwable) {
-                Timber.w(t, "FaceTracking frame failed")
+                    val options = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    val rawBitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
+                    if (rawBitmap == null || closed) {
+                        rawBitmap?.recycle()
+                        processing.set(false)
+                        return@execute
+                    }
+                    bitmapToRecycle = rawBitmap
+                    val inputBitmap = rotate(rawBitmap, rotation)
+                    if (inputBitmap !== rawBitmap) rawBitmap.recycle()
+                    bitmapToRecycle = inputBitmap
+
+                    // Keep one ML Kit frame in flight; slow devices drop samples rather than accumulating work.
+                    detector.process(InputImage.fromBitmap(inputBitmap, 0))
+                        .addOnSuccessListener { faces ->
+                            val face = faces.firstOrNull() ?: return@addOnSuccessListener
+                            val yaw = face.headEulerAngleY.coerceIn(-35f, 35f)
+                            val roll = face.headEulerAngleZ.coerceIn(-35f, 35f)
+                            val smile = (face.smilingProbability ?: 0f).coerceIn(0f, 1f)
+                            onPresence(yaw, roll, smile)
+                        }
+                        .addOnFailureListener { Timber.w("FaceTracking: ${it.message}") }
+                        .addOnCompleteListener {
+                            processing.set(false)
+                            inputBitmap.takeIf { !it.isRecycled }?.recycle()
+                        }
+                    bitmapToRecycle = null // the ML Kit completion callback owns this bitmap now
+                } catch (t: Throwable) {
+                    processing.set(false)
+                    bitmapToRecycle?.takeIf { !it.isRecycled }?.recycle()
+                    Timber.w(t, "FaceTracking frame failed")
+                }
             }
+        } catch (t: Throwable) {
+            processing.set(false)
+            Timber.w(t, "FaceTracking executor unavailable")
         }
     }
 

@@ -33,7 +33,7 @@ class CallsViewModel @Inject constructor(
                 is Result.Success -> {
                     val data = result.data.body()
                     if (data != null) {
-                        val calls = data.items.map { call ->
+                        val calls = data.items.orEmpty().filterNotNull().map { call ->
                             val isOutgoing = call.caller.username == "me" // TODO: compare with current user
                             CallHistoryItem(
                                 id = call.id,

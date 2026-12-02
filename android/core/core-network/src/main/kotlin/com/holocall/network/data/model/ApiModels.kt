@@ -346,7 +346,7 @@ data class ConversationResponse(
     @SerializedName("otherUser") val otherUser: ContactResponse?,
     @SerializedName("lastMessage") val lastMessage: LastMessage?,
     @SerializedName("unreadCount") val unreadCount: Int = 0,
-    @SerializedName("groupMembers") val groupMembers: List<ContactResponse> = emptyList(),
+    @SerializedName("groupMembers") val groupMembers: List<ContactResponse>? = emptyList(),
     @SerializedName("pinned") val pinned: Boolean = false,
 )
 

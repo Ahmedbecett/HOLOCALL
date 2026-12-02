@@ -25,6 +25,7 @@ import com.holocall.messages.presentation.MessagesScreen
 import com.holocall.messages.presentation.MessagesViewModel
 import com.holocall.profile.presentation.AvatarCreationScreen
 import com.holocall.profile.presentation.AvatarCustomizationScreen
+import com.holocall.profile.presentation.AvatarPreviewScreen
 import com.holocall.profile.presentation.ProfileScreen
 import com.holocall.profile.presentation.ProfileViewModel
 import com.holocall.settings.presentation.SettingsScreen
@@ -157,12 +158,6 @@ fun navigateToTab(
                 onNavigateToContacts = {
                     navController.navigate(MainRoutes.Contacts.route)
                 },
-                onNavigateToCalls = {
-                    navController.navigate(MainRoutes.Calls.route)
-                },
-                onNavigateToMessages = {
-                    navController.navigate(MainRoutes.Messages.route)
-                },
                 onNavigateToProfile = {
                     navController.navigate(MainRoutes.Profile.route)
                 },
@@ -174,23 +169,6 @@ fun navigateToTab(
                 },
                 onOpenConversation = { conversationId, peerId, peerName ->
                     navController.navigate(MainRoutes.Chat.create(conversationId, peerId, peerName))
-                },
-                onStartCall = { contactId, callMode ->
-                    // Create the call on the backend (row + FCM push to the
-                    // receiver), then open the call screen as the caller in
-                    // the chosen mode (STANDARD / HOLOGRAM / AR).
-                    homeViewModel.startCall(contactId, callMode) { call ->
-                        navController.context.startActivity(
-                            CallActivity.createIntent(
-                                context = navController.context,
-                                callId = call.callId,
-                                contactId = contactId,
-                                contactName = "",
-                                callType = callMode,
-                                isCaller = true,
-                            ),
-                        )
-                    }
                 },
             )
         }
@@ -331,9 +309,6 @@ fun navigateToTab(
                 selectedTab = com.holocall.design.components.NavTabs.PROFILE,
                 onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = hiltViewModel(),
-                onEditProfile = {
-                    // TODO: Navigate to edit profile
-                },
                 onNavigateToContacts = {
                     navController.navigate(MainRoutes.Contacts.route)
                 },
@@ -462,7 +437,11 @@ fun navigateToTab(
         }
 
         composable(MainRoutes.AvatarPreview.route) {
-            // TODO: Avatar 3D preview screen (Unity SurfaceView)
+            AvatarPreviewScreen(
+                onBack = { navController.popBackStack() },
+                onCreateAvatar = { navController.navigate(MainRoutes.AvatarCreation.route) },
+                onCustomizeAvatar = { navController.navigate(MainRoutes.AvatarCustomization.route) },
+            )
         }
     }
 }

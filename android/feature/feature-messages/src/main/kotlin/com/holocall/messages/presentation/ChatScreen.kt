@@ -11,7 +11,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,6 +56,9 @@ fun ChatScreen(
     val state by vm.state.collectAsState()
     val authHeader by vm.authHeader.collectAsState()
     val context = LocalContext.current
+    val displayPeerName = state.conversationTitle
+        ?: peerName.takeIf { it.isNotBlank() }
+        ?: "Conversation"
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -64,12 +66,23 @@ fun ChatScreen(
 
     // Pause polling-driven reloads when hidden (the poll loop itself stops with the ViewModel).
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, conversationId, peerId) {
+        var firstResume = true
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) vm.loadMessages(showSpinner = false)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (firstResume) firstResume = false else vm.loadMessages(showSpinner = false)
+                    vm.setChatVisible(true)
+                }
+                Lifecycle.Event.ON_PAUSE -> vm.setChatVisible(false)
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            vm.setChatVisible(false)
+        }
     }
 
     // Auto-scroll to the newest message
@@ -92,6 +105,8 @@ fun ChatScreen(
     // Messenger-grade chat features
     var searchQuery by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var moreActionsOpen by remember { mutableStateOf(false) }
+    var forwardingMessage by remember { mutableStateOf<ChatMessage?>(null) }
 
     var input by remember { mutableStateOf("") }
 
@@ -121,7 +136,7 @@ fun ChatScreen(
                                 ) {
                                     Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                                         Text(
-                                            peerName.take(1).uppercase(),
+                                            displayPeerName.take(1).uppercase(),
                                             fontSize = 16.sp,
                                             color = HolocallColors.PrimaryBlue,
                                         )
@@ -138,7 +153,7 @@ fun ChatScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text(state.conversationTitle ?: peerName, color = HolocallColors.TextPrimary)
+                            Text(displayPeerName, color = HolocallColors.TextPrimary)
                             Text(
                                 if (state.peerTyping) "typing…" else if (state.peerOnline) "Online" else "",
                                 fontSize = 11.sp,
@@ -153,22 +168,37 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        searchOpen = !searchOpen
-                        if (!searchOpen) searchQuery = ""
-                    }) {
-                        Icon(Icons.Default.Search, "Search in chat", tint = HolocallColors.PrimaryBlue)
-                    }
-                    IconButton(onClick = { vm.summarize() }) {
-                        Icon(Icons.Default.AutoAwesome, "AI summary", tint = HolocallColors.PrimaryPurple)
-                    }
                     if (!state.isGroup) {
-                        // Real in-chat calling (Messenger-style): audio + video (3D chosen in call)
                         IconButton(onClick = { onStartCall(vm.peerId, "STANDARD") }) {
                             Icon(Icons.Default.Call, "Voice call", tint = HolocallColors.PrimaryBlue)
                         }
                         IconButton(onClick = { onStartCall(vm.peerId, "HOLOGRAM") }) {
                             Icon(Icons.Default.Videocam, "Video call", tint = HolocallColors.PrimaryBlue)
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { moreActionsOpen = true }) {
+                            Icon(Icons.Default.MoreVert, "More", tint = HolocallColors.TextSecondary)
+                        }
+                        DropdownMenu(
+                            expanded = moreActionsOpen,
+                            onDismissRequest = { moreActionsOpen = false },
+                            containerColor = HolocallColors.SurfaceCard,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (searchOpen) "Close search" else "Search in chat", color = HolocallColors.TextPrimary) },
+                                onClick = {
+                                    moreActionsOpen = false
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) searchQuery = ""
+                                },
+                                leadingIcon = { Icon(Icons.Default.Search, null, tint = HolocallColors.PrimaryBlue) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI summary", color = HolocallColors.TextPrimary) },
+                                onClick = { moreActionsOpen = false; vm.summarize() },
+                                leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = HolocallColors.PrimaryBlue) },
+                            )
                         }
                     }
                 },
@@ -304,22 +334,6 @@ fun ChatScreen(
                 }
             }
 
-            // Stage B: AI reply suggestions (chips) above the composer
-            if (state.suggestions.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    state.suggestions.take(3).forEach { sg ->
-                        SuggestionChip(
-                            onClick = { input = sg },
-                            label = { Text(sg, fontSize = 12.sp, maxLines = 1) },
-                        )
-                    }
-                }
-            }
-            LaunchedEffect(Unit) { vm.loadSuggestions() }
-
             // Stage A: scheduled-notice banner
             state.scheduledNotice?.let { notice ->
                 Text(
@@ -337,19 +351,6 @@ fun ChatScreen(
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Location share
-                IconButton(onClick = {
-                    if (vm.state.value.hasLocationPermission) vm.sendLocation()
-                    else locationPermissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        ),
-                    )
-                }) {
-                    Icon(Icons.Default.LocationOn, "Share location", tint = HolocallColors.PrimaryBlue)
-                }
-
                 // Text field
                 OutlinedTextField(
                     value = input,
@@ -367,28 +368,41 @@ fun ChatScreen(
                     ),
                 )
 
-                // Stage B: AI rephrase of the draft (long-friendly menu)
-                var rephraseMenu by remember { mutableStateOf(false) }
+                // One compact attachment menu keeps photo and location actions handy.
+                var attachmentMenu by remember { mutableStateOf(false) }
                 Box {
-                    IconButton(onClick = { rephraseMenu = true }, enabled = input.isNotBlank()) {
-                        Icon(Icons.Default.AutoFixHigh, "Rephrase", tint = HolocallColors.PrimaryBlue)
+                    IconButton(onClick = { attachmentMenu = true }, enabled = !state.sending) {
+                        Icon(Icons.Default.AttachFile, "Attachments", tint = HolocallColors.PrimaryBlue)
                     }
-                    DropdownMenu(expanded = rephraseMenu, onDismissRequest = { rephraseMenu = false }) {
-                        listOf("friendly", "professional", "shorter").forEach { tone ->
+                    DropdownMenu(
+                        expanded = attachmentMenu,
+                        onDismissRequest = { attachmentMenu = false },
+                        containerColor = HolocallColors.SurfaceCard,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Photo", color = HolocallColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Image, null, tint = HolocallColors.PrimaryBlue) },
+                            onClick = { attachmentMenu = false; imagePicker.launch("image/*") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share location", color = HolocallColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.LocationOn, null, tint = HolocallColors.PrimaryBlue) },
+                            onClick = {
+                                attachmentMenu = false
+                                if (vm.state.value.hasLocationPermission) vm.sendLocation()
+                                else locationPermissionLauncher.launch(
+                                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                                )
+                            },
+                        )
+                        if (input.isNotBlank()) {
                             DropdownMenuItem(
-                                text = { Text(tone.replaceFirstChar { it.uppercase() }) },
-                                onClick = {
-                                    rephraseMenu = false
-                                    vm.rephraseDraft(input, tone)
-                                },
+                                text = { Text("Rewrite with AI", color = HolocallColors.TextPrimary) },
+                                leadingIcon = { Icon(Icons.Default.AutoFixHigh, null, tint = HolocallColors.PrimaryBlue) },
+                                onClick = { attachmentMenu = false; vm.rephraseDraft(input, "friendly") },
                             )
                         }
                     }
-                }
-
-                // Attach photo
-                IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !state.sending) {
-                    Icon(Icons.Default.AttachFile, "Send photo", tint = HolocallColors.PrimaryBlue)
                 }
 
                 // Mic: tap = start recording; tap again = send
@@ -436,11 +450,20 @@ fun ChatScreen(
                             tint = HolocallColors.TextPrimary,
                         )
                     }
-                    DropdownMenu(expanded = sendMenu, onDismissRequest = { sendMenu = false }) {
-                        Text("Schedule for:", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
+                    DropdownMenu(
+                        expanded = sendMenu,
+                        onDismissRequest = { sendMenu = false },
+                        containerColor = HolocallColors.SurfaceCard,
+                    ) {
+                        Text(
+                            "Schedule for:",
+                            color = HolocallColors.TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(8.dp),
+                        )
                         listOf(15 to "15 minutes", 60 to "1 hour", 180 to "3 hours", 540 to "Tomorrow 9:00").forEach { (mins, label) ->
                             DropdownMenuItem(
-                                text = { Text(label) },
+                                text = { Text(label, color = HolocallColors.TextPrimary) },
                                 onClick = {
                                     sendMenu = false
                                     vm.sendScheduled(input, mins)
@@ -456,6 +479,9 @@ fun ChatScreen(
             state.voiceToolResult?.let { vt ->
                 AlertDialog(
                     onDismissRequest = { vm.dismissVoiceTool() },
+                    containerColor = HolocallColors.SurfaceCard,
+                    titleContentColor = HolocallColors.TextPrimary,
+                    textContentColor = HolocallColors.TextPrimary,
                     confirmButton = { TextButton(onClick = { vm.dismissVoiceTool() }) { Text("Close") } },
                     title = { Text(if (vt.summary != null) "Voice summary" else "Transcript") },
                     text = {
@@ -528,7 +554,10 @@ fun ChatScreen(
     }
     // ===== Long-press action sheet (Reply / Forward / React / Translate) =====
     state.actionTarget?.let { target ->
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { vm.setActionTarget(null) }) {
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { vm.setActionTarget(null) },
+            containerColor = HolocallColors.PrimaryBackground,
+        ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -555,6 +584,7 @@ fun ChatScreen(
                     vm.setActionTarget(null)
                 }
                 ActionRow(Icons.Default.Share, "Forward") {
+                    forwardingMessage = target
                     vm.setActionTarget(null)
                     vm.showForwardDialog(true)
                 }
@@ -568,24 +598,27 @@ fun ChatScreen(
                         vm.setActionTarget(null)
                         vm.blockPeer { }
                     }
-                    var showReport by remember { mutableStateOf(true) }
+                    var showReport by remember(target.id) { mutableStateOf(false) }
                     ActionRow(Icons.Default.Flag, "Report user") {
-                        vm.setActionTarget(null)
                         showReport = true
                     }
                     if (showReport) {
-                        var reason by remember { mutableStateOf("") }
-                        var type by remember { mutableStateOf("HARASSMENT") }
+                        var reason by remember(target.id) { mutableStateOf("") }
+                        var type by remember(target.id) { mutableStateOf("HARASSMENT") }
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = { showReport = false },
+                            containerColor = HolocallColors.SurfaceCard,
+                            titleContentColor = HolocallColors.TextPrimary,
+                            textContentColor = HolocallColors.TextPrimary,
                             confirmButton = {
                                 TextButton(onClick = {
                                     showReport = false
+                                    vm.setActionTarget(null)
                                     vm.reportPeer(type, reason.ifBlank { null }) { }
                                 }) { Text("Submit") }
                             },
                             dismissButton = { TextButton(onClick = { showReport = false }) { Text("Cancel") } },
-                            title = { Text("Report user") },
+                            title = { Text("Report user", color = HolocallColors.TextPrimary) },
                             text = {
                                 Column {
                                     listOf("IMPERSONATION", "HARASSMENT", "INAPPROPRIATE_CONTENT", "SPAM", "OTHER").forEach { t ->
@@ -618,7 +651,13 @@ fun ChatScreen(
     // ===== Forward dialog: pick a real conversation =====
     if (state.showForwardDialog) {
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { vm.showForwardDialog(false) },
+            onDismissRequest = {
+                forwardingMessage = null
+                vm.showForwardDialog(false)
+            },
+            containerColor = HolocallColors.SurfaceCard,
+            titleContentColor = HolocallColors.TextPrimary,
+            textContentColor = HolocallColors.TextPrimary,
             confirmButton = {},
             dismissButton = {},
             title = { Text("Forward to…", color = HolocallColors.TextPrimary) },
@@ -634,7 +673,8 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        state.actionTarget?.let { vm.forwardTo(it, convId) }
+                                        forwardingMessage?.let { vm.forwardTo(it, convId) }
+                                        forwardingMessage = null
                                         vm.showForwardDialog(false)
                                     }
                                     .padding(vertical = 10.dp),
@@ -650,6 +690,9 @@ fun ChatScreen(
     if (state.aiLoading || state.aiResult != null) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { vm.clearAiResult() },
+            containerColor = HolocallColors.SurfaceCard,
+            titleContentColor = HolocallColors.TextPrimary,
+            textContentColor = HolocallColors.TextPrimary,
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { vm.clearAiResult() }) {
                     Text("OK", color = HolocallColors.PrimaryBlue)

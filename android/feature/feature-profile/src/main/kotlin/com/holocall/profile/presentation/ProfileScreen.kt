@@ -33,7 +33,6 @@ import com.holocall.network.BuildConfig
 fun ProfileScreen(
     selectedTab: String = com.holocall.design.components.NavTabs.PROFILE,
     onNavigateTab: (String) -> Unit = {},
-    onEditProfile: () -> Unit,
     onNavigateToContacts: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onOpenAvatar: () -> Unit = {},
@@ -220,7 +219,16 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("3D Avatar", style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
-                                Text("Your 3D presence ready", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                                Text(
+                                    when (profile.avatarStatus) {
+                                        "COMPLETED" -> "Your 3D presence is ready"
+                                        "PENDING", "UPLOADING", "PROCESSING", "RIGGING", "OPTIMIZING" -> "Your 3D avatar is being prepared"
+                                        "FAILED" -> "Create your 3D presence"
+                                        else -> "Create your 3D presence"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HolocallColors.TextSecondary,
+                                )
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
                         }
@@ -263,6 +271,9 @@ fun ProfileScreen(
                     if (showAbout) {
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = { showAbout = false },
+                            containerColor = HolocallColors.SurfaceCard,
+                            titleContentColor = HolocallColors.TextPrimary,
+                            textContentColor = HolocallColors.TextPrimary,
                             confirmButton = { androidx.compose.material3.TextButton(onClick = { showAbout = false }) { Text("OK") } },
                             title = { Text("HOLOCALL") },
                             text = {
@@ -336,6 +347,9 @@ fun ProfileScreen(
         if (showEditDialog) {
             AlertDialog(
                 onDismissRequest = { showEditDialog = false },
+                containerColor = HolocallColors.SurfaceCard,
+                titleContentColor = HolocallColors.TextPrimary,
+                textContentColor = HolocallColors.TextPrimary,
                 title = { Text("Edit Profile") },
                 text = {
                     Column {
@@ -360,6 +374,19 @@ fun ProfileScreen(
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = HolocallColors.TextPrimary,
+                                unfocusedTextColor = HolocallColors.TextPrimary,
+                                focusedContainerColor = HolocallColors.SecondaryBackground,
+                                unfocusedContainerColor = HolocallColors.SecondaryBackground,
+                                focusedBorderColor = HolocallColors.PrimaryBlue,
+                                unfocusedBorderColor = HolocallColors.Divider,
+                                focusedLabelColor = HolocallColors.PrimaryBlue,
+                                unfocusedLabelColor = HolocallColors.TextSecondary,
+                                focusedPlaceholderColor = HolocallColors.TextSecondary,
+                                unfocusedPlaceholderColor = HolocallColors.TextSecondary,
+                                cursorColor = HolocallColors.PrimaryBlue,
+                            ),
                         )
                         if (editState.error != null) {
                             Spacer(modifier = Modifier.height(6.dp))

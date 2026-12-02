@@ -15,7 +15,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import retrofit2.Response
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -23,54 +26,126 @@ import javax.inject.Inject
 class HomeViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
     private val userCache: com.holocall.network.data.local.UserCache,
+    private val tokenManager: com.holocall.network.data.local.TokenManager,
 ) : ViewModel() {
 
     private val _homeState = MutableStateFlow<HomeState>(HomeState.Loading)
     val homeState: StateFlow<HomeState> = _homeState.asStateFlow()
+
+    private val _authHeader = MutableStateFlow("")
+    val authHeader: StateFlow<String> = _authHeader.asStateFlow()
 
     /** Call-start failures surface as a Toast — never a silent dead button. */
     private val _callError = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val callError: SharedFlow<String> = _callError.asSharedFlow()
 
     init {
+        viewModelScope.launch {
+            _authHeader.value = "Bearer " + (tokenManager.getAccessToken() ?: "")
+        }
         loadHomeData()
     }
 
+    /**
+     * Show the cached account immediately, then fetch the account and chat list
+     * concurrently. Moments have their own screen/ViewModel and load only when
+     * opened, so they cannot delay chat startup or add work to every home visit.
+     */
     fun loadHomeData() {
         viewModelScope.launch {
-            when (val result = safeApiCall { apiClient.getMe() }) {
-                is Result.Success -> {
-                    val resp = result.data
-                    val user = if (resp.isSuccessful) resp.body() else null
-                    if (user != null) {
-                        try {
-                            userCache.saveUser(com.google.gson.Gson().toJson(user))
-                        } catch (_: Throwable) {
-                        }
-                        val chats = loadConversations(myUserId = user.id)
-                        // HOLO MOMENTS: real 24h stories of me + accepted friends.
-                        val moments = safeApiCall { apiClient.getMoments() }
-                        val momentList = (moments as? Result.Success)?.data?.body() ?: emptyList()
-                        _homeState.value = HomeState.Success(
-                            HomeData(
-                                userId = user.id,
-                                username = user.username,
-                                displayName = user.displayName,
-                                recentContacts = emptyList(),
-                                chats = chats,
-                                moments = momentList,
-                            ),
-                        )
-                    } else {
-                        // Surface the REAL HTTP status — never mask it.
-                        loadFromCacheOrError("Server error HTTP ${resp.code()}")
-                    }
-                }
-                is Result.Error -> {
-                    loadFromCacheOrError(result.message)
-                }
-                is Result.Loading -> {}
+            val cachedUser = readCachedUser()
+            if (cachedUser != null && (_homeState.value is HomeState.Loading || _homeState.value is HomeState.Error)) {
+                _homeState.value = HomeState.Success(cachedHome(cachedUser))
             }
+
+            val (meResult, conversationsResult) = coroutineScope {
+                val me = async { safeApiCall { apiClient.getMe() } }
+                val conversations = async { safeApiCall { apiClient.getConversations() } }
+                me.await() to conversations.await()
+            }
+
+            val response = when (meResult) {
+                is Result.Success -> meResult.data
+                else -> null
+            }
+            val conversationsResponse = when (conversationsResult) {
+                is Result.Success -> conversationsResult.data
+                else -> null
+            }
+            val user = response?.takeIf { it.isSuccessful }?.body()
+            if (user != null) {
+                runCatching { userCache.saveUser(com.google.gson.Gson().toJson(user)) }
+                _homeState.value = HomeState.Success(
+                    HomeData(
+                        userId = user.id,
+                        username = user.username,
+                        displayName = user.displayName,
+                        recentContacts = emptyList(),
+                        chats = mapConversations(conversationsResponse, user.id),
+                        fromCache = false,
+                    ),
+                )
+                return@launch
+            }
+
+            val fallbackUser = cachedUser ?: readCachedUser()
+            if (fallbackUser != null) {
+                _homeState.value = HomeState.Success(
+                    cachedHome(
+                        fallbackUser,
+                        mapConversations(conversationsResponse, fallbackUser.id),
+                    ),
+                )
+            } else {
+                val failure = when {
+                    response != null -> "Server error HTTP ${response.code()}"
+                    meResult is Result.Error -> meResult.message
+                    else -> null
+                }
+                _homeState.value = HomeState.Error(
+                    failure?.takeIf { it.isNotBlank() } ?: "Server may be waking up — tap Retry",
+                )
+            }
+        }
+    }
+
+    private suspend fun readCachedUser(): com.holocall.network.data.model.UserResponse? = runCatching {
+        userCache.readUser()?.let {
+            com.google.gson.Gson().fromJson(it, com.holocall.network.data.model.UserResponse::class.java)
+        }
+    }.getOrNull()
+
+    private fun cachedHome(
+        user: com.holocall.network.data.model.UserResponse,
+        chats: List<HomeChatRow> = emptyList(),
+    ) = HomeData(
+        userId = user.id,
+        username = user.username,
+        displayName = user.displayName,
+        recentContacts = emptyList(),
+        chats = chats,
+        fromCache = true,
+    )
+
+    private fun mapConversations(
+        response: Response<List<com.holocall.network.data.model.ConversationResponse>>?,
+        myUserId: String,
+    ): List<HomeChatRow> {
+        if (response?.isSuccessful != true) return emptyList()
+        return response.body().orEmpty().filterNotNull().map { conversation ->
+            val lastMessage = conversation.lastMessage
+            HomeChatRow(
+                conversationId = conversation.id,
+                peerId = conversation.otherUser?.id ?: "",
+                peerName = conversation.otherUser?.displayName ?: conversation.otherUser?.username ?: "Unknown",
+                peerProfileImage = conversation.otherUser?.profile?.profileImageKey,
+                lastMessageType = lastMessage?.messageType,
+                lastMessageContent = lastMessage?.content,
+                lastMessageMine = lastMessage?.senderId != null && lastMessage.senderId == myUserId,
+                lastMessageTime = lastMessage?.createdAt,
+                unreadCount = conversation.unreadCount,
+                isGroup = conversation.conversationType == "GROUP",
+            )
         }
     }
 
@@ -85,64 +160,6 @@ class HomeViewModel @Inject constructor(
                 is Result.Success -> r.data.body()?.id?.let { onReady(it) }
                 else -> {}
             }
-        }
-    }
-
-    private suspend fun loadConversations(myUserId: String = ""): List<HomeChatRow> {
-        return when (val result = safeApiCall { apiClient.getConversations() }) {
-            is Result.Success -> {
-                val body = result.data.body() ?: emptyList()
-                body.map { c ->
-                    val lm = c.lastMessage
-                    HomeChatRow(
-                        conversationId = c.id,
-                        peerId = c.otherUser?.id ?: "",
-                        peerName = c.otherUser?.displayName ?: c.otherUser?.username ?: "Unknown",
-                        peerProfileImage = c.otherUser?.profile?.profileImageKey,
-                        lastMessageType = lm?.messageType,
-                        lastMessageContent = lm?.content,
-                        lastMessageMine = lm?.senderId != null && lm.senderId == myUserId,
-                        lastMessageTime = lm?.createdAt,
-                        unreadCount = c.unreadCount,
-                        isGroup = c.conversationType == "GROUP",
-                    )
-                }
-            }
-            else -> emptyList()
-        }
-    }
-
-    /**
-     * Free-hosting cold start / flaky network: show the cached user at once
-     * (flagged) instead of a dead-end error screen.
-     */
-    private suspend fun loadFromCacheOrError(networkMessage: String? = null) {
-        val cachedJson = try {
-            userCache.readUser()
-        } catch (_: Throwable) {
-            null
-        }
-        val cached = cachedJson?.let {
-            try {
-                com.google.gson.Gson().fromJson(it, com.holocall.network.data.model.UserResponse::class.java)
-            } catch (_: Throwable) {
-                null
-            }
-        }
-        if (cached != null) {
-            _homeState.value = HomeState.Success(
-                HomeData(
-                    userId = cached.id,
-                    username = cached.username,
-                    displayName = cached.displayName,
-                    recentContacts = emptyList(),
-                    chats = emptyList(),
-                    fromCache = true,
-                ),
-            )
-        } else {
-            val hint = "Server may be waking up (free hosting) — tap Retry"
-            _homeState.value = HomeState.Error(networkMessage?.takeIf { it.isNotBlank() } ?: hint)
         }
     }
 
@@ -197,8 +214,6 @@ data class HomeData(
     val recentContacts: List<ContactItem>,
     /** Messenger-style recent chats (real conversations). */
     val chats: List<HomeChatRow> = emptyList(),
-    /** HOLO MOMENTS: active stories (me + accepted friends). */
-    val moments: List<com.holocall.network.data.model.MomentResponse> = emptyList(),
     /** True when shown from the local cache because the network failed. */
     val fromCache: Boolean = false,
 )

@@ -16,12 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.holocall.calls.data.ActiveCallData
 import com.holocall.avatar.HologramAvatar
-import com.holocall.avatar.HologramLoadState
 import com.holocall.avatar.ViewMode
 import com.holocall.design.theme.HolocallColors
 
@@ -37,6 +35,7 @@ import com.holocall.design.theme.HolocallColors
  * falls back to the procedural humanoid — the call NEVER shows a broken or
  * blank experience.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ActiveCallScreen(
     callData: ActiveCallData,
@@ -46,18 +45,13 @@ fun ActiveCallScreen(
     presenceYaw: Float = 0f,
     presenceRoll: Float = 0f,
     presenceSmile: Float = 0f,
-    // Phase C — Holographic Presence: live segmented cut-out of the peer
-    // (background removed). Null = no segmentation yet → 3D avatar shows.
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
-    // Digital glass mirror (peer device info — consent-gated on the peer)
     peerDeviceDescribe: String? = null,
     peerBattery: Int? = null,
     peerCharging: Boolean = false,
-    // REAL WebRTC connection truth (getStats) — null = not measured yet
     netRttMs: Int? = null,
     netRelay: Boolean? = null,
-    // AR stage (app module) — non-null only when ARCore is available
     arStatus: String = "",
     arStage: (@Composable () -> Unit)? = null,
     onToggleMic: () -> Unit,
@@ -71,21 +65,16 @@ fun ActiveCallScreen(
     avatarRenderer: com.holocall.avatar.AvatarEngine? = null,
 ) {
     var showControls by remember { mutableStateOf(true) }
+    var showFeatures by remember { mutableStateOf(false) }
     var isMicOn by remember { mutableStateOf(true) }
     var isSpeakerOn by remember { mutableStateOf(true) }
     var isCameraOn by remember { mutableStateOf(true) }
+    var hologramEnabled by remember { mutableStateOf(true) }
     var callDuration by remember { mutableStateOf(0L) }
     var viewMode by remember { mutableStateOf(ViewMode.HALF_BODY) }
     var backgroundStyle by remember { mutableStateOf(0) }
-    var holoState by remember { mutableStateOf(HologramLoadState.LOADING) }
-    // Presentation mode: the hologram stage (default) or the peer's real
-    // camera in a PIP window over the stage.
-    var showRealVideo by remember { mutableStateOf(false) }
+    var effectsEnabled by remember { mutableStateOf(true) }
 
-    // AR Presence mode (product spec): check the device for ARCore support.
-    // Unsupported devices get a notice + the 3D fallback per the spec; and
-    // until full AR scenes ship (Phase D), supported devices also run the
-    // 3D stage with an honest notice.
     var arNotice by remember { mutableStateOf<String?>(null) }
     if (callData.callType == "AR") {
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -96,9 +85,9 @@ fun ActiveCallScreen(
                 false
             }
             arNotice = if (arInstalled) {
-                "AR Presence is rolling out — starting 3D Human mode for now (ARCore detected on this device)."
+                "AR Presence is rolling out — starting 3D Human mode for now."
             } else {
-                "This device has no ARCore (Play Services for AR). Starting 3D Human mode instead — install Google Play Services for AR to unlock AR soon."
+                "ARCore isn't available on this device yet. Continuing in 3D Human mode."
             }
         }
     }
@@ -116,8 +105,6 @@ fun ActiveCallScreen(
         )
     }
 
-    // Call timer (keyed on callId — callData object is replaced when the
-    // peer's avatar URL arrives and the timer must NOT restart).
     LaunchedEffect(callData.callId) {
         while (true) {
             kotlinx.coroutines.delay(1000)
@@ -125,349 +112,201 @@ fun ActiveCallScreen(
         }
     }
 
+    // Keep the window transparent: GLSurfaceView renders the 3D stage behind Compose.
     Box(modifier = Modifier.fillMaxSize()) {
-        // ============================================================
-        // Stage — depends on the chosen call mode:
-        //  STANDARD: the peer's real camera fills the screen (+ local PIP)
-        //  HOLOGRAM/AR: the hologram stage (full-screen GL scene)
-        // ============================================================
         val standardMode = callData.callType == "STANDARD"
         val arMode = callData.callType == "AR" && arStage != null
-        if (standardMode && remoteVideoTrack != null && eglContext != null) {
-            RemoteVideoPip(
-                track = remoteVideoTrack,
-                eglContext = eglContext,
-                fillScreen = true,
+        val useMainVideo = standardMode || (!hologramEnabled && remoteVideoTrack != null)
+
+        when {
+            useMainVideo && remoteVideoTrack != null && eglContext != null -> {
+                RemoteVideoPip(
+                    track = remoteVideoTrack,
+                    eglContext = eglContext,
+                    fillScreen = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            arMode && hologramEnabled -> arStage!!()
+            else -> HologramAvatar(
+                modelUrl = callData.remoteAvatarUrl,
+                speaking = peerSpeakingLevel > 0.04f,
+                speakingLevel = peerSpeakingLevel,
+                presenceYaw = presenceYaw,
+                presenceRoll = presenceRoll,
+                presenceSmile = presenceSmile,
+                viewMode = viewMode,
+                backgroundStyle = backgroundStyle,
+                effectsEnabled = effectsEnabled,
+                livePerson = livePerson,
+                livePersonAspect = livePersonAspect,
                 modifier = Modifier.fillMaxSize(),
+                onSingleTap = { showControls = !showControls },
             )
+        }
+
+        // Self-view PIP is always available when the camera is on, including 3D calls.
+        if (isCameraOn && callData.localVideoTrack != null && eglContext != null) {
             LocalVideoPip(
                 track = callData.localVideoTrack,
                 eglContext = eglContext,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 132.dp, end = 12.dp)
-                    .size(width = 110.dp, height = 150.dp),
-            )
-        } else if (arMode) {
-            // ARCore stage (plane detection + anchor + live person billboard).
-            arStage!!()
-        } else {
-        HologramAvatar(
-            modelUrl = callData.remoteAvatarUrl,
-            speaking = peerSpeakingLevel > 0.04f,
-            speakingLevel = peerSpeakingLevel,
-            presenceYaw = presenceYaw,
-            presenceRoll = presenceRoll,
-            presenceSmile = presenceSmile,
-            viewMode = viewMode,
-            backgroundStyle = backgroundStyle,
-            livePerson = livePerson,
-            livePersonAspect = livePersonAspect,
-            modifier = Modifier.fillMaxSize(),
-            onSingleTap = { showControls = !showControls },
-            onLoadState = { holoState = it },
-        )
-        }
-
-        // Real-video PIP over the hologram stage (user toggle, Phase B2).
-        if (showRealVideo && remoteVideoTrack != null && eglContext != null) {
-            RemoteVideoPip(
-                track = remoteVideoTrack,
-                eglContext = eglContext,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 132.dp, end = 12.dp)
-                    .size(width = 110.dp, height = 150.dp),
+                    .statusBarsPadding()
+                    .padding(top = 58.dp, end = 12.dp)
+                    .size(width = 108.dp, height = 144.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(18.dp)),
             )
         }
 
-        // ============================================================
-        // Digital glass mirrors — peer device info + REAL connection
-        // truth. Reacts to the peer's head movement (parallax tilt)
-        // and their voice (border glow), per the product spec.
-        // ============================================================
-        if (callData.callType != "STANDARD") {
-            AnimatedVisibility(
-                visible = showControls,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 186.dp, start = 12.dp),
-            ) {
-                DigitalMirrorPanel(
-                    deviceDescribe = peerDeviceDescribe,
-                    battery = peerBattery,
-                    charging = peerCharging,
-                    netRttMs = netRttMs,
-                    netRelay = netRelay,
-                    speakingLevel = peerSpeakingLevel,
-                    presenceYaw = presenceYaw,
-                    arStatus = arStatus,
-                    modifier = Modifier.width(232.dp),
-                )
-            }
-        }
-
-        // ============================================================
-        // Floating hologram HUD chips (under the top bar)
-        // ============================================================
         AnimatedVisibility(
             visible = showControls,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 132.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HoloChip(text = "HOLO LINK · P2P")
-                HoloChip(
-                    text = when {
-                        livePerson != null -> "LIVE PRESENCE"
-                        holoState == HologramLoadState.READY -> "AI AVATAR"
-                        holoState == HologramLoadState.LOADING -> "SYNCING…"
-                        else -> "STANDARD HOLO"
-                    },
-                )
-            }
-        }
-
-        // ============================================================
-        // Top bar: caller info
-        // ============================================================
-        AnimatedVisibility(
-            visible = showControls,
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter),
+            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(HolocallColors.PrimaryBackground.copy(alpha = 0.8f)),
+                    .statusBarsPadding()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.36f), Color.Transparent),
+                        ),
+                    )
+                    .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 22.dp),
             ) {
-                Spacer(modifier = Modifier.height(40.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Caller info
                     Column {
                         Text(
-                            text = callData.contactName,
+                            callData.contactName.ifBlank { "HOLOCALL call" },
                             style = MaterialTheme.typography.titleMedium,
-                            color = HolocallColors.TextPrimary,
+                            color = Color.White,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            maxLines = 1,
                         )
-                        Text(
-                            text = formatDuration(callDuration),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = HolocallColors.TextSecondary,
-                        )
-                    }
-
-                    // Call type badge
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(HolocallColors.Success))
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (callData.callType == "HOLOGRAM" || callData.callType == "AR") "3D Call" else "HD",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HolocallColors.PrimaryBlue,
+                                "${if (standardMode) "Video call" else "3D Call"} · ${formatDuration(callDuration)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.82f),
                             )
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            isSpeakerOn = !isSpeakerOn
+                            onToggleSpeaker()
+                        }) {
+                            Icon(
+                                if (isSpeakerOn) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                contentDescription = "Toggle speaker",
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(onClick = onOpenChat) {
+                            Icon(Icons.Default.Chat, contentDescription = "Open chat", tint = Color.White)
+                        }
+                        IconButton(onClick = { showFeatures = true }) {
+                            Icon(Icons.Default.MoreHoriz, contentDescription = "Call options", tint = Color.White)
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
             }
         }
 
-        // ============================================================
-        // Bottom: Call controls
-        // ============================================================
         AnimatedVisibility(
             visible = showControls,
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter),
+            modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(HolocallColors.PrimaryBackground.copy(alpha = 0.9f)),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xDD070B18), Color(0xF2090B12)),
+                        ),
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 14.dp),
             ) {
-                // Additional controls row
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ControlButton(
-                        icon = Icons.Default.Videocam,
-                        label = "Camera",
+                        icon = if (isMicOn) Icons.Default.Mic else Icons.Default.MicOff,
+                        label = if (isMicOn) "Mute" else "Unmute",
+                        isActive = isMicOn,
+                        onClick = { isMicOn = !isMicOn; onToggleMic() },
+                    )
+                    ControlButton(
+                        icon = if (isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        label = if (isCameraOn) "Stop Video" else "Start Video",
                         isActive = isCameraOn,
-                        onClick = {
-                            isCameraOn = !isCameraOn
-                            onToggleCamera()
-                        },
+                        onClick = { isCameraOn = !isCameraOn; onToggleCamera() },
                     )
-                    ControlButton(
-                        icon = Icons.Default.ViewInAr,
-                        label = "Angle",
-                        onClick = {
-                            viewMode = when (viewMode) {
-                                ViewMode.HALF_BODY -> ViewMode.FULL_BODY
-                                ViewMode.FULL_BODY -> ViewMode.HEAD_ONLY
-                                ViewMode.HEAD_ONLY -> ViewMode.HALF_BODY
-                            }
-                            onChangeAngle()
-                        },
-                    )
-                    ControlButton(
-                        icon = Icons.Default.Wallpaper,
-                        label = "Background",
-                        onClick = {
-                            backgroundStyle = (backgroundStyle + 1) % 3
-                            onChangeBackground()
-                        },
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FilledIconButton(
+                            onClick = { showFeatures = true },
+                            modifier = Modifier.size(62.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = HolocallColors.PrimaryBlue),
+                        ) {
+                            Icon(Icons.Default.ViewInAr, contentDescription = "3D features", tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("3D", style = MaterialTheme.typography.labelSmall, color = HolocallColors.PrimaryBlue)
+                    }
                     ControlButton(
                         icon = Icons.Default.Cameraswitch,
                         label = "Switch",
                         onClick = onSwitchCamera,
                     )
-                    ControlButton(
-                        icon = Icons.Default.Chat,
-                        label = "Chat",
-                        onClick = onOpenChat,
-                    )
-                }
-
-                // Main controls row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    ControlButton(
-                        icon = if (isMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                        label = if (isMicOn) "Mic" else "Muted",
-                        isActive = isMicOn,
-                        onClick = {
-                            isMicOn = !isMicOn
-                            onToggleMic()
-                        },
-                    )
-
-                    ControlButton(
-                        icon = Icons.Default.VolumeUp,
-                        label = "Speaker",
-                        isActive = isSpeakerOn,
-                        onClick = {
-                            isSpeakerOn = !isSpeakerOn
-                            onToggleSpeaker()
-                        },
-                    )
-
-                    // ===== Center 3D button (per design ref) — real show/hide + features sheet =====
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        var show3dSheet by remember { mutableStateOf(false) }
-                        FilledIconButton(
-                            onClick = { show3dSheet = true },
-                            modifier = Modifier.size(72.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = HolocallColors.PrimaryBlue.copy(alpha = 0.9f),
-                            ),
-                        ) {
-                            Icon(
-                                Icons.Default.ViewInAr,
-                                contentDescription = "3D",
-                                tint = HolocallColors.TextPrimary,
-                                modifier = Modifier.size(32.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("3D", style = MaterialTheme.typography.labelSmall, color = HolocallColors.PrimaryBlue)
-                        if (show3dSheet) {
-                            HoloFeaturesSheet(
-                                onDismiss = { show3dSheet = false },
-                                hologramVisible = showRealVideo,
-                                onToggleHologram = { showRealVideo = it },
-                            )
-                        }
-                    }
-
-                    // End call button (large, red)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FilledIconButton(
                             onClick = onEndCall,
-                            modifier = Modifier.size(64.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = HolocallColors.Error,
-                            ),
+                            modifier = Modifier.size(54.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = HolocallColors.Error),
                         ) {
-                            Icon(
-                                Icons.Default.CallEnd,
-                                contentDescription = "End Call",
-                                tint = HolocallColors.TextPrimary,
-                                modifier = Modifier.size(28.dp),
-                            )
+                            Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(25.dp))
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text("End", style = MaterialTheme.typography.labelSmall, color = HolocallColors.TextSecondary)
                     }
-
-                    ControlButton(
-                        icon = if (showRealVideo) Icons.Default.ViewInAr else Icons.Default.Videocam,
-                        label = if (showRealVideo) "Holo" else "Video",
-                        isActive = showRealVideo,
-                        onClick = { showRealVideo = !showRealVideo },
-                    )
-
-                    ControlButton(
-                        icon = Icons.Default.MoreHoriz,
-                        label = "More",
-                        onClick = { /* Show more options */ },
-                    )
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
             }
         }
-    }
-}
 
-/** Translucent floating chip used for the hologram HUD. */
-@Composable
-private fun HoloChip(text: String) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = HolocallColors.SurfaceCard.copy(alpha = 0.75f),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            HolocallColors.PrimaryBlue.copy(alpha = 0.45f),
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(HolocallColors.PrimaryBlue),
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = HolocallColors.PrimaryBlue,
-                letterSpacing = 1.2.sp,
+        if (showFeatures) {
+            HoloFeaturesSheet(
+                onDismiss = { showFeatures = false },
+                hologramVisible = hologramEnabled,
+                onToggleHologram = { hologramEnabled = it },
+                selectedViewMode = viewMode,
+                onChangeAngle = { mode ->
+                    viewMode = mode
+                    onChangeAngle()
+                },
+                backgroundStyle = backgroundStyle,
+                onChangeBackground = { style ->
+                    backgroundStyle = style
+                    onChangeBackground()
+                },
+                effectsEnabled = effectsEnabled,
+                onToggleEffects = { effectsEnabled = it },
+                onSwitchCamera = onSwitchCamera,
+                onOpenChat = onOpenChat,
+                speakerOn = isSpeakerOn,
+                onToggleSpeaker = {
+                    isSpeakerOn = !isSpeakerOn
+                    onToggleSpeaker()
+                },
             )
         }
     }
@@ -533,12 +372,15 @@ private fun RemoteVideoPip(
                 track.addSink(this)
             }
         },
-        onRelease = { it.release() },
+        onRelease = {
+            track.removeSink(it)
+            it.release()
+        },
         modifier = modifier,
     )
 }
 
-/** Self-view PIP for the Standard Video mode. */
+/** Self-view PIP for both Standard Video and hologram calls. */
 @Composable
 private fun LocalVideoPip(
     track: org.webrtc.VideoTrack?,
@@ -555,107 +397,41 @@ private fun LocalVideoPip(
                 track.addSink(this)
             }
         },
-        onRelease = { it.release() },
+        onRelease = {
+            track.removeSink(it)
+            it.release()
+        },
         modifier = modifier,
     )
 }
 
-// ============================================================
-// Digital glass mirror — translucent reactive panel (Phase C).
-// Data is REAL: peer device info only when the peer consented,
-// network numbers only from WebRTC getStats (never fabricated).
-// ============================================================
-@Composable
-private fun DigitalMirrorPanel(
-    deviceDescribe: String?,
-    battery: Int?,
-    charging: Boolean,
-    netRttMs: Int?,
-    netRelay: Boolean?,
-    speakingLevel: Float,
-    presenceYaw: Float,
-    arStatus: String,
-    modifier: Modifier = Modifier,
-) {
-    val glow = (0.30f + speakingLevel * 0.70f).coerceIn(0f, 1f)
-    val accent = Color(0xFF397BFF)
-    Column(
-        modifier = modifier
-            .graphicsLayer { rotationY = -presenceYaw * 0.30f }
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF0B1530).copy(alpha = 0.78f),
-                        Color(0xFF10245C).copy(alpha = 0.62f),
-                    ),
-                ),
-            )
-            .border(
-                1.dp,
-                accent.copy(alpha = 0.40f + glow * 0.45f),
-                RoundedCornerShape(18.dp),
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            "DIGITAL MIRROR",
-            style = MaterialTheme.typography.labelSmall,
-            color = accent.copy(alpha = 0.9f),
-            letterSpacing = 1.6.sp,
-        )
-        // Connection truth (WebRTC getStats — real values only)
-        val netLine = when {
-            netRttMs != null && netRelay == true -> "TURN RELAY · ${netRttMs}ms"
-            netRttMs != null -> "P2P DIRECT · ${netRttMs}ms"
-            else -> "NETWORK · measuring…"
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("●", color = if (netRttMs != null) Color(0xFF43E97B) else accent, fontSize = 10.sp)
-            Spacer(Modifier.width(6.dp))
-            Text(netLine, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.92f))
-        }
-        // Peer device mirror (consent-gated on the peer's phone)
-        Text(
-            deviceDescribe ?: "Peer device not shared",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.85f),
-        )
-        Text(
-            when {
-                battery == null -> "Battery hidden by peer"
-                charging -> "Battery $battery% · charging"
-                else -> "Battery $battery%"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (battery == null) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.85f),
-        )
-        if (arStatus.isNotBlank()) {
-            Text(
-                "AR · $arStatus",
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-            )
-        }
-    }
-}
-
-
 /**
  * 3D Features bottom sheet (per design ref). Every control is real:
  *  - 3D Hologram toggle → hides/shows the hologram stage instantly.
- *  - Avatar Style / Environment / 3D Effects → persisted preferences
- *    (DataStore) consumed by the hologram stage configuration.
+ *  - Avatar View / Environment / 3D Effects → update the current call's
+ *    hologram stage configuration immediately.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun HoloFeaturesSheet(
     onDismiss: () -> Unit,
-    hologramVisible: Boolean = true,
-    onToggleHologram: (Boolean) -> Unit = {},
+    hologramVisible: Boolean,
+    onToggleHologram: (Boolean) -> Unit,
+    selectedViewMode: ViewMode,
+    onChangeAngle: (ViewMode) -> Unit,
+    backgroundStyle: Int,
+    onChangeBackground: (Int) -> Unit,
+    effectsEnabled: Boolean,
+    onToggleEffects: (Boolean) -> Unit,
+    onSwitchCamera: () -> Unit,
+    onOpenChat: () -> Unit,
+    speakerOn: Boolean,
+    onToggleSpeaker: () -> Unit,
 ) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = HolocallColors.PrimaryBackground,
+    ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.ViewInAr, null, tint = HolocallColors.PrimaryBlue)
@@ -663,16 +439,16 @@ private fun HoloFeaturesSheet(
                 Text("3D Features", style = MaterialTheme.typography.titleMedium, color = HolocallColors.TextPrimary)
             }
             Spacer(Modifier.height(12.dp))
-            var holoOn by remember { mutableStateOf(hologramVisible) }
+            var holoOn by remember(hologramVisible) { mutableStateOf(hologramVisible) }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("3D Hologram", color = HolocallColors.TextPrimary)
-                    Text("Show 3D avatar", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                    Text("Show the 3D presence", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
                 }
-                androidx.compose.material3.Switch(
+                Switch(
                     checked = holoOn,
                     onCheckedChange = {
                         holoOn = it
@@ -680,42 +456,108 @@ private fun HoloFeaturesSheet(
                     },
                 )
             }
-            listOf(
-                "Avatar Style" to listOf("Realistic", "Stylized"),
-                "Environment" to listOf("Room", "Space"),
-                "3D Effects" to listOf("Particles", "None"),
-            ).forEach { (title, options) ->
-                var expanded by remember { mutableStateOf(false) }
-                var selected by remember { mutableStateOf(options.first()) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { expanded = true }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(title, color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
-                    Text(selected, color = HolocallColors.TextSecondary, fontSize = 13.sp)
-                    androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        options.forEach { opt ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(opt) },
-                                onClick = {
-                                    selected = opt
-                                    expanded = false
-                                },
-                            )
-                        }
-                    }
-                }
+            androidx.compose.material3.HorizontalDivider(color = HolocallColors.Divider.copy(alpha = 0.7f))
+
+            val viewOptions = listOf("Half body", "Full body", "Head only")
+            val selectedView = when (selectedViewMode) {
+                ViewMode.HALF_BODY -> "Half body"
+                ViewMode.FULL_BODY -> "Full body"
+                ViewMode.HEAD_ONLY -> "Head only"
             }
-            Spacer(Modifier.height(14.dp))
+            CallPickerRow("Avatar View", selectedView, viewOptions) { selected ->
+                onChangeAngle(
+                    when (selected) {
+                        "Full body" -> ViewMode.FULL_BODY
+                        "Head only" -> ViewMode.HEAD_ONLY
+                        else -> ViewMode.HALF_BODY
+                    },
+                )
+            }
+
+            val environmentOptions = listOf("Blue Nebula", "Cyan Glow", "Violet Glow")
+            CallPickerRow(
+                "Environment",
+                environmentOptions[backgroundStyle.coerceIn(0, environmentOptions.lastIndex)],
+                environmentOptions,
+            ) { selected -> onChangeBackground(environmentOptions.indexOf(selected).coerceAtLeast(0)) }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("3D Effects", color = HolocallColors.TextPrimary)
+                    Text("Floating light particles", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                }
+                Switch(checked = effectsEnabled, onCheckedChange = onToggleEffects)
+            }
+            androidx.compose.material3.HorizontalDivider(color = HolocallColors.Divider.copy(alpha = 0.7f))
+            Spacer(Modifier.height(8.dp))
+
+            CallOptionRow(Icons.Default.Cameraswitch, "Switch Camera", onSwitchCamera)
+            CallOptionRow(
+                if (speakerOn) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                if (speakerOn) "Speaker On" else "Speaker Off",
+                onToggleSpeaker,
+            )
+            CallOptionRow(Icons.Default.Chat, "Open Chat", onOpenChat)
+            Spacer(Modifier.height(12.dp))
             Button(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = HolocallColors.SurfaceCard),
-            ) { Text("Cancel", color = HolocallColors.TextPrimary) }
-            Spacer(Modifier.height(10.dp))
+            ) { Text("Done", color = HolocallColors.TextPrimary) }
+            Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun CallPickerRow(
+    title: String,
+    selected: String,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { expanded = true }.padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
+        Text(selected, color = HolocallColors.TextSecondary, fontSize = 13.sp)
+        Icon(Icons.Default.ChevronRight, null, tint = HolocallColors.TextSecondary, modifier = Modifier.size(18.dp))
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = HolocallColors.SurfaceCard,
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option, color = HolocallColors.TextPrimary) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = HolocallColors.PrimaryBlue)
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = HolocallColors.TextPrimary)
     }
 }
