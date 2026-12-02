@@ -243,14 +243,19 @@ describe('Friend request system (e2e, two real accounts)', () => {
       body: { content: 'hello from A', messageType: 'TEXT' },
       ok: [200, 201],
     });
-    eq('msg.body.content', msg.body?.content, 'hello from A');
+    // Message text is stored inside the E2E payload field
+    eq('msg.body.encryptedPayload.content', msg.body?.encryptedPayload?.content, 'hello from A');
 
     const msgs = await call('B reads messages', 'get', `/api/v1/conversations/${conversationId}/messages`, {
       token: B.token,
       ok: [200],
     });
     const msgList: any[] = Array.isArray(msgs.body) ? msgs.body : (msgs.body?.items ?? []);
-    expect(msgList.some((m) => m.content === 'hello from A')).toBe(true);
+    const found = msgList.some((m) => m?.encryptedPayload?.content === 'hello from A');
+    if (!found) {
+      console.log(`::error::FRN B-reads: message not in list — body=${JSON.stringify(msgs.body).slice(0, 240)}`);
+    }
+    expect(found).toBe(true);
   }
 
   it('reject → no friendship, no re-processing, re-send allowed later', async () => {
