@@ -256,9 +256,6 @@ interface HolocallApiClient {
     // ICE / TURN (WebRTC)
     // ============================================
 
-    @GET("ice-servers")
-    suspend fun getIceServers(): Response<IceServersResponse>
-}
     // ============================================
     // Stage A: pin / scheduled / sync
     // ============================================
@@ -322,3 +319,4 @@ interface HolocallApiClient {
 
     @GET("contacts/blocked")
     suspend fun getBlockedUsers(): Response<List<BlockedUserResponse>>
+}

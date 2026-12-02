@@ -58,7 +58,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           (error as { code?: string; errorCode?: string })?.code ||
           (error as { errorCode?: string })?.errorCode ||
           'DB_ERROR';
-        this.logger.warn(`Database not reachable at boot (${this.dbErrorClass}) — serving degraded`);
+        this.logger.warn(
+          `Database not reachable at boot (${this.dbErrorClass}) — serving degraded`,
+        );
       });
 
     await Promise.race([Promise.all([connect, settled]).then(() => undefined), guard]);

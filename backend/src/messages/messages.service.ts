@@ -14,7 +14,10 @@ import { CreateConversationDto } from './dto/create-conversation.dto';
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async getConversations(userId: string) {
     await this.flushDue(userId);
@@ -380,13 +383,20 @@ export class MessagesService {
       where: { conversationId, userId: { not: userId } },
       select: { userId: true },
     });
-    const senderName = (message as any).sender?.displayName || (message as any).sender?.username || 'New message';
+    const senderName =
+      (message as any).sender?.displayName || (message as any).sender?.username || 'New message';
     for (const o of others) {
       this.notifications
-        .createNotification(o.userId, 'MESSAGE', senderName, String((encryptedPayload as any).content || 'Sent you a message'), {
-          conversationId,
-          messageId: message.id,
-        })
+        .createNotification(
+          o.userId,
+          'MESSAGE',
+          senderName,
+          String((encryptedPayload as any).content || 'Sent you a message'),
+          {
+            conversationId,
+            messageId: message.id,
+          },
+        )
         .catch(() => undefined);
     }
 
@@ -455,10 +465,12 @@ export class MessagesService {
     const ids = due.map((d) => d.id);
     await this.prisma.message.updateMany({ where: { id: { in: ids } }, data: { status: 'sent' } });
     for (const d of due) {
-      await this.prisma.conversation.update({
-        where: { id: d.conversationId },
-        data: { updatedAt: new Date() },
-      }).catch(() => undefined);
+      await this.prisma.conversation
+        .update({
+          where: { id: d.conversationId },
+          data: { updatedAt: new Date() },
+        })
+        .catch(() => undefined);
     }
     return ids.length;
   }
@@ -475,7 +487,12 @@ export class MessagesService {
     const convIds = convs.map((c) => c.conversationId);
     const [messages, convUpdates] = await Promise.all([
       this.prisma.message.findMany({
-        where: { conversationId: { in: convIds }, status: { not: 'scheduled' }, createdAt: { gt: since }, deletedAt: null },
+        where: {
+          conversationId: { in: convIds },
+          status: { not: 'scheduled' },
+          createdAt: { gt: since },
+          deletedAt: null,
+        },
         orderBy: { createdAt: 'asc' },
         take: 300,
         include: { sender: { select: { id: true, username: true, displayName: true } } },
@@ -507,5 +524,4 @@ export class MessagesService {
     });
     return { conversationId, pinned };
   }
-
 }

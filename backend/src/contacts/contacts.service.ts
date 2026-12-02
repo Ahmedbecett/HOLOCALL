@@ -293,10 +293,16 @@ export class ContactsService {
       where: { blockerId: userId },
       orderBy: { createdAt: 'desc' },
       include: {
-        blocked: { select: { id: true, username: true, displayName: true, profile: { select: { profileImageKey: true } } } },
+        blocked: {
+          select: {
+            id: true,
+            username: true,
+            displayName: true,
+            profile: { select: { profileImageKey: true } },
+          },
+        },
       },
     });
     return blocks.map((b) => ({ id: b.id, user: b.blocked, createdAt: b.createdAt }));
   }
-
 }

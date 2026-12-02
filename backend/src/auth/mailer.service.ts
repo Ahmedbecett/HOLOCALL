@@ -33,8 +33,7 @@ export class MailerService {
 
     this.brevoApiKey = this.configService.get<string>('BREVO_API_KEY') || null;
     this.brevoEndpoint =
-      this.configService.get<string>('BREVO_API_ENDPOINT') ||
-      'https://api.brevo.com/v3/smtp/email';
+      this.configService.get<string>('BREVO_API_ENDPOINT') || 'https://api.brevo.com/v3/smtp/email';
 
     this.from =
       this.configService.get<string>('MAIL_FROM', '') ||
@@ -60,14 +59,19 @@ export class MailerService {
   }
 
   /** Brevo transactional email via HTTPS API. */
-  private async sendViaBrevo(to: string, subject: string, html: string, text: string): Promise<boolean> {
+  private async sendViaBrevo(
+    to: string,
+    subject: string,
+    html: string,
+    text: string,
+  ): Promise<boolean> {
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15_000);
       const res = await (globalThis as any).fetch(this.brevoEndpoint, {
         method: 'POST',
         headers: {
-          'accept': 'application/json',
+          accept: 'application/json',
           'content-type': 'application/json',
           'api-key': this.brevoApiKey!,
         },

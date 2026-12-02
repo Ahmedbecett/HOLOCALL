@@ -57,13 +57,13 @@ export class AvatarReconstructionProcessor {
         data: { processingStatus: 'UPLOADING' },
       });
 
-      const { providerJobId, appearance, photoNotice } = await this.reconstructionProvider.uploadFiles(
-        inputFileKeys,
-        this.storageService,
-      );
+      const { providerJobId, appearance, photoNotice } =
+        await this.reconstructionProvider.uploadFiles(inputFileKeys, this.storageService);
 
       if (photoNotice) {
-        this.logger.warn(`Photo quality notice for job ${jobId}: ${photoNotice} — continuing with default look`);
+        this.logger.warn(
+          `Photo quality notice for job ${jobId}: ${photoNotice} — continuing with default look`,
+        );
       }
 
       // Process / Reconstruct
@@ -132,13 +132,9 @@ export class AvatarReconstructionProcessor {
             where: { userId },
             select: { customization: true },
           });
-          const current = ((existing?.customization as unknown as Record<string, unknown>) || {}) as Record<
-            string,
-            unknown
-          >;
-          const merged = JSON.parse(
-            JSON.stringify({ ...current, ...appearance }),
-          );
+          const current = ((existing?.customization as unknown as Record<string, unknown>) ||
+            {}) as Record<string, unknown>;
+          const merged = JSON.parse(JSON.stringify({ ...current, ...appearance }));
           await this.prisma.avatar.update({
             where: { userId },
             data: { customization: merged },

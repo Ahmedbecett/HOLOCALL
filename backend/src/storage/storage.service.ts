@@ -142,7 +142,10 @@ export class StorageService {
     );
 
     const bytes = response.Body
-      ? Buffer.from(await (response.Body as { transformToByteArray?: () => Promise<Uint8Array> }).transformToByteArray!())
+      ? Buffer.from(
+          await (response.Body as { transformToByteArray?: () => Promise<Uint8Array> })
+            .transformToByteArray!(),
+        )
       : Buffer.alloc(0);
 
     return { body: bytes, contentType: response.ContentType };

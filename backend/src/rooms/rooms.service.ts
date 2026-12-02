@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
 
 /**
@@ -40,7 +40,12 @@ export class RoomsService {
         host: { select: { id: true, username: true, displayName: true } },
         participants: {
           where: { leftAt: null },
-          select: { userId: true, role: true, muted: true, user: { select: { id: true, username: true, displayName: true } } },
+          select: {
+            userId: true,
+            role: true,
+            muted: true,
+            user: { select: { id: true, username: true, displayName: true } },
+          },
         },
       },
     });
@@ -54,7 +59,13 @@ export class RoomsService {
         host: { select: { id: true, username: true, displayName: true } },
         participants: {
           where: { leftAt: null },
-          select: { userId: true, role: true, muted: true, joinedAt: true, user: { select: { id: true, username: true, displayName: true } } },
+          select: {
+            userId: true,
+            role: true,
+            muted: true,
+            joinedAt: true,
+            user: { select: { id: true, username: true, displayName: true } },
+          },
         },
       },
     });
@@ -75,7 +86,11 @@ export class RoomsService {
       create: { roomId, userId, role },
       update: { leftAt: null, role, joinedAt: new Date() },
     });
-    return { room: { id: room.id, name: room.name, topic: room.topic, hostId: room.hostId }, participant, role };
+    return {
+      room: { id: room.id, name: room.name, topic: room.topic, hostId: room.hostId },
+      participant,
+      role,
+    };
   }
 
   async leave(userId: string, roomId: string) {
@@ -106,7 +121,10 @@ export class RoomsService {
     if (!room) throw new NotFoundException('Room not found');
     if (room.hostId !== userId) throw new ForbiddenException('Only the host can end the room');
     await this.prisma.$transaction([
-      this.prisma.room.update({ where: { id: roomId }, data: { isActive: false, endedAt: new Date() } }),
+      this.prisma.room.update({
+        where: { id: roomId },
+        data: { isActive: false, endedAt: new Date() },
+      }),
       this.prisma.roomParticipant.updateMany({
         where: { roomId, leftAt: null },
         data: { leftAt: new Date() },

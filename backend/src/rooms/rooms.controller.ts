@@ -2,17 +2,15 @@ import {
   Body,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
-  NotFoundException,
   Param,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, MaxLength, Max, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RoomsService } from './rooms.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -64,7 +62,9 @@ export class RoomsController {
   }
 
   @Post(':id/join')
-  @ApiOperation({ summary: 'Join a room (creates/refreshes participant; role host|speaker|listener)' })
+  @ApiOperation({
+    summary: 'Join a room (creates/refreshes participant; role host|speaker|listener)',
+  })
   async join(@CurrentUser('id') userId: string, @Param('id') id: string) {
     return this.roomsService.join(userId, id);
   }
@@ -77,7 +77,11 @@ export class RoomsController {
 
   @Post(':id/mute')
   @ApiOperation({ summary: 'Set own mic state (host can mute others)' })
-  async mute(@CurrentUser('id') userId: string, @Param('id') id: string, @Body() body: { muted?: boolean; targetUserId?: string }) {
+  async mute(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Body() body: { muted?: boolean; targetUserId?: string },
+  ) {
     return this.roomsService.setMuted(userId, id, body?.muted !== false, body?.targetUserId);
   }
 

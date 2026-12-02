@@ -11,7 +11,9 @@ export class SendMessageDto {
   @IsOptional()
   content?: string;
 
-  @ApiPropertyOptional({ description: 'ISO timestamp — schedule delivery (status=scheduled until due)' })
+  @ApiPropertyOptional({
+    description: 'ISO timestamp — schedule delivery (status=scheduled until due)',
+  })
   @IsString()
   @IsOptional()
   scheduledAt?: string;
