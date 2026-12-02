@@ -731,21 +731,23 @@ private fun MessageBubble(
                 bottomEnd = if (message.mine) 4.dp else 16.dp,
             ),
             color = if (message.mine) androidx.compose.ui.graphics.Color.Transparent else HolocallColors.SurfaceCard,
-            modifier = if (message.mine) {
-                Modifier.background(
-                    androidx.compose.ui.graphics.Brush.linearGradient(
-                        listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
-                    ),
-                    shape = RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomStart = 4.dp,
-                        bottomEnd = 16.dp,
-                    ),
-                )
-            } else Modifier,
             modifier = Modifier
                 .widthIn(max = 280.dp)
+                .then(
+                    if (message.mine) {
+                        Modifier.background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+                            ),
+                            shape = RoundedCornerShape(
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomStart = 4.dp,
+                                bottomEnd = 16.dp,
+                            ),
+                        )
+                    } else Modifier,
+                )
                 .combinedClickable(
                     onClick = {},
                     onLongClick = { onLongPress(message) },

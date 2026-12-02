@@ -171,7 +171,7 @@ class ChatViewModel @Inject constructor(
                 apiClient.getContacts(page = 1, limit = 100)
             }) {
                 is Result.Success -> {
-                    val body = r.data.body().orEmpty()
+                    val body = r.data.body()?.items.orEmpty()
                     val peer = body.firstOrNull { it.id == peerId }
                     _state.value = _state.value.copy(
                         peerOnline = peer?.isOnline ?: false,
