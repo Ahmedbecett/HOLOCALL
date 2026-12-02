@@ -128,8 +128,6 @@ describe('Friend request system (e2e, two real accounts)', () => {
     // jest-circus counts as a suite failure AFTER all tests have passed.
     // Tests have already reported their verdicts — detach jest's handlers and
     // swallow only that shutdown noise.
-    process.removeAllListeners('unhandledRejection');
-    process.removeAllListeners('uncaughtException');
     const swallow = (err: unknown) => {
       const msg = (err as Error)?.message || String(err);
       if (!/Stream isn't writeable|Connection is closed|enableOfflineQueue/i.test(msg)) {
