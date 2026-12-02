@@ -61,7 +61,7 @@ jobs:
           done
 
           for ATTEMPT in 1 2 3; do
-            CODE=$(curl -sS -m 330 -o /tmp/aw.json -w "%{http_code}" -X POST \
+            CODE=$(curl -sS -m 600 -o /tmp/aw.json -w "%{http_code}" -X POST \
               "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
               -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC")
             echo "setup attempt $ATTEMPT: HTTP $CODE"
