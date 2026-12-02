@@ -58,6 +58,22 @@ fun HomeScreen(
                     )
                 },
                 actions = {
+                    // 3D presence (crown = your hologram, per the design ref) → Profile
+                    IconButton(onClick = onNavigateToProfile) {
+                        Icon(
+                            Icons.Default.ViewInAr,
+                            contentDescription = "3D presence",
+                            tint = HolocallColors.PrimaryPurple,
+                        )
+                    }
+                    // New chat → Contacts
+                    IconButton(onClick = onNavigateToContacts) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "New chat",
+                            tint = HolocallColors.PrimaryBlue,
+                        )
+                    }
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(
                             Icons.Default.Settings,
@@ -120,9 +136,16 @@ fun HomeScreen(
             }
             is HomeState.Success -> {
                 val data = (homeState as HomeState.Success).data
-                val visibleChats = data.chats.filter {
-                    chatQuery.isBlank() ||
-                        it.peerName.contains(chatQuery, ignoreCase = true)
+                var chipFilter by remember { mutableStateOf("ALL") }
+                val visibleChats = data.chats.filter { row ->
+                    val q = chatQuery.isBlank() || row.peerName.contains(chatQuery, ignoreCase = true)
+                    val f = when (chipFilter) {
+                        "Friends" -> !row.isGroup
+                        "Groups" -> row.isGroup
+                        "Channels" -> false // no channel accounts exist yet — honest empty state
+                        else -> true
+                    }
+                    q && f
                 }
                 LazyColumn(
                     modifier = Modifier
@@ -160,7 +183,26 @@ fun HomeScreen(
                                 unfocusedBorderColor = HolocallColors.Divider,
                             ),
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    // Filter chips: All / Friends / Groups / Channels (per design ref)
+                    item(key = "chips") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("ALL", "Friends", "Groups", "Channels").forEach { chip ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = chipFilter == chip,
+                                    onClick = { chipFilter = chip },
+                                    label = { Text(chip) },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        containerColor = HolocallColors.SurfaceCard,
+                                        selectedContainerColor = HolocallColors.PrimaryBlue,
+                                        labelColor = HolocallColors.TextSecondary,
+                                        selectedLabelColor = HolocallColors.TextPrimary,
+                                    ),
+                                )
+                            }
+                        }
                     }
 
                     if (data.chats.isEmpty()) {

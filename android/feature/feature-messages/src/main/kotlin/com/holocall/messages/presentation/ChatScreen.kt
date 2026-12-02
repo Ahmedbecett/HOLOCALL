@@ -100,20 +100,51 @@ fun ChatScreen(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
-                        ) {
-                            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    peerName.take(1).uppercase(),
-                                    fontSize = 16.sp,
-                                    color = HolocallColors.PrimaryBlue,
+                        val peerPhoto = state.peerProfileImage
+                            ?.takeIf { it.startsWith("db:") }
+                            ?.let { "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}" }
+                        Box {
+                            if (peerPhoto != null) {
+                                coil.compose.AsyncImage(
+                                    model = coil.request.ImageRequest.Builder(LocalContext.current)
+                                        .data(peerPhoto)
+                                        .addHeader("Authorization", authHeader)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape),
                                 )
+                            } else {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
+                                ) {
+                                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            peerName.take(1).uppercase(),
+                                            fontSize = 16.sp,
+                                            color = HolocallColors.PrimaryBlue,
+                                        )
+                                    }
+                                }
+                            }
+                            if (state.peerOnline) {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = HolocallColors.Success,
+                                    modifier = Modifier.align(Alignment.BottomEnd).size(11.dp),
+                                ) {}
                             }
                         }
                         Spacer(Modifier.width(10.dp))
-                        Text(state.conversationTitle ?: peerName, color = HolocallColors.TextPrimary)
+                        Column {
+                            Text(state.conversationTitle ?: peerName, color = HolocallColors.TextPrimary)
+                            Text(
+                                if (state.peerTyping) "typing…" else if (state.peerOnline) "Online" else "",
+                                fontSize = 11.sp,
+                                color = HolocallColors.Success,
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -221,6 +252,58 @@ fun ChatScreen(
                 )
             }
 
+            // "Start 3D Video Call" promo card (per design ref) — real call path
+            if (!state.isGroup) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = HolocallColors.SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+                        ),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Videocam,
+                            null,
+                            tint = HolocallColors.PrimaryBlue,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text("Start 3D Video Call", color = HolocallColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
+                        Text("See each other in 3D", color = HolocallColors.TextSecondary, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+                                    ),
+                                )
+                                .clickable { onStartCall(vm.peerId, "HOLOGRAM") },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Videocam, null, tint = HolocallColors.TextPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Start Call", color = HolocallColors.TextPrimary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Stage B: AI reply suggestions (chips) above the composer
             if (state.suggestions.isNotEmpty()) {
                 Row(
@@ -324,12 +407,18 @@ fun ChatScreen(
                     )
                 }
 
-                // Send text (long-press = schedule)
+                // Send text (long-press = schedule) — gradient circular (per design ref)
                 var sendMenu by remember { mutableStateOf(false) }
                 Box {
                     Box(
                         modifier = Modifier
                             .size(48.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+                                ),
+                            )
                             .combinedClickable(
                                 onClick = {
                                     if (input.isNotBlank() && !state.sending) {
@@ -344,7 +433,7 @@ fun ChatScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             "Send",
-                            tint = HolocallColors.PrimaryBlue,
+                            tint = HolocallColors.TextPrimary,
                         )
                     }
                     DropdownMenu(expanded = sendMenu, onDismissRequest = { sendMenu = false }) {
@@ -611,8 +700,12 @@ private fun MessageBubble(
     onTranscribe: (ChatMessage) -> Unit = {},
     voiceToolLoadingFor: String? = null,
 ) {
-    val bubbleColor = if (message.mine) HolocallColors.PrimaryBlue else HolocallColors.SurfaceCard
     val contentColor = HolocallColors.TextPrimary
+    val bubbleBrush = if (message.mine) {
+        androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+        )
+    } else null
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -637,7 +730,20 @@ private fun MessageBubble(
                 bottomStart = if (message.mine) 16.dp else 4.dp,
                 bottomEnd = if (message.mine) 4.dp else 16.dp,
             ),
-            color = bubbleColor,
+            color = if (message.mine) androidx.compose.ui.graphics.Color.Transparent else HolocallColors.SurfaceCard,
+            modifier = if (message.mine) {
+                Modifier.background(
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+                    ),
+                    shape = RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = 4.dp,
+                        bottomEnd = 16.dp,
+                    ),
+                )
+            } else Modifier,
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .combinedClickable(
@@ -790,6 +896,27 @@ private fun MessageBubble(
                     )
                 }
             }
+            // Time + delivery ticks footer (Messenger-style)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatBubbleTime(message.createdAt),
+                    color = if (message.mine) HolocallColors.TextPrimary.copy(alpha = 0.85f) else HolocallColors.TextSecondary,
+                    fontSize = 10.sp,
+                )
+                if (message.mine) {
+                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        Icons.Default.DoneAll,
+                        contentDescription = "Delivered",
+                        tint = HolocallColors.TextPrimary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
         }
     }
 
@@ -815,3 +942,9 @@ private fun MessageBubble(
         }
     }
 }
+
+
+private fun formatBubbleTime(iso: String): String = runCatching {
+    val t = java.time.OffsetDateTime.parse(iso)
+    t.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
+}.getOrDefault("")

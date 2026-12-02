@@ -336,6 +336,9 @@ fun navigateToTab(
                 onNavigateToSettings = {
                     navController.navigate(MainRoutes.Settings.route)
                 },
+                onOpenAvatar = {
+                    navController.navigate(MainRoutes.AvatarPreview.route)
+                },
                 onLogout = {
                     // REAL logout: wipe tokens + cached profile, then Welcome.
                     sessionScope.launch {

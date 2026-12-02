@@ -104,6 +104,7 @@ class HomeViewModel @Inject constructor(
                         lastMessageMine = lm?.senderId != null && lm.senderId == myUserId,
                         lastMessageTime = lm?.createdAt,
                         unreadCount = c.unreadCount,
+                        isGroup = c.conversationType == "GROUP",
                     )
                 }
             }
@@ -186,6 +187,7 @@ data class HomeChatRow(
     val lastMessageMine: Boolean = false,
     val lastMessageTime: String?,
     val unreadCount: Int = 0,
+    val isGroup: Boolean = false,
 )
 
 data class HomeData(
