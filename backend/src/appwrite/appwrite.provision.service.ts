@@ -206,12 +206,10 @@ export class AppwriteProvisionService {
           attrErrors.push(`${spec.id}#${idx.key}: HTTP ${res.status}`);
         }
       }
-      report.collections.push({
-        id: spec.id,
-        created: true,
-        attributesReady: allReady,
-        indexesReady,
-      });
+      const prev = report.collections.findIndex((x) => x.id === spec.id);
+      const entry = { id: spec.id, created: true, attributesReady: allReady, indexesReady };
+      if (prev >= 0) report.collections[prev] = entry;
+      else report.collections.push(entry);
     }
     if (attrErrors.length) notes.push(`attr/index issues: ${attrErrors.slice(0, 6).join(' | ')}`);
 
