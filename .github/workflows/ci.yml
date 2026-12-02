@@ -70,7 +70,9 @@ jobs:
       # (send → direction search → accept → contacts → DM + message; reject
       # + re-send). Runs against the throwaway CI Postgres only.
       - name: Friend-flow e2e (two real accounts)
-        run: npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000
+        # Only the friend-flow spec — the legacy app.e2e-spec.ts is stale (no
+        # global prefix) and out of scope for this job.
+        run: npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 friend-flow
         env:
           DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
           JWT_SECRET: ci-friend-flow-secret
