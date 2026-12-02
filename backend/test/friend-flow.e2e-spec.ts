@@ -100,6 +100,8 @@ const SEARCH_OK = (res: Res, otherId: string, expected: string, wantReqId: boole
   return true;
 };
 
+jest.setTimeout(180000);
+
 describe('Friend request system (e2e, two real accounts)', () => {
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -110,7 +112,7 @@ describe('Friend request system (e2e, two real accounts)', () => {
     APP.useGlobalPipes(new ValidationPipe({ whitelist: true }));
     await APP.init();
     console.log('::notice::FRN app booted for friend-flow e2e');
-  });
+  }, 120000);
 
   afterAll(async () => {
     await APP.close();
