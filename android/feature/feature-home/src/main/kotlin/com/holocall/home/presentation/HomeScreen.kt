@@ -16,17 +16,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -63,6 +66,7 @@ import coil.request.ImageRequest
 import com.holocall.design.components.HolocallNavBar
 import com.holocall.design.components.NavTabs
 import com.holocall.design.theme.HolocallColors
+import com.holocall.network.BuildConfig
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -76,6 +80,7 @@ fun HomeScreen(
     onNavigateTab: (String) -> Unit = {},
     onNavigateToContacts: () -> Unit,
     onOpenMoments: () -> Unit = {},
+    onOpenPublicProfile: (userId: String) -> Unit = {},
     onNavigateToProfile: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onOpenConversation: (conversationId: String, peerId: String, peerName: String) -> Unit,
@@ -220,6 +225,49 @@ fun HomeScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                     }
+                    item(key = "moments-heading") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("MOMENTS & FRIENDS", color = HolocallColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Your real contacts, ready to connect", color = HolocallColors.TextSecondary, fontSize = 11.sp)
+                            }
+                            Text(
+                                "Moments",
+                                color = HolocallColors.PrimaryBlue,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpenMoments).padding(8.dp),
+                            )
+                        }
+                    }
+                    item(key = "moments-people") {
+                        LazyRow(
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            item(key = "my-moments") {
+                                PresenceBubble(
+                                    label = "Your story",
+                                    profileImageKey = null,
+                                    authHeader = authHeader,
+                                    isOnline = false,
+                                    isSelf = true,
+                                    onClick = onOpenMoments,
+                                )
+                            }
+                            items(data.recentContacts, key = { it.id }) { contact ->
+                                PresenceBubble(
+                                    label = contact.displayName ?: contact.username,
+                                    profileImageKey = contact.profileImageKey,
+                                    authHeader = authHeader,
+                                    isOnline = contact.isOnline,
+                                    onClick = { onOpenPublicProfile(contact.id) },
+                                )
+                            }
+                        }
+                    }
 
                     if (data.fromCache) {
                         item(key = "offline-banner") {
@@ -257,6 +305,97 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PresenceBubble(
+    label: String,
+    profileImageKey: String?,
+    authHeader: String,
+    isOnline: Boolean,
+    isSelf: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val mediaId = profileImageKey
+        ?.takeIf { it.startsWith("db:") }
+        ?.removePrefix("db:")
+        ?.takeIf { it.isNotBlank() }
+    val mediaUrl = mediaId?.let { "${BuildConfig.API_BASE_URL}media/$it" }
+    val imageRequest = remember(mediaUrl, authHeader) {
+        mediaUrl?.takeIf { authHeader.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .addHeader("Authorization", authHeader)
+                .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                .crossfade(false)
+                .size(128, 128)
+                .build()
+        }
+    }
+
+    Column(
+        modifier = Modifier.width(66.dp).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            Surface(
+                modifier = Modifier.size(60.dp),
+                shape = CircleShape,
+                color = HolocallColors.SecondaryBackground,
+                border = androidx.compose.foundation.BorderStroke(
+                    2.dp,
+                    if (isOnline || isSelf) HolocallColors.PrimaryBlue else HolocallColors.Divider,
+                ),
+            ) {
+                Box(Modifier.fillMaxSize().padding(3.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                    if (imageRequest != null) {
+                        coil.compose.AsyncImage(
+                            model = imageRequest,
+                            contentDescription = "$label profile photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape),
+                        )
+                    } else if (isSelf) {
+                        Icon(Icons.Default.Add, contentDescription = "Open Moments", tint = HolocallColors.PrimaryBlue)
+                    } else {
+                        Text(
+                            label.take(1).uppercase(),
+                            color = HolocallColors.PrimaryBlue,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            if (isOnline) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).size(13.dp),
+                    shape = CircleShape,
+                    color = HolocallColors.Success,
+                    border = androidx.compose.foundation.BorderStroke(2.dp, HolocallColors.PrimaryBackground),
+                ) {}
+            } else if (isSelf) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).size(18.dp),
+                    shape = CircleShape,
+                    color = HolocallColors.PrimaryPurple,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            color = HolocallColors.TextSecondary,
+            fontSize = 10.sp,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -353,12 +492,14 @@ private fun ChatRowItem(
 ) {
     val context = LocalContext.current
     val mediaId = chat.peerProfileImage?.takeIf { it.startsWith("db:") }?.removePrefix("db:")?.takeIf { it.isNotBlank() }
-    val mediaUrl = mediaId?.let { "https://holocall-backend.vercel.app/api/v1/media/$it" }
+    val mediaUrl = mediaId?.let { "${BuildConfig.API_BASE_URL}media/$it" }
     val imageRequest = remember(mediaUrl, authHeader) {
-        mediaUrl?.let {
+        mediaUrl?.takeIf { authHeader.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
-                .data(it)
-                .apply { if (authHeader.isNotBlank()) addHeader("Authorization", authHeader) }
+                .data(url)
+                .addHeader("Authorization", authHeader)
+                .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                 .crossfade(false)
                 .size(112, 112)
                 .build()

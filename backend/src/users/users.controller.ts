@@ -65,7 +65,10 @@ export class UsersController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get user by ID (private fields stripped)' })
-  async getUserById(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.usersService.findById(id);
+  async getUserById(
+    @CurrentUser('id') viewerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.usersService.findPublicById(viewerId, id);
   }
 }

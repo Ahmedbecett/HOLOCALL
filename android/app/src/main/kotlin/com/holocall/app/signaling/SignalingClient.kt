@@ -67,6 +67,11 @@ class SignalingClient(
     private val socket: Socket
     private var listener: Listener? = null
     private val handlers = mutableMapOf<String, io.socket.emitter.Emitter.Listener>()
+    private val roomLock = Any()
+    private var desiredRoomId: String? = null
+    private var connected = false
+    private var connectionGeneration = 0L
+    private var joinedGeneration = -1L
 
     init {
         // The gateway is mounted on the /signaling namespace.
@@ -86,9 +91,19 @@ class SignalingClient(
         this.listener = listener
 
         on(Socket.EVENT_CONNECT) {
+            synchronized(roomLock) {
+                connected = true
+                connectionGeneration += 1
+                joinedGeneration = -1L
+                joinDesiredRoomIfNeeded()
+            }
             Timber.d("Signaling connected")
         }
         on(Socket.EVENT_DISCONNECT) { args ->
+            synchronized(roomLock) {
+                connected = false
+                joinedGeneration = -1L
+            }
             val reason = args?.firstOrNull()?.toString() ?: "unknown"
             Timber.w("Signaling disconnected: $reason")
             listener.onDisconnected(reason)
@@ -148,13 +163,31 @@ class SignalingClient(
     }
 
     fun joinRoom(roomId: String) {
-        emit("join-room", roomId, ack = { args ->
-            Timber.d("join-room ack: ${args?.firstOrNull()}")
-        })
+        synchronized(roomLock) {
+            desiredRoomId = roomId
+            joinDesiredRoomIfNeeded()
+        }
     }
 
     fun leaveRoom(roomId: String) {
-        emit("leave-room", roomId)
+        synchronized(roomLock) {
+            if (desiredRoomId == roomId) {
+                desiredRoomId = null
+                joinedGeneration = -1L
+                if (connected) emit("leave-room", roomId)
+            }
+        }
+    }
+
+    /** Rejoin once per Socket.IO connection; a transient reconnect keeps the call room. */
+    private fun joinDesiredRoomIfNeeded() {
+        val roomId = desiredRoomId ?: return
+        if (!connected || joinedGeneration == connectionGeneration) return
+        // Mark before emitting so a concurrent joinRoom() cannot duplicate this join.
+        joinedGeneration = connectionGeneration
+        emit("join-room", roomId, ack = { args ->
+            Timber.d("join-room ack: ${args?.firstOrNull()}")
+        })
     }
 
     fun sendOffer(roomId: String, type: String, sdp: String) {
@@ -201,6 +234,11 @@ class SignalingClient(
     }
 
     fun disconnect() {
+        synchronized(roomLock) {
+            connected = false
+            desiredRoomId = null
+            joinedGeneration = -1L
+        }
         try {
             handlers.forEach { (event, listener) -> socket.off(event, listener) }
             handlers.clear()

@@ -5,10 +5,17 @@ import androidx.lifecycle.viewModelScope
 import com.holocall.calls.data.CallHistoryItem
 import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
+import com.holocall.common.util.toCallDurationString
+import com.holocall.common.util.toIsoDate
+import com.holocall.network.data.local.UserCache
+import com.holocall.network.data.model.UserResponse
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -16,10 +23,14 @@ import javax.inject.Inject
 @HiltViewModel
 class CallsViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
+    private val userCache: UserCache,
 ) : ViewModel() {
 
     private val _callsState = MutableStateFlow<CallsState>(CallsState.Loading)
     val callsState: StateFlow<CallsState> = _callsState.asStateFlow()
+
+    private val _currentUserId = MutableStateFlow<String?>(null)
+    val currentUserId: StateFlow<String?> = _currentUserId.asStateFlow()
 
     init {
         loadCalls()
@@ -29,31 +40,63 @@ class CallsViewModel @Inject constructor(
         viewModelScope.launch {
             _callsState.value = CallsState.Loading
 
-            when (val result = safeApiCall { apiClient.getCallHistory() }) {
+            val (userResult, historyResult, cachedUserId) = coroutineScope {
+                val cached = async { readCachedUserId() }
+                val user = async { safeApiCall { apiClient.getMe() } }
+                val history = async { safeApiCall { apiClient.getCallHistory() } }
+                Triple(user.await(), history.await(), cached.await())
+            }
+            val currentUserId = (userResult as? Result.Success)
+                ?.data
+                ?.takeIf { it.isSuccessful }
+                ?.body()
+                ?.id
+                ?: cachedUserId
+            _currentUserId.value = currentUserId
+
+            when (val result = historyResult) {
                 is Result.Success -> {
                     val data = result.data.body()
-                    if (data != null) {
+                    if (result.data.isSuccessful && data != null) {
                         val calls = data.items.orEmpty().filterNotNull().map { call ->
-                            val isOutgoing = call.caller.username == "me" // TODO: compare with current user
+                            val isOutgoing = currentUserId != null && call.caller.id == currentUserId
+                            val isIncoming = currentUserId != null && call.receiver.id == currentUserId
+                            val durationMillis = if (call.status == "ENDED") {
+                                val startedAt = call.startedAt?.toIsoDate()?.time
+                                val endedAt = call.endedAt?.toIsoDate()?.time
+                                if (startedAt != null && endedAt != null && endedAt >= startedAt) {
+                                    endedAt - startedAt
+                                } else {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                            val contact = when {
+                                isOutgoing -> call.receiver
+                                isIncoming -> call.caller
+                                else -> null
+                            }
                             CallHistoryItem(
                                 id = call.id,
-                                contactId = if (isOutgoing) call.receiver.id else call.caller.id,
-                                contactName = (if (isOutgoing) call.receiver.displayName else call.caller.displayName)
-                                    ?: (if (isOutgoing) call.receiver.username else call.caller.username),
+                                contactId = contact?.id.orEmpty(),
+                                contactName = contact?.displayName ?: contact?.username ?: "Unknown contact",
                                 callType = call.callType,
-                                direction = when (call.status) {
-                                    "MISSED" -> "missed"
-                                    "ENDED" -> if (isOutgoing) "outgoing" else "incoming"
-                                    else -> "incoming"
+                                direction = when {
+                                    currentUserId == null -> "unknown"
+                                    call.status == "MISSED" -> "missed"
+                                    isOutgoing -> "outgoing"
+                                    isIncoming -> "incoming"
+                                    else -> "unknown"
                                 },
                                 status = call.status,
                                 timestamp = call.createdAt,
-                                duration = call.endedAt?.let { "00:00" }, // TODO: calculate duration
+                                duration = durationMillis?.toCallDurationString(),
                             )
                         }
                         _callsState.value = CallsState.Success(calls)
                     } else {
-                        _callsState.value = CallsState.Success(emptyList())
+                        _callsState.value = CallsState.Error("Could not load call history")
                     }
                 }
                 is Result.Error -> {
@@ -63,6 +106,18 @@ class CallsViewModel @Inject constructor(
             }
         }
     }
+    private suspend fun readCachedUserId(): String? {
+        return try {
+            userCache.readUser()?.let { json ->
+                com.google.gson.Gson().fromJson(json, UserResponse::class.java)?.id
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     // ========================= STAGE E: HOLO ROOMS =========================
 
     private val _roomsState = MutableStateFlow<RoomsState>(RoomsState.Loading)

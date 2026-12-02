@@ -61,6 +61,7 @@ class AvatarCreationViewModel @Inject constructor(
     val photoSlots: StateFlow<List<AvatarPhotoSlotState>> = _photoSlots.asStateFlow()
 
     private val photoUploadJobs = mutableMapOf<Int, Job>()
+    private val photoCaptureFiles = mutableMapOf<Int, File>()
     private var jobGeneration = 0
     // Do not reuse Retrofit's authenticated client for presigned object URLs.
     private val uploadClient = OkHttpClient.Builder()
@@ -68,17 +69,30 @@ class AvatarCreationViewModel @Inject constructor(
         .build()
 
     /** Selects and uploads a photo for one slot; replacing a slot cancels its older upload. */
-    fun uploadPhoto(slotIndex: Int, uri: Uri) {
-        if (slotIndex !in 0 until PHOTO_SLOT_COUNT) return
+    fun uploadPhoto(slotIndex: Int, uri: Uri, temporaryCaptureFile: File? = null) {
+        if (slotIndex !in 0 until PHOTO_SLOT_COUNT) {
+            temporaryCaptureFile?.delete()
+            return
+        }
         photoUploadJobs[slotIndex]?.cancel()
+        val previousCapture = photoCaptureFiles.remove(slotIndex)
+        if (previousCapture != temporaryCaptureFile) previousCapture?.delete()
+        temporaryCaptureFile?.let { photoCaptureFiles[slotIndex] = it }
         updatePhotoSlot(slotIndex) { AvatarPhotoSlotState(uri = uri, uploading = true) }
 
         var uploadJob: Job? = null
         val launchedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var file: File? = null
+            var displayUri: Uri? = uri
             try {
                 val prepared = withContext(Dispatchers.IO) { preparePhoto(uri, slotIndex) }
                 file = prepared.file
+                if (temporaryCaptureFile != null && photoUploadJobs[slotIndex] === uploadJob) {
+                    // Keep the optimized image for the thumbnail, not the full-size camera output.
+                    photoCaptureFiles[slotIndex] = prepared.file
+                    displayUri = Uri.fromFile(prepared.file)
+                    updatePhotoSlot(slotIndex) { it.copy(uri = displayUri) }
+                }
 
                 val urlResponse = apiClient.getUploadUrl(
                     UploadUrlRequest(directory = "uploads", contentType = prepared.contentType),
@@ -108,22 +122,32 @@ class AvatarCreationViewModel @Inject constructor(
                     }
                 }
 
-                updatePhotoSlot(slotIndex) {
-                    AvatarPhotoSlotState(uri = uri, fileKey = destination.fileKey)
+                if (photoUploadJobs[slotIndex] === uploadJob) {
+                    updatePhotoSlot(slotIndex) {
+                        AvatarPhotoSlotState(uri = displayUri, fileKey = destination.fileKey)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
                 Timber.w(t, "Avatar photo upload failed for slot $slotIndex")
-                updatePhotoSlot(slotIndex) {
-                    AvatarPhotoSlotState(
-                        uri = uri,
-                        error = t.message?.takeIf { it.isNotBlank() } ?: "Photo upload failed. Try again.",
-                    )
+                if (photoUploadJobs[slotIndex] === uploadJob) {
+                    updatePhotoSlot(slotIndex) {
+                        AvatarPhotoSlotState(
+                            uri = if (temporaryCaptureFile != null && file == null) null else displayUri,
+                            error = t.message?.takeIf { it.isNotBlank() } ?: "Photo upload failed. Try again.",
+                        )
+                    }
                 }
             } finally {
                 withContext(NonCancellable) {
-                    file?.delete()
+                    if (file != null && photoCaptureFiles[slotIndex] != file) file?.delete()
+                    if (temporaryCaptureFile != null) {
+                        if (photoCaptureFiles[slotIndex] == temporaryCaptureFile) {
+                            photoCaptureFiles.remove(slotIndex)
+                        }
+                        temporaryCaptureFile.delete()
+                    }
                     if (photoUploadJobs[slotIndex] === uploadJob) photoUploadJobs.remove(slotIndex)
                 }
             }
@@ -235,6 +259,8 @@ class AvatarCreationViewModel @Inject constructor(
     override fun onCleared() {
         photoUploadJobs.values.forEach(Job::cancel)
         photoUploadJobs.clear()
+        photoCaptureFiles.values.forEach { it.delete() }
+        photoCaptureFiles.clear()
         uploadClient.dispatcher.cancelAll()
         uploadClient.connectionPool.evictAll()
         super.onCleared()

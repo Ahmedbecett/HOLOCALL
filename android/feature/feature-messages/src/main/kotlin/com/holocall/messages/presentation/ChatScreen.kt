@@ -3,6 +3,7 @@
 package com.holocall.messages.presentation
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,12 +29,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.holocall.design.theme.HolocallColors
+import com.holocall.messages.R
+import com.holocall.network.BuildConfig
 
 // HOLOCALL is dark-only by design; the "light" argument is kept for call sites
 // readability and always maps to the dark variant.
@@ -50,7 +55,9 @@ fun ChatScreen(
     peerName: String,
     onBack: () -> Unit,
     onStartCall: (peerId: String, callMode: String) -> Unit = { _, _ -> },
+    onOpenPeerProfile: (peerId: String) -> Unit = {},
     viewModel: ChatViewModel? = null,
+    inCall: Boolean = false,
 ) {
     val vm = viewModel ?: return
     val state by vm.state.collectAsState()
@@ -60,9 +67,27 @@ fun ChatScreen(
         ?: peerName.takeIf { it.isNotBlank() }
         ?: "Conversation"
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    val themePreferences = remember(context.applicationContext) {
+        context.applicationContext.getSharedPreferences("holocall_chat_themes", Context.MODE_PRIVATE)
+    }
+    var selectedTheme by remember(conversationId) {
+        mutableStateOf(themePreferences.getString("conversation:$conversationId", "midnight") ?: "midnight")
+    }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    val wallpaperResource = when (selectedTheme) {
+        "nebula" -> R.drawable.chat_wallpaper_nebula
+        "orbit" -> R.drawable.chat_wallpaper_orbit
+        else -> null
+    }
+    val chooseTheme: (String) -> Unit = { themeId ->
+        selectedTheme = themeId
+        themePreferences.edit().putString("conversation:$conversationId", themeId).apply()
+    }
 
-    LaunchedEffect(conversationId, peerId) { vm.start(conversationId, peerId) }
+    LaunchedEffect(conversationId, peerId) {
+        vm.start(conversationId, peerId)
+        vm.setChatVisible(true)
+    }
 
     // Pause polling-driven reloads when hidden (the poll loop itself stops with the ViewModel).
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -114,16 +139,23 @@ fun ChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable(enabled = !state.isGroup && vm.peerId.isNotBlank()) {
+                            onOpenPeerProfile(vm.peerId)
+                        },
+                    ) {
                         val peerPhoto = state.peerProfileImage
                             ?.takeIf { it.startsWith("db:") }
-                            ?.let { "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}" }
+                            ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
                         Box {
                             if (peerPhoto != null) {
                                 coil.compose.AsyncImage(
                                     model = coil.request.ImageRequest.Builder(LocalContext.current)
                                         .data(peerPhoto)
                                         .addHeader("Authorization", authHeader)
+                                        .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                        .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                                         .build(),
                                     contentDescription = null,
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -168,14 +200,14 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    if (!state.isGroup) {
-                        IconButton(onClick = { onStartCall(vm.peerId, "STANDARD") }) {
+                    if (!state.isGroup && !inCall) {
+                        IconButton(onClick = { onStartCall(vm.peerId, "AUDIO") }) {
                             Icon(Icons.Default.Call, "Voice call", tint = HolocallColors.PrimaryBlue)
                         }
                         IconButton(onClick = { onStartCall(vm.peerId, "HOLOGRAM") }) {
                             Icon(Icons.Default.Videocam, "Video call", tint = HolocallColors.PrimaryBlue)
                         }
-                    }
+        }
                     Box {
                         IconButton(onClick = { moreActionsOpen = true }) {
                             Icon(Icons.Default.MoreVert, "More", tint = HolocallColors.TextSecondary)
@@ -194,6 +226,11 @@ fun ChatScreen(
                                 leadingIcon = { Icon(Icons.Default.Search, null, tint = HolocallColors.PrimaryBlue) },
                             )
                             DropdownMenuItem(
+                                text = { Text("Chat theme", color = HolocallColors.TextPrimary) },
+                                onClick = { moreActionsOpen = false; showThemeDialog = true },
+                                leadingIcon = { Icon(Icons.Default.Palette, null, tint = HolocallColors.PrimaryBlue) },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("AI summary", color = HolocallColors.TextPrimary) },
                                 onClick = { moreActionsOpen = false; vm.summarize() },
                                 leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = HolocallColors.PrimaryBlue) },
@@ -207,12 +244,25 @@ fun ChatScreen(
             )
         },
     ) { pad ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .background(lightDark(HolocallColors.LightSurface, HolocallColors.PrimaryBackground)),
-        ) {
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            if (wallpaperResource != null) {
+                androidx.compose.foundation.Image(
+                    painter = painterResource(wallpaperResource),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f)),
+                )
+            } else {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        lightDark(HolocallColors.LightSurface, HolocallColors.PrimaryBackground),
+                    ),
+                )
+            }
+            Column(Modifier.fillMaxSize()) {
             // Messages
             // In-chat search (client-side over loaded messages — real content).
             if (searchOpen) {
@@ -549,6 +599,60 @@ fun ChatScreen(
             }
         }
     }
+    }
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            containerColor = HolocallColors.SurfaceCard,
+            titleContentColor = HolocallColors.TextPrimary,
+            textContentColor = HolocallColors.TextSecondary,
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
+                    Text("Done", color = HolocallColors.PrimaryBlue)
+                }
+            },
+            title = { Text("Chat theme") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Saved for this conversation on this device.", fontSize = 12.sp)
+                    listOf(
+                        "midnight" to ("Midnight" to "Solid deep navy"),
+                        "nebula" to ("Nebula" to "Soft violet starlight"),
+                        "orbit" to ("Orbit" to "Indigo orbital glow"),
+                    ).forEach { (themeId, details) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { chooseTheme(themeId) }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selectedTheme == themeId,
+                                onClick = { chooseTheme(themeId) },
+                                colors = RadioButtonDefaults.colors(selectedColor = HolocallColors.PrimaryBlue),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(details.first, color = HolocallColors.TextPrimary)
+                                Text(details.second, fontSize = 11.sp, color = HolocallColors.TextSecondary)
+                            }
+                            Surface(
+                                modifier = Modifier.size(30.dp),
+                                shape = CircleShape,
+                                color = when (themeId) {
+                                    "nebula" -> HolocallColors.PrimaryPurple
+                                    "orbit" -> HolocallColors.PrimaryBlue
+                                    else -> HolocallColors.PrimaryBackground
+                                },
+                            ) {}
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     // ===== Long-press action sheet (Reply / Forward / React / Translate) =====
     state.actionTarget?.let { target ->
         androidx.compose.material3.ModalBottomSheet(
@@ -894,12 +998,14 @@ private fun MessageBubble(
                 }
                 "IMAGE" -> {
                     val mediaUrl = message.mediaStorageKey?.takeIf { it.startsWith("db:") }
-                        ?.let { "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}" }
+                        ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
                     if (mediaUrl != null) {
                         coil.compose.AsyncImage(
                             model = coil.request.ImageRequest.Builder(LocalContext.current)
                                 .data(mediaUrl)
                                 .addHeader("Authorization", imageAuthHeader)
+                                .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                                 .build(),
                             contentDescription = "Shared photo",
                             contentScale = ContentScale.Crop,

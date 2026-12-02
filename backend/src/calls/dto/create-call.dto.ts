@@ -6,7 +6,7 @@ export class CreateCallDto {
   @IsUUID()
   receiverId: string;
 
-  @ApiProperty({ enum: ['AUDIO', 'VIDEO', 'HOLOGRAM'], default: 'HOLOGRAM' })
-  @IsEnum(['AUDIO', 'VIDEO', 'HOLOGRAM'])
-  callType: 'AUDIO' | 'VIDEO' | 'HOLOGRAM';
+  @ApiProperty({ enum: ['AUDIO', 'VIDEO', 'HOLOGRAM', 'STANDARD', 'AR'], default: 'HOLOGRAM' })
+  @IsEnum(['AUDIO', 'VIDEO', 'HOLOGRAM', 'STANDARD', 'AR'])
+  callType: 'AUDIO' | 'VIDEO' | 'HOLOGRAM' | 'STANDARD' | 'AR';
 }

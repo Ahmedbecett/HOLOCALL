@@ -1,4 +1,11 @@
-import { Injectable, BadRequestException, PayloadTooLargeException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  PayloadTooLargeException,
+  Logger,
+} from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
 
 /**
@@ -70,11 +77,118 @@ export class MediaService {
     };
   }
 
-  async fetch(mediaId: string) {
-    const row = await this.prisma.media.findUnique({ where: { id: mediaId } });
-    if (!row) {
-      throw new BadRequestException({ code: 'NOT_FOUND', message: 'Media not found.' });
+  async fetch(mediaId: string, viewerId: string) {
+    const metadata = await this.prisma.media.findUnique({
+      where: { id: mediaId },
+      select: { id: true, ownerId: true },
+    });
+    if (!metadata) throw new NotFoundException('Media not found');
+    if (metadata.ownerId === viewerId) return this.fetchStoredMedia(mediaId);
+
+    // A media UUID is not a capability. Allow it only when the viewer is a
+    // member of the conversation that contains it, an eligible moment viewer,
+    // or is allowed by the linked profile's visibility settings.
+    const [sharedMessage, moment, profile] = await Promise.all([
+      this.prisma.message.findFirst({
+        where: {
+          mediaStorageKey: `db:${mediaId}`,
+          deletedAt: null,
+          conversation: { members: { some: { userId: viewerId } } },
+        },
+        select: { id: true },
+      }),
+      this.prisma.moment.findFirst({
+        where: { mediaId, expiresAt: { gt: new Date() } },
+        select: { userId: true },
+      }),
+      this.prisma.profile.findFirst({
+        where: { profileImageKey: `db:${mediaId}` },
+        select: { userId: true, privacySettings: true },
+      }),
+    ]);
+    if (sharedMessage) return this.fetchStoredMedia(mediaId);
+
+    if (moment && moment.userId !== viewerId) {
+      const [friendship, block] = await Promise.all([
+        this.prisma.friendship.findFirst({
+          where: {
+            status: 'ACCEPTED',
+            OR: [
+              { requesterId: viewerId, receiverId: moment.userId },
+              { requesterId: moment.userId, receiverId: viewerId },
+            ],
+          },
+          select: { id: true },
+        }),
+        this.prisma.block.findFirst({
+          where: {
+            OR: [
+              { blockerId: viewerId, blockedUserId: moment.userId },
+              { blockerId: moment.userId, blockedUserId: viewerId },
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (friendship && !block) return this.fetchStoredMedia(mediaId);
     }
+
+    if (profile && profile.userId !== viewerId) {
+      const [friendship, block] = await Promise.all([
+        this.prisma.friendship.findFirst({
+          where: {
+            status: 'ACCEPTED',
+            OR: [
+              { requesterId: viewerId, receiverId: profile.userId },
+              { requesterId: profile.userId, receiverId: viewerId },
+            ],
+          },
+          select: { id: true },
+        }),
+        this.prisma.block.findFirst({
+          where: {
+            OR: [
+              { blockerId: viewerId, blockedUserId: profile.userId },
+              { blockerId: profile.userId, blockedUserId: viewerId },
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
+      const settings =
+        profile.privacySettings && typeof profile.privacySettings === 'object'
+          ? (profile.privacySettings as Record<string, unknown>)
+          : {};
+      const isFriend = Boolean(friendship);
+      const requestedVisibility =
+        typeof settings.profileVisibility === 'string'
+          ? settings.profileVisibility.toLowerCase()
+          : 'public';
+      const profileVisibility = ['public', 'friends', 'private'].includes(requestedVisibility)
+        ? requestedVisibility
+        : 'private';
+      const requestedImageVisibility =
+        typeof settings.profileImageVisibility === 'string'
+          ? settings.profileImageVisibility.toLowerCase()
+          : profileVisibility;
+      const imageVisibility = ['public', 'friends', 'private'].includes(requestedImageVisibility)
+        ? requestedImageVisibility
+        : 'private';
+      const strangersAllowed = settings.allowStrangers !== false;
+      const profileVisible =
+        profileVisibility === 'public' || (profileVisibility === 'friends' && isFriend);
+      const imageVisible =
+        (imageVisibility === 'public' && strangersAllowed) ||
+        (imageVisibility === 'friends' && isFriend);
+      if (!block && profileVisible && imageVisible) return this.fetchStoredMedia(mediaId);
+    }
+
+    throw new ForbiddenException('You are not allowed to access this media');
+  }
+
+  private async fetchStoredMedia(mediaId: string) {
+    const row = await this.prisma.media.findUnique({ where: { id: mediaId } });
+    if (!row) throw new NotFoundException('Media not found');
     return row;
   }
 }

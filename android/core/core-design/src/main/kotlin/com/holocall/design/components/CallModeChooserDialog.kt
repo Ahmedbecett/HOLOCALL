@@ -29,7 +29,7 @@ fun CallModeChooserDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton(
-                    onClick = { onSelect("STANDARD") },
+                    onClick = { onSelect("VIDEO") },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {

@@ -41,7 +41,7 @@ interface HolocallApiClient {
     suspend fun deleteAccount(): Response<Unit>
 
     @GET("users/{id}")
-    suspend fun getUserById(@Path("id") id: String): Response<UserResponse>
+    suspend fun getUserById(@Path("id") id: String): Response<PublicUserResponse>
 
     @GET("users/search")
     suspend fun searchUsers(@Query("q") query: String): Response<List<UserSearchResult>>

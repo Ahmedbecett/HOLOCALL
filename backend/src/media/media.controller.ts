@@ -42,14 +42,16 @@ export class MediaController {
   @Get(':id')
   @ApiOperation({ summary: 'Stream stored media bytes (JWT required)' })
   async stream(
+    @CurrentUser('id') viewerId: string,
     @Param('id') mediaId: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    const row = await this.media.fetch(mediaId);
+    const row = await this.media.fetch(mediaId, viewerId);
     res.set({
       'Content-Type': row.mime,
       'Content-Length': String(row.size),
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': 'private, no-store',
+      Vary: 'Authorization',
       'Accept-Ranges': 'none',
     });
     return new StreamableFile(Buffer.from(row.data), {

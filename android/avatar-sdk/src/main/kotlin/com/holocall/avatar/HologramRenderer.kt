@@ -51,9 +51,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     @Volatile private var speakingLevel = 0f
 
-    /** Live mouth amplitude 0..1 (audio-driven lip-sync, Phase B1). */
+    /** Live audio level 0..1 for simple jaw motion (not phoneme-level lip sync). */
     fun setSpeakingLevel(level: Float) {
-        speakingLevel = level.coerceIn(0f, 1f)
+        speakingLevel = if (level.isFinite()) level.coerceIn(0f, 1f) else 0f
     }
 
     /**
@@ -61,9 +61,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
      * degrees and smile intensity 0..1. Smoothed on the GL thread.
      */
     fun setPresence(yaw: Float, roll: Float, smile: Float) {
-        targetHeadYaw = yaw.coerceIn(-35f, 35f)
-        targetHeadRoll = roll.coerceIn(-35f, 35f)
-        smileLevel = smile.coerceIn(0f, 1f)
+        targetHeadYaw = if (yaw.isFinite()) yaw.coerceIn(-35f, 35f) else 0f
+        targetHeadRoll = if (roll.isFinite()) roll.coerceIn(-35f, 35f) else 0f
+        smileLevel = if (smile.isFinite()) smile.coerceIn(0f, 1f) else 0f
     }
 
     /** Background palette index (cycled by the Background call button). */
@@ -178,6 +178,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private var particleSeedBuffer: FloatBuffer? = null
     private var particleSizeBuffer: FloatBuffer? = null
     private var modelBuffer: FloatBuffer? = null
+    private var activeModel: GlbParser.Model? = null
+    private var modelVertexData = FloatArray(0)
     private var modelVertexCount = 0
 
     private val projection = FloatArray(16)
@@ -499,12 +501,35 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private fun drawModel() {
         val buf = modelBuffer ?: return
+        val animatedModel = activeModel?.takeIf { it.rig != null }
+        if (animatedModel != null && modelVertexData.isNotEmpty()) {
+            GlbParser.writePoseInterleaved(
+                animatedModel,
+                timeSeconds,
+                speakingLevel,
+                headYaw,
+                headRoll,
+                modelVertexData,
+            )
+            buf.clear()
+            buf.put(modelVertexData)
+            buf.position(0)
+        }
         GLES20.glUseProgram(hologramProgram)
 
-        // model = rotY(yaw) * rotZ(headRoll) * rotY(headYaw) * fix
+        // Rigged meshes receive facial presence on their head joint in the CPU
+        // pose. Keep the whole-body fallback response only for unrigged GLBs.
+        val isRigged = activeModel?.rig != null
         Matrix.setIdentityM(modelRotate, 0)
-        Matrix.rotateM(modelRotate, 0, Math.toDegrees(yaw.toDouble()).toFloat() + headYaw, 0f, 1f, 0f)
-        if (kotlin.math.abs(headRoll) > 0.2f) {
+        Matrix.rotateM(
+            modelRotate,
+            0,
+            Math.toDegrees(yaw.toDouble()).toFloat() + if (isRigged) 0f else headYaw,
+            0f,
+            1f,
+            0f,
+        )
+        if (!isRigged && kotlin.math.abs(headRoll) > 0.2f) {
             Matrix.rotateM(modelRotate, 0, headRoll, 0f, 0f, 1f)
         }
         Matrix.multiplyMM(model, 0, modelRotate, 0, modelFix, 0)
@@ -517,12 +542,16 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
         val posLoc = attribute(hologramProgram, "aPos")
         val norLoc = attribute(hologramProgram, "aNormal")
+        val colorLoc = attribute(hologramProgram, "aColor")
         buf.position(0)
-        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 24, buf)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 40, buf)
         GLES20.glEnableVertexAttribArray(posLoc)
         buf.position(3)
-        GLES20.glVertexAttribPointer(norLoc, 3, GLES20.GL_FLOAT, false, 24, buf)
+        GLES20.glVertexAttribPointer(norLoc, 3, GLES20.GL_FLOAT, false, 40, buf)
         GLES20.glEnableVertexAttribArray(norLoc)
+        buf.position(6)
+        GLES20.glVertexAttribPointer(colorLoc, 4, GLES20.GL_FLOAT, false, 40, buf)
+        GLES20.glEnableVertexAttribArray(colorLoc)
 
         GLES20.glUniformMatrix4fv(uniform(hologramProgram, "uMVP"), 1, false, mvp, 0)
         GLES20.glUniformMatrix4fv(uniform(hologramProgram, "uMV"), 1, false, modelView, 0)
@@ -546,27 +575,17 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     /** Upload the parsed/fallback mesh (GL thread only) and precompute the fit matrix. */
     private fun applyModel(parsed: GlbParser.Model) {
-        var total = 0
-        for (p in parsed.primitives) total += p.positions.size / 3
-        val interleaved = FloatArray(total * 6)
-        var k = 0
-        for (p in parsed.primitives) {
-            val n = p.positions.size / 3
-            for (v in 0 until n) {
-                interleaved[k++] = p.positions[v * 3]
-                interleaved[k++] = p.positions[v * 3 + 1]
-                interleaved[k++] = p.positions[v * 3 + 2]
-                interleaved[k++] = p.normals[v * 3]
-                interleaved[k++] = p.normals[v * 3 + 1]
-                interleaved[k++] = p.normals[v * 3 + 2]
-            }
-        }
-        modelBuffer = floatBufferOf(interleaved)
+        val total = parsed.primitives.sumOf { it.positions.size / 3 }
+        if (total <= 0) return
+        activeModel = parsed
         modelVertexCount = total
+        modelVertexData = FloatArray(total * 10)
+        GlbParser.writePoseInterleaved(parsed, timeSeconds, 0f, 0f, 0f, modelVertexData)
+        modelBuffer = floatBufferOf(modelVertexData)
 
         val height = parsed.height
         modelScale = if (height > 1e-4f) TARGET_HEIGHT / height else 1f
-        // fix = translate(-cx, -minY, -cz) * scale(s): feet at y=0, centered on origin.
+        // fix = scale * translate: p' = s * (p - pivot) -> feet at y=0.
         val translate = FloatArray(16)
         Matrix.setIdentityM(translate, 0)
         translate[12] = -parsed.centerX
@@ -575,7 +594,6 @@ class HologramRenderer : GLSurfaceView.Renderer {
         val scale = FloatArray(16)
         Matrix.setIdentityM(scale, 0)
         scale[0] = modelScale; scale[5] = modelScale; scale[10] = modelScale
-        // fix = scale * translate: p' = s * (p - pivot) → feet at y=0, centered.
         Matrix.multiplyMM(modelFix, 0, scale, 0, translate, 0)
     }
 
@@ -827,6 +845,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private val HOLOGRAM_VERTEX = """
         attribute vec3 aPos;
         attribute vec3 aNormal;
+        attribute vec4 aColor;
         uniform mat4 uMVP;
         uniform mat4 uMV;
         uniform mat3 uNormalMat;
@@ -835,10 +854,12 @@ class HologramRenderer : GLSurfaceView.Renderer {
         varying vec3 vNormal;
         varying vec3 vViewPos;
         varying float vH;
+        varying vec4 vColor;
         void main() {
             vec4 viewPos = uMV * vec4(aPos, 1.0);
             vViewPos = viewPos.xyz;
             vNormal = uNormalMat * aNormal;
+            vColor = aColor;
             vH = clamp((aPos.y - uMinY) * uInvHeight, 0.0, 1.0);
             gl_Position = uMVP * vec4(aPos, 1.0);
         }
@@ -849,6 +870,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         varying vec3 vNormal;
         varying vec3 vViewPos;
         varying float vH;
+        varying vec4 vColor;
         uniform vec3 uColorLow;
         uniform vec3 uColorHigh;
         uniform vec3 uRimColor;
@@ -862,6 +884,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
             vec3 v = normalize(-vViewPos);
             float fres = pow(1.0 - abs(dot(n, v)), 1.8);
             vec3 base = mix(uColorLow, uColorHigh, vH);
+            base = mix(base, vColor.rgb, 0.62);
             float scan = 0.70 + 0.30 * sin(vH * uScanDensity - uTime * (2.6 + uSpeaking * 3.5));
             float bands = 0.90 + 0.10 * sin(vH * 42.0 + uTime * 1.1);
             float flicker = 0.93 + 0.05 * sin(uTime * 41.0) + 0.02 * sin(uTime * 7.7);

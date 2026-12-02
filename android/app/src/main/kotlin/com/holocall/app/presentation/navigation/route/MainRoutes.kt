@@ -22,6 +22,9 @@ sealed class MainRoutes(val route: String) {
         }
     }
     data object Profile : MainRoutes("profile")
+    data object PublicProfile : MainRoutes("public_profile/{userId}") {
+        fun create(userId: String): String = "public_profile/${android.net.Uri.encode(userId)}"
+    }
     data object Settings : MainRoutes("settings")
     data object Devices : MainRoutes("devices")
     data object Blocked : MainRoutes("blocked")

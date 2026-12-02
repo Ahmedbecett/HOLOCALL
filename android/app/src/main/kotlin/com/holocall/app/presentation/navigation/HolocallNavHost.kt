@@ -3,6 +3,8 @@ package com.holocall.app.presentation.navigation
 import androidx.compose.runtime.Composable
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -28,6 +30,8 @@ import com.holocall.profile.presentation.AvatarCustomizationScreen
 import com.holocall.profile.presentation.AvatarPreviewScreen
 import com.holocall.profile.presentation.ProfileScreen
 import com.holocall.profile.presentation.ProfileViewModel
+import com.holocall.profile.presentation.PublicProfileScreen
+import com.holocall.profile.presentation.PublicProfileViewModel
 import com.holocall.settings.presentation.SettingsScreen
 import com.holocall.settings.presentation.SettingsViewModel
 import kotlinx.coroutines.launch
@@ -167,6 +171,9 @@ fun navigateToTab(
                 onOpenMoments = {
                     navController.navigate(MainRoutes.Moments.route)
                 },
+                onOpenPublicProfile = { userId ->
+                    navController.navigate(MainRoutes.PublicProfile.create(userId))
+                },
                 onOpenConversation = { conversationId, peerId, peerName ->
                     navController.navigate(MainRoutes.Chat.create(conversationId, peerId, peerName))
                 },
@@ -214,7 +221,7 @@ fun navigateToTab(
                     navController.navigate(MainRoutes.FriendRequests.route)
                 },
                 onContactClick = { contactId ->
-                    // TODO: Show contact details
+                    navController.navigate(MainRoutes.PublicProfile.create(contactId))
                 },
             )
         }
@@ -300,6 +307,41 @@ fun navigateToTab(
                         )
                     }
                 },
+                onOpenPeerProfile = { targetPeerId ->
+                    navController.navigate(MainRoutes.PublicProfile.create(targetPeerId))
+                },
+                viewModel = hiltViewModel(),
+            )
+        }
+
+        composable(
+            route = MainRoutes.PublicProfile.route,
+            arguments = listOf(navArgument("userId") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val userId = backStackEntry.arguments?.getString("userId").orEmpty()
+            val profileActionsViewModel: HomeViewModel = hiltViewModel()
+            PublicProfileScreen(
+                userId = userId,
+                onBack = { navController.popBackStack() },
+                onMessage = { targetId, name ->
+                    profileActionsViewModel.startConversationWith(targetId) { conversationId ->
+                        navController.navigate(MainRoutes.Chat.create(conversationId, targetId, name))
+                    }
+                },
+                onStartCall = { targetId, name, callMode ->
+                    profileActionsViewModel.startCall(targetId, callMode) { call ->
+                        navController.context.startActivity(
+                            CallActivity.createIntent(
+                                context = navController.context,
+                                callId = call.callId,
+                                contactId = targetId,
+                                contactName = name,
+                                callType = callMode,
+                                isCaller = true,
+                            ),
+                        )
+                    }
+                },
                 viewModel = hiltViewModel(),
             )
         }
@@ -345,9 +387,12 @@ fun navigateToTab(
                     }
                 },
                 onDeleteAccount = {
-                    // TODO: confirm dialog + users/me DELETE, then navigate to Welcome
-                    navController.navigate(AuthRoutes.Welcome.route) {
-                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    // The Settings screen reaches this callback only after the DELETE succeeds.
+                    sessionScope.launch {
+                        sessionViewModel.logout()
+                        navController.navigate(AuthRoutes.Welcome.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
                 onOpenDevices = { navController.navigate(MainRoutes.Devices.route) },

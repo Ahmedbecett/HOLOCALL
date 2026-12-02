@@ -19,11 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.holocall.design.theme.HolocallColors
 import com.holocall.network.BuildConfig
+import com.holocall.profile.R
 
 /**
  * Profile Screen - Shows user's profile, avatar, and actions.
@@ -115,6 +117,8 @@ fun ProfileScreen(
                                 model = coil.request.ImageRequest.Builder(context)
                                     .data(mediaUrl)
                                     .addHeader("Authorization", authHeader)
+                                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                    .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                                     .build(),
                                 contentDescription = "Profile photo",
                                 contentScale = ContentScale.Crop,
@@ -131,14 +135,12 @@ fun ProfileScreen(
                                 shape = CircleShape,
                                 color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Person,
-                                        contentDescription = "Avatar",
-                                        modifier = Modifier.size(50.dp),
-                                        tint = HolocallColors.PrimaryBlue,
-                                    )
-                                }
+                                androidx.compose.foundation.Image(
+                                    painter = painterResource(R.drawable.holo_presence_art),
+                                    contentDescription = "Holographic presence avatar",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                )
                             }
                         }
                         // Small camera badge

@@ -126,19 +126,44 @@ export class MessagesService {
       if (uniqueIds.length === 0) {
         throw new BadRequestException('Group needs at least one other member');
       }
-      for (const friendId of uniqueIds) {
-        const friendship = await this.prisma.friendship.findFirst({
+      const [friendships, activeMembers, blocks] = await Promise.all([
+        this.prisma.friendship.findMany({
           where: {
             status: 'ACCEPTED',
             OR: [
-              { requesterId: userId, receiverId: friendId },
-              { requesterId: friendId, receiverId: userId },
+              { requesterId: userId, receiverId: { in: uniqueIds } },
+              { receiverId: userId, requesterId: { in: uniqueIds } },
             ],
           },
-        });
-        if (!friendship) {
-          throw new BadRequestException('Group members must be accepted friends');
-        }
+          select: { requesterId: true, receiverId: true },
+        }),
+        this.prisma.user.findMany({
+          where: { id: { in: uniqueIds }, accountStatus: 'ACTIVE' },
+          select: { id: true },
+        }),
+        this.prisma.block.findMany({
+          where: {
+            OR: [
+              { blockerId: userId, blockedUserId: { in: uniqueIds } },
+              { blockedUserId: userId, blockerId: { in: uniqueIds } },
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
+      const acceptedIds = new Set(
+        friendships.map((friendship) =>
+          friendship.requesterId === userId ? friendship.receiverId : friendship.requesterId,
+        ),
+      );
+      if (activeMembers.length !== uniqueIds.length) {
+        throw new NotFoundException('One or more group members are not active');
+      }
+      if (uniqueIds.some((id) => !acceptedIds.has(id))) {
+        throw new BadRequestException('Group members must be accepted friends');
+      }
+      if (blocks.length > 0) {
+        throw new ForbiddenException('A blocked user cannot be added to this group');
       }
       const group = await this.prisma.conversation.create({
         data: {
@@ -169,30 +194,19 @@ export class MessagesService {
     if (!dto.otherUserId) {
       throw new BadRequestException('otherUserId (direct) or groupMemberIds (group) is required');
     }
-    const otherUserId: string = dto.otherUserId;
+    const otherUserId = dto.otherUserId;
+    if (otherUserId === userId)
+      throw new BadRequestException('Cannot create a conversation with yourself');
 
-    // Check if conversation already exists between these users
-    const existing = await this.prisma.conversation.findFirst({
-      where: {
-        conversationType: 'DIRECT',
-        members: {
-          every: {
-            userId: { in: [userId, otherUserId] },
-          },
-        },
-        AND: {
-          members: {
-            some: { userId },
-          },
-        },
-      },
+    const otherUser = await this.prisma.user.findUnique({
+      where: { id: otherUserId },
+      select: { id: true, accountStatus: true, profile: { select: { privacySettings: true } } },
     });
-
-    if (existing) {
-      return existing;
+    if (!otherUser || otherUser.accountStatus !== 'ACTIVE') {
+      throw new NotFoundException('User not found');
     }
 
-    // Check block status
+    // A block revokes access even to an old direct conversation.
     const block = await this.prisma.block.findFirst({
       where: {
         OR: [
@@ -200,22 +214,56 @@ export class MessagesService {
           { blockerId: userId, blockedUserId: otherUserId },
         ],
       },
+      select: { id: true },
     });
+    if (block) throw new ForbiddenException('Cannot create conversation with this user');
 
-    if (block) {
-      throw new BadRequestException('Cannot create conversation with this user');
-    }
-
-    const conversation = await this.prisma.conversation.create({
-      data: {
+    const existing = await this.prisma.conversation.findFirst({
+      where: {
         conversationType: 'DIRECT',
-        members: {
-          create: [{ userId }, { userId: otherUserId }],
-        },
+        AND: [
+          { members: { some: { userId } } },
+          { members: { some: { userId: otherUserId } } },
+          { members: { every: { userId: { in: [userId, otherUserId] } } } },
+        ],
       },
     });
+    if (existing) return existing;
 
-    return conversation;
+    const friendship = await this.prisma.friendship.findFirst({
+      where: {
+        status: 'ACCEPTED',
+        OR: [
+          { requesterId: userId, receiverId: otherUserId },
+          { requesterId: otherUserId, receiverId: userId },
+        ],
+      },
+      select: { id: true },
+    });
+    const privacy = otherUser.profile?.privacySettings;
+    const settings =
+      privacy && typeof privacy === 'object' && !Array.isArray(privacy)
+        ? (privacy as Record<string, unknown>)
+        : {};
+    const profileVisibility =
+      typeof settings.profileVisibility === 'string'
+        ? settings.profileVisibility.trim().toLowerCase()
+        : 'public';
+    if (
+      !friendship &&
+      (settings.allowStrangers === false ||
+        profileVisibility === 'friends' ||
+        profileVisibility === 'private')
+    ) {
+      throw new ForbiddenException('This user only accepts messages from friends');
+    }
+
+    return this.prisma.conversation.create({
+      data: {
+        conversationType: 'DIRECT',
+        members: { create: [{ userId }, { userId: otherUserId }] },
+      },
+    });
   }
 
   async getMessages(userId: string, conversationId: string, page: number = 1, limit: number = 50) {
@@ -323,6 +371,27 @@ export class MessagesService {
 
     if (!membership) {
       throw new ForbiddenException('Not a member of this conversation');
+    }
+
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { conversationType: true, members: { select: { userId: true } } },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (conversation.conversationType === 'DIRECT') {
+      const peerId = conversation.members.find((member) => member.userId !== userId)?.userId;
+      if (peerId) {
+        const block = await this.prisma.block.findFirst({
+          where: {
+            OR: [
+              { blockerId: userId, blockedUserId: peerId },
+              { blockerId: peerId, blockedUserId: userId },
+            ],
+          },
+          select: { id: true },
+        });
+        if (block) throw new ForbiddenException('Cannot send messages to this user');
+      }
     }
 
     // Build message payload (encrypted in production)

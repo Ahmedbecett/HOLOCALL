@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.holocall.design.theme.HolocallColors
+import com.holocall.network.BuildConfig
 
 /**
  * HOLO MOMENTS — 24h stories from the user and accepted friends, all real
@@ -169,10 +170,15 @@ private fun MomentCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val photoUrl = moment.user?.profile?.profileImageKey
                     ?.takeIf { it.startsWith("db:") }
-                    ?.let { "https://holocall-backend.vercel.app/api/v1/media/${it.removePrefix("db:")}" }
+                    ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
                 if (photoUrl != null) {
                     coil.compose.AsyncImage(
-                        model = photoUrl,
+                        model = coil.request.ImageRequest.Builder(LocalContext.current)
+                            .data(photoUrl)
+                            .addHeader("Authorization", authHeader)
+                            .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                            .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                            .build(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(40.dp).clip(CircleShape),
@@ -213,14 +219,14 @@ private fun MomentCard(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            val mediaUrl = moment.mediaId?.let {
-                "https://holocall-backend.vercel.app/api/v1/media/$it"
-            }
+            val mediaUrl = moment.mediaId?.let { "${BuildConfig.API_BASE_URL}media/$it" }
             if (moment.kind == "IMAGE" && mediaUrl != null) {
                 coil.compose.AsyncImage(
                     model = coil.request.ImageRequest.Builder(LocalContext.current)
                         .data(mediaUrl)
                         .addHeader("Authorization", authHeader)
+                        .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                        .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                         .build(),
                     contentDescription = "Moment photo",
                     contentScale = ContentScale.Crop,

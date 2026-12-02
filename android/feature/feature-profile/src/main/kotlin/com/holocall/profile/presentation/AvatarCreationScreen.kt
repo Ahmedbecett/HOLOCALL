@@ -4,6 +4,7 @@ package com.holocall.profile.presentation
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.holocall.design.theme.HolocallColors
 import com.holocall.design.theme.HolocallPrimaryButton
+import java.io.File
 
 /**
  * Avatar Creation Screen - Create your digital human.
@@ -46,9 +48,12 @@ fun AvatarCreationScreen(
         mutableStateOf(List(AvatarCreationViewModel.PHOTO_SLOT_COUNT) { AvatarPhotoSlotState() })
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     var currentStep by remember { mutableIntStateOf(0) }
     var agreedToConsent by remember { mutableStateOf(false) }
     var selectedPhotoSlot by remember { mutableIntStateOf(0) }
+    var showPhotoSourceDialog by remember { mutableStateOf(false) }
+    var pendingCapture by remember { mutableStateOf<Triple<Int, android.net.Uri, File>?>(null) }
     var startError by remember { mutableStateOf<String?>(null) }
     val uploadedPhotoKeys = photoSlots.mapNotNull { it.fileKey }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -57,6 +62,63 @@ fun AvatarCreationScreen(
             agreedToConsent = false
             viewModel?.uploadPhoto(selectedPhotoSlot, uri)
         }
+    }
+    val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val target = pendingCapture
+        pendingCapture = null
+        if (target != null) {
+            val (slot, uri, file) = target
+            if (captured && viewModel != null) {
+                startError = null
+                agreedToConsent = false
+                viewModel.uploadPhoto(slot, uri, temporaryCaptureFile = file)
+            } else {
+                file.delete()
+                if (captured) startError = "Photo capture is unavailable right now"
+            }
+        }
+    }
+    val takePhoto: (Int) -> Unit = { slot ->
+        var captureFile: File? = null
+        runCatching {
+            val directory = File(context.cacheDir, "avatar-capture").apply { mkdirs() }
+            val file = File.createTempFile("avatar_${slot}_", ".jpg", directory)
+            captureFile = file
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+            pendingCapture = Triple(slot, uri, file)
+            cameraCapture.launch(uri)
+        }.onFailure { error ->
+            pendingCapture = null
+            captureFile?.delete()
+            startError = error.message?.takeIf { it.isNotBlank() } ?: "Could not open the camera"
+        }
+    }
+
+    if (showPhotoSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showPhotoSourceDialog = false },
+            title = { Text("Add a photo") },
+            text = { Text("Choose an existing photo or take a new one with your camera.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPhotoSourceDialog = false
+                    photoPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
+                }) { Text("Choose photo") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showPhotoSourceDialog = false
+                        takePhoto(selectedPhotoSlot)
+                    }) { Text("Take photo") }
+                    TextButton(onClick = { showPhotoSourceDialog = false }) { Text("Cancel") }
+                }
+            },
+        )
     }
 
     // Navigate to customization as soon as the GLB export finishes.
@@ -110,7 +172,7 @@ fun AvatarCreationScreen(
                     slots = photoSlots,
                     onChoosePhoto = { slot ->
                         selectedPhotoSlot = slot
-                        photoPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
+                        showPhotoSourceDialog = true
                     },
                 )
                 2 -> ConsentStep(

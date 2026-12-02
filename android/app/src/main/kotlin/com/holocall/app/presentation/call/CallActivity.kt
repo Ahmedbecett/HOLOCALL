@@ -1,18 +1,29 @@
-@file:OptIn(com.google.accompanist.permissions.ExperimentalPermissionsApi::class)
-
 package com.holocall.app.presentation.call
 
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,10 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
 import com.google.ar.core.ArCoreApk
 import com.holocall.app.ar.ArHologramView
 import com.holocall.app.BuildConfig
@@ -40,10 +52,14 @@ import com.holocall.calls.presentation.ActiveCallScreen
 import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
 import com.holocall.design.theme.HolocallTheme
+import com.holocall.messages.presentation.ChatScreen
+import com.holocall.messages.presentation.ChatViewModel
 import com.holocall.network.data.local.CallPreferences
 import com.holocall.network.data.local.TokenManager
+import com.holocall.network.data.model.CreateConversationRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -109,13 +125,22 @@ class CallActivity : ComponentActivity() {
     @Inject lateinit var webrtcManager: WebRtcManager
     @Inject lateinit var tokenManager: TokenManager
     @Inject lateinit var apiClient: HolocallApiClient
+    private val callChatViewModel: ChatViewModel by viewModels()
+
+    private val inCallChatVisibleState = mutableStateOf(false)
+    private val inCallChatLoadingState = mutableStateOf(false)
+    private val inCallChatConversationIdState = mutableStateOf<String?>(null)
+    private val inCallChatErrorState = mutableStateOf<String?>(null)
 
     private var signalingClient: SignalingClient? = null
     private var isMicOn = true
     private var isSpeakerOn = true
     private var isCameraOn = true
     private var offerSent = false
-    private var callEstablished = false
+    private val peerConnectionState = mutableStateOf(PeerConnection.PeerConnectionState.NEW)
+    private val localCameraAvailable = mutableStateOf(false)
+    private var callSetupStarted = false
+    private var callEndRequested = false
 
     private val callId: String? get() = intent.getStringExtra(EXTRA_CALL_ID)
     private val isCaller: Boolean get() = intent.getBooleanExtra(EXTRA_IS_CALLER, false)
@@ -189,26 +214,54 @@ class CallActivity : ComponentActivity() {
             android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
         )
 
-        // Start call service (foreground notification + process priority)
-        startCallService()
+        val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
 
         setContent {
             HolocallTheme {
-                // Permissions are requested from composition (Composable API).
-                val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
-                val microphonePermissionState = rememberPermissionState(Manifest.permission.RECORD_AUDIO)
+                BackHandler(enabled = !callEndedSignal.value) { handleEndCall() }
 
-                LaunchedEffect(Unit) {
-                    if (!cameraPermissionState.status.isGranted) {
-                        cameraPermissionState.launchPermissionRequest()
+                // Microphone is required for every call; camera access is only
+                // requested for video-capable modes.
+                val mediaPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) {
+                    val microphoneGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                    val cameraRequired = callType != "AUDIO"
+                    val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    when {
+                        !microphoneGranted -> endCallBeforeMediaSetup("Microphone permission is required to join a call.")
+                        cameraRequired && !cameraGranted -> endCallBeforeMediaSetup(
+                            "Camera permission is required for a video or 3D call. Choose Voice Call to join without a camera.",
+                        )
+                        else -> startCallSetupOnce()
                     }
-                    if (!microphonePermissionState.status.isGranted) {
-                        microphonePermissionState.launchPermissionRequest()
+                }
+
+                LaunchedEffect(callType) {
+                    val requiredPermissions = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        if (callType != "AUDIO") add(Manifest.permission.CAMERA)
+                    }
+                    val missingPermissions = requiredPermissions.filter { permission ->
+                        checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (missingPermissions.isEmpty()) {
+                        startCallSetupOnce()
+                    } else {
+                        mediaPermissionLauncher.launch(missingPermissions.toTypedArray())
                     }
                 }
 
                 LaunchedEffect(callEndedSignal.value) {
-                    if (callEndedSignal.value) finish()
+                    if (callEndedSignal.value) {
+                        if (!callEndRequested) {
+                            callEndRequested = true
+                            callId?.takeIf { it.isNotBlank() }?.let(::requestServerCallEnd)
+                        }
+                        finish()
+                    }
                 }
 
                 Surface(
@@ -240,67 +293,127 @@ class CallActivity : ComponentActivity() {
 
                     // Standard Video mode: attach the LOCAL camera track for
                     // the self-view PIP (tracks exist after setupCall).
-                    LaunchedEffect(callEstablished) {
-                        if (callData.localVideoTrack == null) {
+                    LaunchedEffect(peerConnectionState.value) {
+                        if (peerConnectionState.value == PeerConnection.PeerConnectionState.CONNECTED &&
+                            callData.localVideoTrack == null
+                        ) {
                             webrtcManager.localVideoTrack()?.let {
                                 callData = callData.copy(localVideoTrack = it)
                             }
                         }
                     }
 
-                    ActiveCallScreen(
-                        callData = callData,
-                        peerSpeakingLevel = peerSpeakingLevel.value,
-                        remoteVideoTrack = remoteVideoTrackState.value,
-                        eglContext = webrtcManager.eglContext(),
-                        presenceYaw = peerPresenceYaw.value,
-                        presenceRoll = peerPresenceRoll.value,
-                        presenceSmile = peerPresenceSmile.value,
-                        livePerson = livePersonState.value,
-                        livePersonAspect = livePersonAspectState.value,
-                        peerDeviceDescribe = DeviceInfoCollector.describe(peerDeviceState.value),
-                        peerBattery = DeviceInfoCollector.batteryPercent(peerDeviceState.value),
-                        peerCharging = DeviceInfoCollector.isCharging(peerDeviceState.value),
-                        netRttMs = netRttState.value,
-                        netRelay = netRelayState.value,
-                        arStatus = arStatusState.value,
-                        arStage = if (callData.callType == "AR" && arSupported) { {
-                            AndroidView(
-                                factory = { ctx ->
-                                    ArHologramView(ctx, onReady = { ok ->
-                                        if (!ok) {
-                                            arSupported = false
-                                            runOnUiThread {
-                                                Toast.makeText(
-                                                    this@CallActivity,
-                                                    "AR unavailable on this device — 3D hologram stage",
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        ActiveCallScreen(
+                            callData = callData,
+                            connectionStatus = peerConnectionState.value.name,
+                            hasLocalCamera = localCameraAvailable.value,
+                            peerSpeakingLevel = peerSpeakingLevel.value,
+                            remoteVideoTrack = remoteVideoTrackState.value,
+                            eglContext = webrtcManager.eglContext(),
+                            presenceYaw = peerPresenceYaw.value,
+                            presenceRoll = peerPresenceRoll.value,
+                            presenceSmile = peerPresenceSmile.value,
+                            livePerson = livePersonState.value,
+                            livePersonAspect = livePersonAspectState.value,
+                            peerDeviceDescribe = DeviceInfoCollector.describe(peerDeviceState.value),
+                            peerBattery = DeviceInfoCollector.batteryPercent(peerDeviceState.value),
+                            peerCharging = DeviceInfoCollector.isCharging(peerDeviceState.value),
+                            netRttMs = netRttState.value,
+                            netRelay = netRelayState.value,
+                            arStatus = arStatusState.value,
+                            arStage = if (callData.callType == "AR" && arSupported) { {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        ArHologramView(ctx, onReady = { ok ->
+                                            if (!ok) {
+                                                arSupported = false
+                                                runOnUiThread {
+                                                    Toast.makeText(
+                                                        this@CallActivity,
+                                                        "AR unavailable on this device — 3D hologram stage",
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                            }
+                                        }).apply {
+                                            onStatus = { st -> runOnUiThread { arStatusState.value = st } }
+                                            setModelUrl(callData.remoteAvatarUrl)
+                                            setSpeakingLevel(peerSpeakingLevel.value)
+                                            setPresence(peerPresenceYaw.value, peerPresenceRoll.value)
+                                        }
+                                    },
+                                    update = { view ->
+                                        view.setModelUrl(callData.remoteAvatarUrl)
+                                        view.setSpeakingLevel(peerSpeakingLevel.value)
+                                        view.setPresence(peerPresenceYaw.value, peerPresenceRoll.value)
+                                    },
+                                )
+                            } } else null,
+                            onToggleMic = { handleToggleMic() },
+                            onToggleSpeaker = { handleToggleSpeaker() },
+                            onToggleCamera = { handleToggleCamera() },
+                            onSwitchCamera = { handleSwitchCamera() },
+                            onEndCall = { handleEndCall() },
+                            onChangeAngle = { /* handled inside the hologram stage */ },
+                            onChangeBackground = { /* handled inside the hologram stage */ },
+                            onOpenChat = { openInCallChat() },
+                        )
+
+                        if (inCallChatVisibleState.value) {
+                            Dialog(
+                                onDismissRequest = { closeInCallChat() },
+                                properties = DialogProperties(usePlatformDefaultWidth = false),
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(0.88f)
+                                        .padding(horizontal = 10.dp, vertical = 18.dp),
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = MaterialTheme.colorScheme.background,
+                                ) {
+                                    val conversationId = inCallChatConversationIdState.value
+                                    when {
+                                        !conversationId.isNullOrBlank() -> ChatScreen(
+                                            conversationId = conversationId,
+                                            peerId = intent.getStringExtra(EXTRA_CONTACT_ID).orEmpty(),
+                                            peerName = intent.getStringExtra(EXTRA_CONTACT_NAME).orEmpty(),
+                                            onBack = { closeInCallChat() },
+                                            viewModel = callChatViewModel,
+                                            inCall = true,
+                                        )
+                                        inCallChatLoadingState.value -> androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = androidx.compose.ui.Alignment.Center,
+                                        ) {
+                                            androidx.compose.foundation.layout.Column(
+                                                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                                            ) {
+                                                androidx.compose.material3.CircularProgressIndicator()
+                                                Text("Opening chat…", modifier = Modifier.padding(top = 12.dp))
                                             }
                                         }
-                                    }).apply {
-                                        onStatus = { st -> arStatusState.value = st }
-                                        setLivePerson(livePersonState.value)
+                                        else -> androidx.compose.foundation.layout.Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(24.dp),
+                                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                                        ) {
+                                            Text(inCallChatErrorState.value ?: "Could not open this conversation")
+                                            TextButton(onClick = { openInCallChat() }) { Text("Try again") }
+                                            TextButton(onClick = { closeInCallChat() }) { Text("Close") }
+                                        }
                                     }
-                                },
-                                update = { view -> view.setLivePerson(livePersonState.value) },
-                            )
-                        } } else null,
-                        onToggleMic = { handleToggleMic() },
-                        onToggleSpeaker = { handleToggleSpeaker() },
-                        onToggleCamera = { handleToggleCamera() },
-                        onSwitchCamera = { /* TODO: Switch front/back camera */ },
-                        onEndCall = { handleEndCall() },
-                        onChangeAngle = { /* handled inside the hologram stage */ },
-                        onChangeBackground = { /* handled inside the hologram stage */ },
-                        onOpenChat = { /* TODO: Open chat overlay */ },
-                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Bring up WebRTC + signaling after the composition is set.
-        lifecycleScope.launch { setupCall() }
     }
 
     // ============================================================
@@ -346,7 +459,42 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    private fun startCallSetupOnce() {
+        if (callSetupStarted) return
+        callSetupStarted = true
+        startCallService()
+        lifecycleScope.launch { setupCall() }
+    }
+
+    private fun requestServerCallEnd(id: String) {
+        val intent = Intent(this, CallService::class.java).apply {
+            action = CallService.ACTION_END_CALL
+            putExtra(CallService.EXTRA_CALL_ID, id)
+        }
+        runCatching { startService(intent) }
+            .onFailure { Timber.w(it, "Could not start call cleanup service") }
+    }
+
+    private fun endCallBeforeMediaSetup(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        callId?.takeIf { it.isNotBlank() }?.let(::requestServerCallEnd)
+        finish()
+    }
+
     private suspend fun setupCall() {
+        try {
+            setupCallInternal()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Timber.e(error, "Call setup failed; closing the server call and releasing local media")
+            Toast.makeText(this, "Couldn't connect this call. Please try again.", Toast.LENGTH_LONG).show()
+            callId?.takeIf { it.isNotBlank() }?.let(::requestServerCallEnd)
+            finish()
+        }
+    }
+
+    private suspend fun setupCallInternal() {
         val id = callId ?: run {
             Timber.w("CallActivity started without callId")
             finish()
@@ -355,6 +503,8 @@ class CallActivity : ComponentActivity() {
 
         val accessToken = tokenManager.getAccessToken() ?: run {
             Timber.w("No access token — cannot join signaling room")
+            requestServerCallEnd(id)
+            Toast.makeText(this, "Your session expired. Please sign in again.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -365,7 +515,7 @@ class CallActivity : ComponentActivity() {
         // into a live cut-out for the hologram stage — hologram/AR modes only
         // (Standard mode keeps the raw P2P video, zero extra cost).
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
-        if (callType != "STANDARD") {
+        if (callType !in setOf("STANDARD", "VIDEO", "AUDIO")) {
             personSegmenter = LivePersonSegmenter(this@CallActivity) { cutout, aspect ->
                 runOnUiThread {
                     livePersonState.value = cutout
@@ -391,9 +541,7 @@ class CallActivity : ComponentActivity() {
 
             override fun onConnectionStateChange(state: PeerConnection.PeerConnectionState) {
                 Timber.d("Peer connection state: $state")
-                if (state == PeerConnection.PeerConnectionState.CONNECTED) {
-                    callEstablished = true
-                }
+                runOnUiThread { peerConnectionState.value = state }
             }
 
             override fun onCallEnded() {
@@ -408,7 +556,9 @@ class CallActivity : ComponentActivity() {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
         webrtcManager.createPeerConnection(iceServers, rtcConfig)
-        webrtcManager.createLocalTracks()
+        webrtcManager.createLocalTracks(enableVideo = callType != "AUDIO")
+        runOnUiThread { localCameraAvailable.value = webrtcManager.localVideoTrack() != null }
+        webrtcManager.toggleSpeaker(isSpeakerOn)
 
         // 2) Signaling
         val client = SignalingClient(BuildConfig.WS_SIGNALING_URL, accessToken)
@@ -486,7 +636,7 @@ class CallActivity : ComponentActivity() {
         // Live lip-sync (Phase B1): stream local mic amplitude to the peer;
         // the peer's amplitude arrives via onSpeakingLevel -> hologram mouth.
         micMeter = MicLevelMeter(this@CallActivity) { level -> client.sendSpeakingLevel(id, level) }
-        micMeter?.start()
+        if (isMicOn) micMeter?.start()
 
         // Facial presence (Phase B2): the local face (from the very frames
         // the call sends) drives the peer's hologram head + smile.
@@ -573,11 +723,59 @@ class CallActivity : ComponentActivity() {
     // UI handlers
     // ============================================================
 
+    private fun openInCallChat() {
+        inCallChatVisibleState.value = true
+        val peerId = intent.getStringExtra(EXTRA_CONTACT_ID).orEmpty()
+        if (peerId.isBlank()) {
+            inCallChatErrorState.value = "This call has no conversation participant."
+            return
+        }
+
+        inCallChatConversationIdState.value?.let { conversationId ->
+            callChatViewModel.start(conversationId, peerId)
+            callChatViewModel.setChatVisible(true)
+            return
+        }
+        if (inCallChatLoadingState.value) return
+
+        inCallChatErrorState.value = null
+        inCallChatLoadingState.value = true
+        lifecycleScope.launch {
+            when (val result = safeApiCall {
+                apiClient.createConversation(CreateConversationRequest(otherUserId = peerId))
+            }) {
+                is Result.Success -> {
+                    val response = result.data
+                    val conversationId = response.body()?.id
+                    if (response.isSuccessful && !conversationId.isNullOrBlank()) {
+                        inCallChatConversationIdState.value = conversationId
+                        callChatViewModel.start(conversationId, peerId)
+                        callChatViewModel.setChatVisible(true)
+                    } else {
+                        inCallChatErrorState.value =
+                            "Couldn't open chat (HTTP ${response.code()}). Try again."
+                    }
+                }
+                is Result.Error -> {
+                    inCallChatErrorState.value = result.message ?: "Couldn't connect to chat. Try again."
+                }
+                is Result.Loading -> Unit
+            }
+            inCallChatLoadingState.value = false
+        }
+    }
+
+    private fun closeInCallChat() {
+        inCallChatVisibleState.value = false
+        callChatViewModel.setChatVisible(false)
+    }
+
     private fun startCallService() {
         val id = callId ?: return
         val contactId = intent.getStringExtra(EXTRA_CONTACT_ID) ?: ""
         val contactName = intent.getStringExtra(EXTRA_CONTACT_NAME) ?: "Unknown"
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
+        val caller = isCaller
 
         val serviceIntent = Intent(this, CallService::class.java).apply {
             action = CallService.ACTION_START_CALL
@@ -585,9 +783,14 @@ class CallActivity : ComponentActivity() {
             putExtra(CallService.EXTRA_CONTACT_ID, contactId)
             putExtra(CallService.EXTRA_CONTACT_NAME, contactName)
             putExtra(CallService.EXTRA_CALL_TYPE, callType)
+            putExtra(CallService.EXTRA_IS_CALLER, caller)
         }
 
-        startForegroundService(serviceIntent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
     }
 
     private fun getCallDataFromIntent(): ActiveCallData {
@@ -606,6 +809,12 @@ class CallActivity : ComponentActivity() {
     private fun handleToggleMic() {
         isMicOn = !isMicOn
         webrtcManager.toggleMic(!isMicOn)
+        if (isMicOn) {
+            micMeter?.start()
+        } else {
+            micMeter?.stop()
+            callId?.let { signalingClient?.sendSpeakingLevel(it, 0f) }
+        }
     }
 
     private fun handleToggleSpeaker() {
@@ -615,26 +824,43 @@ class CallActivity : ComponentActivity() {
 
     private fun handleToggleCamera() {
         isCameraOn = !isCameraOn
-        webrtcManager.toggleCamera(isCameraOn)
+        webrtcManager.toggleCamera(isCameraOn) { message ->
+            runOnUiThread {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun handleSwitchCamera() {
+        webrtcManager.switchCamera { message ->
+            runOnUiThread {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun handleEndCall() {
+        if (callEndRequested) return
+        callEndRequested = true
         val id = callId
-        if (id != null) {
+        if (!id.isNullOrBlank()) {
+            // Relay immediately to the peer; the foreground call service also
+            // persists the end through REST so the server cannot leave this
+            // pair stuck in CONNECTED if the socket disconnects first.
             signalingClient?.sendCallEnded(id)
             signalingClient?.leaveRoom(id)
+            requestServerCallEnd(id)
+        } else {
+            startService(Intent(this, CallService::class.java).apply {
+                action = CallService.ACTION_END_CALL
+            })
         }
         signalingClient?.disconnect()
-
-        val serviceIntent = Intent(this, CallService::class.java).apply {
-            action = CallService.ACTION_END_CALL
-        }
-        startService(serviceIntent)
-
         finish()
     }
 
     override fun onDestroy() {
+        callChatViewModel.setChatVisible(false)
         super.onDestroy()
         com.holocall.app.util.CallTonePlayer.stopAll()
         micMeter?.stop()

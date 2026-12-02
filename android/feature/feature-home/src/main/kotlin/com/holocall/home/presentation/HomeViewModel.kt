@@ -85,6 +85,7 @@ class HomeViewModel @Inject constructor(
                         fromCache = false,
                     ),
                 )
+                loadRecentContacts(user.id)
                 return@launch
             }
 
@@ -96,6 +97,7 @@ class HomeViewModel @Inject constructor(
                         mapConversations(conversationsResponse, fallbackUser.id),
                     ),
                 )
+                loadRecentContacts(fallbackUser.id)
             } else {
                 val failure = when {
                     response != null -> "Server error HTTP ${response.code()}"
@@ -105,6 +107,34 @@ class HomeViewModel @Inject constructor(
                 _homeState.value = HomeState.Error(
                     failure?.takeIf { it.isNotBlank() } ?: "Server may be waking up — tap Retry",
                 )
+            }
+        }
+    }
+
+    /** Load a small first page after chat content is visible; presence never blocks home startup. */
+    private fun loadRecentContacts(userId: String) {
+        viewModelScope.launch {
+            when (val result = safeApiCall { apiClient.getContacts(page = 1, limit = 12) }) {
+                is Result.Success -> {
+                    val response = result.data
+                    if (!response.isSuccessful) return@launch
+                    val contacts = response.body()?.items.orEmpty().filterNotNull().map { contact ->
+                        ContactItem(
+                            id = contact.id,
+                            username = contact.username,
+                            displayName = contact.displayName,
+                            profileImageKey = contact.profile?.profileImageKey,
+                            avatarPreviewKey = contact.avatar?.previewStorageKey,
+                            isOnline = contact.isOnline,
+                            lastSeenAt = null,
+                        )
+                    }.sortedByDescending { it.isOnline }
+                    val current = _homeState.value as? HomeState.Success ?: return@launch
+                    if (current.data.userId == userId) {
+                        _homeState.value = current.copy(data = current.data.copy(recentContacts = contacts))
+                    }
+                }
+                is Result.Error, is Result.Loading -> Unit
             }
         }
     }

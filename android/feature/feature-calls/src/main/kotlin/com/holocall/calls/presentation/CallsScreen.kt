@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.holocall.calls.data.CallHistoryItem
 import com.holocall.design.theme.HolocallColors
+import com.holocall.common.util.toIsoDate
 import com.holocall.common.util.toRelativeTimeString
 
 /**
@@ -31,6 +32,9 @@ fun CallsScreen(
 ) {
     val callsState by viewModel?.callsState?.collectAsState() ?: remember {
         mutableStateOf(CallsState.Loading)
+    }
+    val currentUserId by viewModel?.currentUserId?.collectAsState() ?: remember {
+        mutableStateOf<String?>(null)
     }
 
     // Call-mode chooser state — tapping the call icon on a history entry
@@ -141,7 +145,7 @@ fun CallsScreen(
                                 val ctx = androidx.compose.ui.platform.LocalContext.current
                                 RoomCard(
                                     room = room,
-                                    myUserId = null,
+                                    myUserId = currentUserId,
                                     onJoin = {
                                         val ctx = ctx
                                         roomsVm?.joinRoom(room.id) { roomId, info ->
@@ -254,7 +258,8 @@ private fun CallHistoryCard(
                     val (icon, color) = when (call.direction) {
                         "incoming" -> Icons.Default.CallReceived to HolocallColors.Success
                         "outgoing" -> Icons.Default.CallMade to HolocallColors.PrimaryBlue
-                        else -> Icons.Default.CallMissed to HolocallColors.Error
+                        "missed" -> Icons.Default.CallMissed to HolocallColors.Error
+                        else -> Icons.Default.Call to HolocallColors.TextSecondary
                     }
                     Icon(
                         icon,
@@ -264,7 +269,7 @@ private fun CallHistoryCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = call.timestamp,
+                        text = call.timestamp.toIsoDate()?.toRelativeTimeString() ?: call.timestamp,
                         style = MaterialTheme.typography.bodySmall,
                         color = HolocallColors.TextSecondary,
                     )
@@ -279,16 +284,14 @@ private fun CallHistoryCard(
                 )
             }
 
-            IconButton(onClick = onCallClick) {
-                Icon(
-                    Icons.Default.Phone,
-                    contentDescription = "Call again",
-                    tint = HolocallColors.PrimaryBlue,
-                )
-            }
-
-            IconButton(onClick = { /* TODO: Call back */ }) {
-                Icon(Icons.Default.Phone, contentDescription = "Call Back", tint = HolocallColors.PrimaryBlue)
+            if (call.direction != "unknown") {
+                IconButton(onClick = onCallClick) {
+                    Icon(
+                        Icons.Default.Phone,
+                        contentDescription = "Call again",
+                        tint = HolocallColors.PrimaryBlue,
+                    )
+                }
             }
         }
     }

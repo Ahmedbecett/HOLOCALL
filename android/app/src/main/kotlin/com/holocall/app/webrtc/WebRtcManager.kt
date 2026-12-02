@@ -33,6 +33,7 @@ class WebRtcManager @Inject constructor(
     private var videoSource: VideoSource? = null
     private var cameraEnumerator: CameraEnumerator? = null
     private var videoCapturer: VideoCapturer? = null
+    private var isCapturingVideo = false
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var eglBase: EglBase? = null
     private var localFrameSink: VideoSink? = null
@@ -40,6 +41,8 @@ class WebRtcManager @Inject constructor(
     private var isMuted = false
     private var isCameraEnabled = true
     private var isSpeakerOn = true
+    private var previousAudioMode: Int? = null
+    private var previousSpeakerphoneOn: Boolean? = null
 
     interface Listener {
         fun onIceCandidate(candidate: IceCandidate)
@@ -124,13 +127,18 @@ class WebRtcManager @Inject constructor(
         Timber.d("PeerConnection created")
     }
 
-    fun createLocalTracks() {
+    fun createLocalTracks(enableVideo: Boolean = true) {
         val factory = peerConnectionFactory ?: return
 
-        // Audio
+        // Audio is required for every call.
         audioSource = factory.createAudioSource(MediaConstraints())
         localAudioTrack = factory.createAudioTrack("audio0", audioSource)
         localAudioTrack?.setEnabled(!isMuted)
+        localAudioTrack?.let { track -> peerConnection?.addTrack(track, listOf("holocall-call")) }
+
+        // Voice calls must not request or open the camera.
+        localVideoTrack = null
+        if (!enableVideo) return
 
         // Video (front camera when available).
         // Camera1Enumerator delivers CPU I420 frames (Camera2 delivers GPU
@@ -153,11 +161,15 @@ class WebRtcManager @Inject constructor(
                 videoSource = factory.createVideoSource(capturer.isScreencast)
                 capturer.initialize(helper, context, videoSource?.capturerObserver)
                 capturer.startCapture(640, 480, 15)
+                isCapturingVideo = true
 
                 localVideoTrack = factory.createVideoTrack("video0", videoSource)
                 localVideoTrack?.setEnabled(isCameraEnabled)
+                localVideoTrack?.let { track -> peerConnection?.addTrack(track, listOf("holocall-call")) }
                 localFrameSink?.let { localVideoTrack?.addSink(it) }
             } catch (t: Throwable) {
+                runCatching { capturer.stopCapture() }
+                isCapturingVideo = false
                 Timber.e(t, "Failed to start camera capture — continuing audio-only")
                 // The call continues with audio only; the 3D avatar still renders.
             }
@@ -208,15 +220,68 @@ class WebRtcManager @Inject constructor(
         Timber.d("Mic ${if (muted) "muted" else "unmuted"}")
     }
 
-    fun toggleCamera(enabled: Boolean) {
+    fun toggleCamera(enabled: Boolean, onError: (String) -> Unit = {}) {
         isCameraEnabled = enabled
         localVideoTrack?.setEnabled(enabled)
-        Timber.d("Camera ${if (enabled) "enabled" else "disabled"}")
+        val capturer = videoCapturer
+        if (capturer == null) {
+            if (enabled) onError("Camera is not available for this call")
+            return
+        }
+        if (enabled == isCapturingVideo) return
+
+        try {
+            if (enabled) {
+                capturer.startCapture(640, 480, 15)
+                isCapturingVideo = true
+            } else {
+                capturer.stopCapture()
+                isCapturingVideo = false
+            }
+            Timber.d("Camera ${if (enabled) "enabled" else "disabled"}")
+        } catch (t: Throwable) {
+            if (enabled) {
+                isCameraEnabled = false
+                localVideoTrack?.setEnabled(false)
+            }
+            Timber.e(t, "Failed to ${if (enabled) "start" else "stop"} camera capture")
+            onError("Could not ${if (enabled) "start" else "stop"} camera capture")
+        }
+    }
+
+    fun switchCamera(onError: (String) -> Unit = {}) {
+        val capturer = videoCapturer as? CameraVideoCapturer
+        if (capturer == null) {
+            onError("Camera switching is not available on this device")
+            return
+        }
+        if (!isCapturingVideo) {
+            onError("Turn on your camera before switching")
+            return
+        }
+
+        try {
+            capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+                override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                    Timber.d("Switched to ${if (isFrontCamera) "front" else "back"} camera")
+                }
+
+                override fun onCameraSwitchError(errorDescription: String) {
+                    Timber.w("Camera switch failed: $errorDescription")
+                    onError(errorDescription.ifBlank { "Could not switch cameras" })
+                }
+            })
+        } catch (t: Throwable) {
+            Timber.w(t, "Camera switch failed")
+            onError(t.message?.takeIf { it.isNotBlank() } ?: "Could not switch cameras")
+        }
     }
 
     fun toggleSpeaker(speakerOn: Boolean) {
         isSpeakerOn = speakerOn
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        if (previousAudioMode == null) previousAudioMode = audioManager.mode
+        if (previousSpeakerphoneOn == null) previousSpeakerphoneOn = audioManager.isSpeakerphoneOn
         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
         audioManager.isSpeakerphoneOn = speakerOn
         Timber.d("Speaker ${if (speakerOn) "ON" else "OFF"}")
@@ -259,19 +324,24 @@ class WebRtcManager @Inject constructor(
 
     fun close() {
         try {
-            videoCapturer?.stopCapture()
+            if (isCapturingVideo) videoCapturer?.stopCapture()
         } catch (t: Throwable) {
             Timber.w(t, "stopCapture failed")
         }
+        isCapturingVideo = false
         videoCapturer?.dispose()
         videoCapturer = null
         surfaceTextureHelper?.dispose()
         surfaceTextureHelper = null
 
         localAudioTrack?.dispose()
+        localAudioTrack = null
         localVideoTrack?.dispose()
+        localVideoTrack = null
         remoteAudioTrack?.dispose()
+        remoteAudioTrack = null
         remoteVideoTrack?.dispose()
+        remoteVideoTrack = null
         audioSource?.dispose()
         audioSource = null
         videoSource?.dispose()
@@ -282,6 +352,21 @@ class WebRtcManager @Inject constructor(
         peerConnectionFactory = null
         eglBase?.release()
         eglBase = null
+        localFrameSink = null
+        cameraEnumerator = null
+        listener = null
+        isMuted = false
+        isCameraEnabled = true
+        if (previousAudioMode != null || previousSpeakerphoneOn != null) {
+            runCatching {
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                previousSpeakerphoneOn?.let { audioManager.isSpeakerphoneOn = it }
+                audioManager.mode = previousAudioMode ?: android.media.AudioManager.MODE_NORMAL
+            }.onFailure { Timber.w(it, "Could not restore audio routing") }
+        }
+        previousAudioMode = null
+        previousSpeakerphoneOn = null
+        isSpeakerOn = true
 
         Timber.d("WebRTC closed")
     }

@@ -39,6 +39,8 @@ import com.holocall.design.theme.HolocallColors
 @Composable
 fun ActiveCallScreen(
     callData: ActiveCallData,
+    connectionStatus: String = "CONNECTED",
+    hasLocalCamera: Boolean = true,
     peerSpeakingLevel: Float = 0f,
     remoteVideoTrack: org.webrtc.VideoTrack? = null,
     eglContext: org.webrtc.EglBase.Context? = null,
@@ -105,8 +107,17 @@ fun ActiveCallScreen(
         )
     }
 
-    LaunchedEffect(callData.callId) {
-        while (true) {
+    val isConnected = connectionStatus == "CONNECTED"
+    val (connectionLabel, connectionColor) = when (connectionStatus) {
+        "CONNECTED" -> "Connected" to HolocallColors.Success
+        "DISCONNECTED" -> "Reconnecting" to HolocallColors.Warning
+        "FAILED" -> "Connection failed" to HolocallColors.Error
+        "CLOSED" -> "Call ended" to HolocallColors.TextSecondary
+        else -> "Connecting" to HolocallColors.Warning
+    }
+
+    LaunchedEffect(callData.callId, isConnected) {
+        while (isConnected) {
             kotlinx.coroutines.delay(1000)
             callDuration++
         }
@@ -114,9 +125,15 @@ fun ActiveCallScreen(
 
     // Keep the window transparent: GLSurfaceView renders the 3D stage behind Compose.
     Box(modifier = Modifier.fillMaxSize()) {
-        val standardMode = callData.callType == "STANDARD"
+        val audioOnly = callData.callType == "AUDIO"
+        val standardMode = callData.callType == "STANDARD" || callData.callType == "VIDEO"
+        val callModeLabel = when {
+            audioOnly -> "Voice call"
+            standardMode -> "Video call"
+            else -> "3D Call"
+        }
         val arMode = callData.callType == "AR" && arStage != null
-        val useMainVideo = standardMode || (!hologramEnabled && remoteVideoTrack != null)
+        val useMainVideo = !audioOnly && (standardMode || (!hologramEnabled && remoteVideoTrack != null))
 
         when {
             useMainVideo && remoteVideoTrack != null && eglContext != null -> {
@@ -146,7 +163,7 @@ fun ActiveCallScreen(
         }
 
         // Self-view PIP is always available when the camera is on, including 3D calls.
-        if (isCameraOn && callData.localVideoTrack != null && eglContext != null) {
+        if (!audioOnly && hasLocalCamera && isCameraOn && callData.localVideoTrack != null && eglContext != null) {
             LocalVideoPip(
                 track = callData.localVideoTrack,
                 eglContext = eglContext,
@@ -189,10 +206,10 @@ fun ActiveCallScreen(
                             maxLines = 1,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(HolocallColors.Success))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(connectionColor))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "${if (standardMode) "Video call" else "3D Call"} · ${formatDuration(callDuration)}",
+                                "$connectionLabel · $callModeLabel · ${formatDuration(callDuration)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.82f),
                             )
@@ -246,12 +263,14 @@ fun ActiveCallScreen(
                         isActive = isMicOn,
                         onClick = { isMicOn = !isMicOn; onToggleMic() },
                     )
-                    ControlButton(
-                        icon = if (isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                        label = if (isCameraOn) "Stop Video" else "Start Video",
-                        isActive = isCameraOn,
-                        onClick = { isCameraOn = !isCameraOn; onToggleCamera() },
-                    )
+                    if (!audioOnly && hasLocalCamera) {
+                        ControlButton(
+                            icon = if (isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            label = if (isCameraOn) "Stop Video" else "Start Video",
+                            isActive = isCameraOn,
+                            onClick = { isCameraOn = !isCameraOn; onToggleCamera() },
+                        )
+                    }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FilledIconButton(
                             onClick = { showFeatures = true },
@@ -263,11 +282,13 @@ fun ActiveCallScreen(
                         Spacer(Modifier.height(4.dp))
                         Text("3D", style = MaterialTheme.typography.labelSmall, color = HolocallColors.PrimaryBlue)
                     }
-                    ControlButton(
-                        icon = Icons.Default.Cameraswitch,
-                        label = "Switch",
-                        onClick = onSwitchCamera,
-                    )
+                    if (!audioOnly && hasLocalCamera) {
+                        ControlButton(
+                            icon = Icons.Default.Cameraswitch,
+                            label = "Switch",
+                            onClick = onSwitchCamera,
+                        )
+                    }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FilledIconButton(
                             onClick = onEndCall,
@@ -301,6 +322,7 @@ fun ActiveCallScreen(
                 effectsEnabled = effectsEnabled,
                 onToggleEffects = { effectsEnabled = it },
                 onSwitchCamera = onSwitchCamera,
+                cameraControlsAvailable = !audioOnly && hasLocalCamera,
                 onOpenChat = onOpenChat,
                 speakerOn = isSpeakerOn,
                 onToggleSpeaker = {
@@ -424,6 +446,7 @@ private fun HoloFeaturesSheet(
     effectsEnabled: Boolean,
     onToggleEffects: (Boolean) -> Unit,
     onSwitchCamera: () -> Unit,
+    cameraControlsAvailable: Boolean,
     onOpenChat: () -> Unit,
     speakerOn: Boolean,
     onToggleSpeaker: () -> Unit,
@@ -494,7 +517,9 @@ private fun HoloFeaturesSheet(
             androidx.compose.material3.HorizontalDivider(color = HolocallColors.Divider.copy(alpha = 0.7f))
             Spacer(Modifier.height(8.dp))
 
-            CallOptionRow(Icons.Default.Cameraswitch, "Switch Camera", onSwitchCamera)
+            if (cameraControlsAvailable) {
+                CallOptionRow(Icons.Default.Cameraswitch, "Switch Camera", onSwitchCamera)
+            }
             CallOptionRow(
                 if (speakerOn) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
                 if (speakerOn) "Speaker On" else "Speaker Off",
