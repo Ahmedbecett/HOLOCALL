@@ -170,7 +170,8 @@ export class UsersService {
 
     const ids = users.map((u) => u.id).filter((id) => !blockedIds.has(id));
 
-    // Friendships between me and any result.
+    // Friendships between me and any result (need the row id so the UI can
+    // accept/decline an incoming request straight from search results).
     const friendships = ids.length
       ? await this.prisma.friendship.findMany({
           where: {
@@ -180,6 +181,7 @@ export class UsersService {
             ],
           },
           select: {
+            id: true,
             requesterId: true,
             receiverId: true,
             status: true,
@@ -187,27 +189,37 @@ export class UsersService {
         })
       : [];
 
-    const statusFor = (otherId: string): string => {
+    const statusFor = (
+      otherId: string,
+    ): { status: string; requestId: string | null } => {
       const f = friendships.find(
         (x) =>
           (x.requesterId === meId && x.receiverId === otherId) ||
           (x.receiverId === meId && x.requesterId === otherId),
       );
-      if (!f) return 'NONE';
-      if (f.status === 'ACCEPTED') return 'FRIENDS';
-      return f.requesterId === meId ? 'PENDING_SENT' : 'PENDING_RECEIVED';
+      if (!f) return { status: 'NONE', requestId: null };
+      if (f.status === 'ACCEPTED') return { status: 'FRIENDS', requestId: f.id };
+      return {
+        status: f.requesterId === meId ? 'PENDING_SENT' : 'PENDING_RECEIVED',
+        requestId: f.id,
+      };
     };
 
     return users
       .filter((u) => !blockedIds.has(u.id))
-      .map((u) => ({
-        id: u.id,
-        username: u.username,
-        displayName: u.displayName,
-        profileImageKey: u.profile?.profileImageKey ?? null,
-        avatarPreviewKey: u.avatar?.previewStorageKey ?? null,
-        friendshipStatus: statusFor(u.id),
-      }));
+      .map((u) => {
+        const rel = statusFor(u.id);
+        return {
+          id: u.id,
+          username: u.username,
+          displayName: u.displayName,
+          profileImageKey: u.profile?.profileImageKey ?? null,
+          avatarPreviewKey: u.avatar?.previewStorageKey ?? null,
+          friendshipStatus: rel.status,
+          /** Friendship row id when a request/friendship exists (accept/decline target). */
+          friendshipRequestId: rel.requestId,
+        };
+      });
   }
 
   /**

@@ -37,6 +37,13 @@ fun ContactsScreen(
         mutableStateOf(ContactsState.Loading)
     }
 
+    // Re-fetch on every (re)entry: after accepting a request in AddFriend
+    // or FriendRequests the new contact must appear WITHOUT an app restart.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel?.loadContacts()
+        viewModel?.loadPendingCount()
+    }
+
     // New-group dialog state (real friends multi-select)
     var showGroupDialog by remember { mutableStateOf(false) }
     var groupName by remember { mutableStateOf("") }

@@ -95,6 +95,9 @@ interface HolocallApiClient {
         @Query("limit") limit: Int = 50,
     ): Response<PaginatedResponse<ContactResponse>>
 
+    @GET("contacts/requests/sent")
+    suspend fun getSentRequests(): Response<List<com.holocall.network.data.model.SentRequestResponse>>
+
     @GET("contacts/requests")
     suspend fun getPendingRequests(): Response<List<FriendRequestResponse>>
 

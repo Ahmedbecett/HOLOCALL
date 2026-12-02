@@ -25,6 +25,10 @@ data class AddFriendState(
     val addingIds: Set<String> = emptySet(),
     /** userId -> success marker for the snackbar/check icon */
     val addedIds: Set<String> = emptySet(),
+    /** userId -> in-flight accept/decline from search results */
+    val respondingIds: Set<String> = emptySet(),
+    /** One-shot feedback after accept/decline ("X is now your friend ✓"). */
+    val handledMessage: String? = null,
 )
 
 /**
@@ -116,6 +120,56 @@ class AddFriendViewModel @Inject constructor(
                     _state.value = _state.value.copy(
                         addingIds = _state.value.addingIds - userId,
                         error = result.message ?: "Could not send request",
+                    )
+                }
+                else -> {}
+            }
+        }
+    }
+
+    /** Accept an incoming request found in search results (id = friendship row). */
+    fun acceptRequest(user: UserSearchResult) = respondToRequest(user, accept = true)
+
+    /** Decline an incoming request found in search results. */
+    fun declineRequest(user: UserSearchResult) = respondToRequest(user, accept = false)
+
+    fun clearHandledMessage() {
+        _state.value = _state.value.copy(handledMessage = null)
+    }
+
+    private fun respondToRequest(user: UserSearchResult, accept: Boolean) {
+        val requestId = user.friendshipRequestId ?: return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(respondingIds = _state.value.respondingIds + user.id)
+            when (val result = safeApiCall {
+                if (accept) apiClient.acceptFriendRequest(requestId)
+                else apiClient.rejectFriendRequest(requestId)
+            }) {
+                is Result.Success -> {
+                    if (result.data.isSuccessful) {
+                        _state.value = _state.value.copy(
+                            respondingIds = _state.value.respondingIds - user.id,
+                            results = _state.value.results.map {
+                                if (it.id == user.id) {
+                                    it.copy(
+                                        friendshipStatus = if (accept) "FRIENDS" else "NONE",
+                                        friendshipRequestId = null,
+                                    )
+                                } else it
+                            },
+                            handledMessage = if (accept) "${user.displayName ?: user.username} is now your friend ✓" else null,
+                        )
+                    } else {
+                        _state.value = _state.value.copy(
+                            respondingIds = _state.value.respondingIds - user.id,
+                            error = "Failed (HTTP ${result.data.code()})",
+                        )
+                    }
+                }
+                is Result.Error -> {
+                    _state.value = _state.value.copy(
+                        respondingIds = _state.value.respondingIds - user.id,
+                        error = result.message ?: "Failed",
                     )
                 }
                 else -> {}

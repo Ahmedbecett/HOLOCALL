@@ -21,9 +21,18 @@ data class FriendRequestRow(
     val profileImageKey: String?,
 )
 
+data class SentRequestRow(
+    val id: String,
+    val name: String,
+    val username: String,
+    val profileImageKey: String?,
+)
+
 data class FriendRequestsState(
     val loading: Boolean = true,
     val requests: List<FriendRequestRow> = emptyList(),
+    /** Outgoing requests — "Request Sent" section. */
+    val sentRequests: List<SentRequestRow> = emptyList(),
     val error: String? = null,
     /** requestId -> in-flight accept/reject */
     val busyIds: Set<String> = emptySet(),
@@ -65,8 +74,32 @@ class FriendRequestsViewModel @Inject constructor(
             when (val result = safeApiCall { apiClient.getPendingRequests() }) {
                 is Result.Success -> {
                     val body = result.data.body() ?: emptyList()
+                    val incoming = body
+                        .filter { it.status.equals("PENDING", ignoreCase = true) }
+                        .map {
+                            FriendRequestRow(
+                                id = it.id,
+                                requesterId = it.requester.id,
+                                name = it.requester.displayName ?: it.requester.username,
+                                username = it.requester.username,
+                                profileImageKey = it.requester.profile?.profileImageKey,
+                            )
+                        }
+                    // Outgoing (Request Sent) — best-effort; never blocks the incoming list.
+                    val sent = when (val sentRes = safeApiCall { apiClient.getSentRequests() }) {
+                        is Result.Success -> sentRes.data.body().orEmpty().map {
+                            SentRequestRow(
+                                id = it.id,
+                                name = it.receiver.displayName ?: it.receiver.username,
+                                username = it.receiver.username,
+                                profileImageKey = it.receiver.profile?.profileImageKey,
+                            )
+                        }
+                        else -> emptyList()
+                    }
                     _state.value = _state.value.copy(
                         loading = false,
+                        sentRequests = sent,
                         // Only PENDING rows are actionable; accepted ones leave the list.
                         requests = body
                             .filter { it.status.equals("PENDING", ignoreCase = true) }

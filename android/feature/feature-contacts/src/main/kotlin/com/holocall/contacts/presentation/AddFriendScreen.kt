@@ -93,6 +93,16 @@ fun AddFriendScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
+            // Accept feedback ("X is now your friend ✓") — auto-clears
+            state.handledMessage?.let { msg ->
+                Text(msg, color = HolocallColors.Success, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.runtime.LaunchedEffect(msg) {
+                    kotlinx.coroutines.delay(2500)
+                    vm.clearHandledMessage()
+                }
+            }
+
             if (state.query.trim().length < 2) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
