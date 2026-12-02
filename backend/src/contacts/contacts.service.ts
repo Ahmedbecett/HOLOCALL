@@ -189,9 +189,18 @@ export class ContactsService {
       },
       { isolationLevel: 'Serializable' },
     ).catch((err) => {
-      // Last-resort guard for the directional unique constraint under a race.
+      // Last-resort guard for the directional unique constraint under a
+      // race (two concurrent sends of the same pair+direction). Any other
+      // error is a real failure — rethrow it untouched.
       if (err instanceof ConflictException || err instanceof BadRequestException) throw err;
-      throw new ConflictException('Friend request already exists');
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        (err as { code?: string }).code === 'P2002'
+      ) {
+        throw new ConflictException('Friend request already exists');
+      }
+      throw err;
     });
 
     const requester = await this.prisma.user.findUnique({

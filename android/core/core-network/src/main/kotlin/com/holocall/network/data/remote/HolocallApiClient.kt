@@ -96,7 +96,7 @@ interface HolocallApiClient {
     ): Response<PaginatedResponse<ContactResponse>>
 
     @GET("contacts/requests/sent")
-    suspend fun getSentRequests(): Response<List<FriendRequestResponse>>
+    suspend fun getSentRequests(): Response<List<com.holocall.network.data.model.SentRequestResponse>>
 
     @GET("contacts/requests")
     suspend fun getPendingRequests(): Response<List<FriendRequestResponse>>
