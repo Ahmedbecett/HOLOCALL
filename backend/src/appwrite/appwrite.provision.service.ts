@@ -90,9 +90,22 @@ export class AppwriteProvisionService {
     }
 
     // ---- 2) Attributes for all collections (fast creates; resumable) ----
-    const existing = (await this.appwrite.listCollections(HOLOCALL_DATABASE_ID)).data.collections;
+    // Guarded: a failed list (scope gap / transient) must NOT crash setup —
+    // fall back to create-first; Appwrite rejects duplicates idempotently.
+    const colListRes = await this.appwrite
+      .listCollections(HOLOCALL_DATABASE_ID)
+      .catch(() => ({ status: 0, data: {} as { collections?: Array<{ $id: string }> } }));
+    const existing =
+      ((colListRes.data as { collections?: Array<{ $id: string }> })?.collections as
+        | Array<{ $id: string }>
+        | undefined) || [];
     const existingIds = new Set(existing.map((c) => c.$id));
     const attrErrors: string[] = [];
+    if (colListRes.status !== 200) {
+      notes.push(
+        `listCollections HTTP ${colListRes.status} — continuing create-first (collections.read scope recommended)`,
+      );
+    }
 
     for (const spec of COLLECTIONS) {
       if (!existingIds.has(spec.id)) {
