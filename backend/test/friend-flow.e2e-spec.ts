@@ -122,7 +122,13 @@ describe('Friend request system (e2e, two real accounts)', () => {
   }, 120000);
 
   afterAll(async () => {
-    await APP.close();
+    // Teardown must not fail an otherwise-green suite: Bull/Redis and other
+    // fire-and-forget handles can throw on close in the CI container.
+    try {
+      await APP.close();
+    } catch (err) {
+      console.log(`::notice::FRN teardown warning (ignored): ${(err as Error).message?.slice(0, 200)}`);
+    }
   });
 
   it('send → direction-aware search → accept → contacts → chat (full accept flow)', async () => {
