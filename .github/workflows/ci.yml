@@ -74,8 +74,14 @@ jobs:
         # global prefix) and out of scope for this job. Jest's own exit code is
         # annotated because blob logs are not always retrievable.
         run: |
-          npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 friend-flow; CODE=$?
-          echo "::notice::FRN jest exit code=$CODE"
+          set +e
+          npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 friend-flow > /tmp/frn-jest.log 2>&1
+          CODE=$?
+          echo "::notice::FRN jest exit=$CODE"
+          if [ "$CODE" -ne 0 ]; then
+            TAIL=$(tail -c 1200 /tmp/frn-jest.log | tr '\n' '~')
+            echo "::error::FRN jest tail: $TAIL"
+          fi
           exit $CODE
         env:
           DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
