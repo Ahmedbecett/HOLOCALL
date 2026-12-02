@@ -394,6 +394,55 @@ export class MessagesService {
       }
     }
 
+    // Uploaded media is private by default. A sender may attach a media row
+    // they own, or forward one they can already view in another conversation;
+    // arbitrary UUIDs must never make another user's object shareable.
+    const mediaKey = dto.mediaStorageKey?.trim() || null;
+    const attachmentTypes = ['IMAGE', 'AUDIO', 'FILE'];
+    if (attachmentTypes.includes(dto.messageType) && !mediaKey) {
+      throw new BadRequestException('An uploaded media key is required for this message type');
+    }
+    if (mediaKey) {
+      if (!attachmentTypes.includes(dto.messageType)) {
+        throw new BadRequestException('This message type cannot contain an attachment');
+      }
+      if (!mediaKey.startsWith('db:')) {
+        throw new BadRequestException('Unsupported media storage key');
+      }
+      const mediaId = mediaKey.slice(3);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mediaId)) {
+        throw new BadRequestException('Invalid media identifier');
+      }
+      const media = await this.prisma.media.findUnique({
+        where: { id: mediaId },
+        select: { id: true, ownerId: true, mime: true },
+      });
+      if (!media) throw new NotFoundException('Uploaded media not found');
+      if (media.ownerId !== userId) {
+        const previouslyShared = await this.prisma.message.findFirst({
+          where: {
+            mediaStorageKey: mediaKey,
+            deletedAt: null,
+            conversation: { members: { some: { userId } } },
+          },
+          select: { id: true },
+        });
+        if (!previouslyShared) throw new ForbiddenException('You cannot share this media');
+      }
+      if (dto.messageType === 'IMAGE' && !media.mime.startsWith('image/')) {
+        throw new BadRequestException('IMAGE messages require an image attachment');
+      }
+      if (dto.messageType === 'AUDIO' && !media.mime.startsWith('audio/')) {
+        throw new BadRequestException('AUDIO messages require an audio attachment');
+      }
+      if (
+        dto.messageType === 'FILE' &&
+        (media.mime.startsWith('image/') || media.mime.startsWith('audio/'))
+      ) {
+        throw new BadRequestException('Use the matching IMAGE or AUDIO message type');
+      }
+    }
+
     // Build message payload (encrypted in production)
     const encryptedPayload = {
       content: dto.content || null,
@@ -411,7 +460,7 @@ export class MessagesService {
           senderId: userId,
           messageType: dto.messageType,
           encryptedPayload,
-          mediaStorageKey: dto.mediaStorageKey || null,
+          mediaStorageKey: mediaKey,
           status: 'scheduled',
           scheduledAt: schedAt,
         },
@@ -428,7 +477,7 @@ export class MessagesService {
         senderId: userId,
         messageType: dto.messageType,
         encryptedPayload,
-        mediaStorageKey: dto.mediaStorageKey || null,
+        mediaStorageKey: mediaKey,
       },
       include: {
         sender: {

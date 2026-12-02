@@ -44,8 +44,8 @@ import com.holocall.network.BuildConfig
 private fun lightDark(@Suppress("UNUSED_PARAMETER") light: androidx.compose.ui.graphics.Color, dark: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color = dark
 
 /**
- * Chat detail screen — HOLOCALL messaging: text, voice notes (tap mic to record, tap ✓ to send),
- * and location sharing, in the same spirit as Messenger.
+ * Chat detail screen — HOLOCALL messaging with text, previewable voice notes,
+ * camera/photo/video/file attachments, and location sharing.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +62,7 @@ fun ChatScreen(
     val vm = viewModel ?: return
     val state by vm.state.collectAsState()
     val authHeader by vm.authHeader.collectAsState()
+    val callAudioActive = inCall || state.callActive
     val context = LocalContext.current
     val displayPeerName = state.conversationTitle
         ?: peerName.takeIf { it.isNotBlank() }
@@ -123,9 +124,36 @@ fun ChatScreen(
         vm.onLocationPermissionResult(grants.values.any { it })
     }
 
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) vm.startRecording() else vm.onRecordingPermissionDenied()
+    }
+
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri -> if (uri != null) vm.sendImage(uri) }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri -> if (uri != null) vm.sendVideo(uri) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.sendFile(uri) }
+
+    var cameraCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraCaptureFile by remember { mutableStateOf<java.io.File?>(null) }
+    val cameraCapture = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val uri = cameraCaptureUri
+        val file = cameraCaptureFile
+        cameraCaptureUri = null
+        cameraCaptureFile = null
+        if (saved && uri != null) vm.sendImage(uri) { file?.delete() }
+        else file?.delete()
+    }
 
     // Messenger-grade chat features
     var searchQuery by remember { mutableStateOf("") }
@@ -200,7 +228,7 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    if (!state.isGroup && !inCall) {
+                    if (!state.isGroup && !callAudioActive) {
                         IconButton(onClick = { onStartCall(vm.peerId, "AUDIO") }) {
                             Icon(Icons.Default.Call, "Voice call", tint = HolocallColors.PrimaryBlue)
                         }
@@ -306,6 +334,7 @@ fun ChatScreen(
                         playing = state.playingMessageId == msg.id,
                         onPlayPause = { vm.togglePlayback(msg) },
                         imageAuthHeader = authHeader,
+                        onDownloadAttachment = { target, callback -> vm.downloadAttachment(target, callback) },
                         isGroup = state.isGroup,
                         onLongPress = { vm.setActionTarget(it) },
                         onTranscribe = { vm.transcribeVoice(it) },
@@ -331,58 +360,6 @@ fun ChatScreen(
                 )
             }
 
-            // "Start 3D Video Call" promo card (per design ref) — real call path
-            if (!state.isGroup) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = HolocallColors.SurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
-                        ),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Videocam,
-                            null,
-                            tint = HolocallColors.PrimaryBlue,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text("Start 3D Video Call", color = HolocallColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
-                        Text("See each other in 3D", color = HolocallColors.TextSecondary, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(
-                                    androidx.compose.ui.graphics.Brush.linearGradient(
-                                        listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
-                                    ),
-                                )
-                                .clickable { onStartCall(vm.peerId, "HOLOGRAM") },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Videocam, null, tint = HolocallColors.TextPrimary, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Start Call", color = HolocallColors.TextPrimary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
             // Stage A: scheduled-notice banner
             state.scheduledNotice?.let { notice ->
                 Text(
@@ -393,11 +370,91 @@ fun ChatScreen(
                 )
             }
 
+            if (callAudioActive) {
+                Text(
+                    "Voice-note recording is unavailable during a call to protect call audio.",
+                    color = HolocallColors.TextSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            if (state.recording || state.voicePreviewAvailable) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = HolocallColors.SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        HolocallColors.PrimaryBlue.copy(alpha = 0.35f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { if (state.recording) vm.cancelRecording() else vm.cancelVoicePreview() },
+                            enabled = !state.uploadingVoice,
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, "Discard voice message", tint = HolocallColors.Error)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            val seconds = state.recordingMs / 1000
+                            val time = String.format(java.util.Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+                            Text(
+                                when {
+                                    state.recording && state.recordingPaused -> "Paused · $time"
+                                    state.recording -> "Recording · $time"
+                                    state.voicePreviewPlaying -> "Preview · $time"
+                                    else -> "Preview ready · ${state.voicePreviewDurationMs / 1000}s"
+                                },
+                                color = HolocallColors.TextPrimary,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            AudioWaveform(
+                                levels = state.voiceLevels,
+                                modifier = Modifier.fillMaxWidth().height(28.dp),
+                                color = if (state.recording) HolocallColors.Error else HolocallColors.PrimaryBlue,
+                            )
+                        }
+                        if (state.recording) {
+                            IconButton(
+                                onClick = { if (state.recordingPaused) vm.resumeRecording() else vm.pauseRecording() },
+                            ) {
+                                Icon(
+                                    if (state.recordingPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                    if (state.recordingPaused) "Resume recording" else "Pause recording",
+                                    tint = HolocallColors.PrimaryBlue,
+                                )
+                            }
+                            IconButton(onClick = { vm.finishRecording() }) {
+                                Icon(Icons.Default.StopCircle, "Stop and preview", tint = HolocallColors.Success)
+                            }
+                        } else {
+                            IconButton(onClick = { vm.toggleVoicePreviewPlayback() }, enabled = !state.uploadingVoice) {
+                                Icon(
+                                    if (state.voicePreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    if (state.voicePreviewPlaying) "Pause preview" else "Play preview",
+                                    tint = HolocallColors.PrimaryBlue,
+                                )
+                            }
+                            IconButton(onClick = { vm.sendVoicePreview() }, enabled = !state.uploadingVoice) {
+                                Icon(Icons.AutoMirrored.Filled.Send, "Send voice message", tint = HolocallColors.Success)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Composer
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(8.dp),
+
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Text field
@@ -428,9 +485,61 @@ fun ChatScreen(
                         onDismissRequest = { attachmentMenu = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Photo", color = HolocallColors.TextPrimary) },
+                            text = { Text("Take photo", color = HolocallColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.CameraAlt, null, tint = HolocallColors.PrimaryBlue) },
+                            onClick = {
+                                attachmentMenu = false
+                                runCatching {
+                                    val directory = java.io.File(context.cacheDir, "chat_media")
+                                    if (!directory.exists() && !directory.mkdirs()) error("Couldn't prepare camera storage")
+                                    val photoFile = java.io.File(directory, "capture_${System.currentTimeMillis()}.jpg")
+                                    cameraCaptureFile = photoFile
+                                    cameraCaptureUri = androidx.core.content.FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        photoFile,
+                                    )
+                                    cameraCapture.launch(cameraCaptureUri!!)
+                                }.onFailure {
+                                    cameraCaptureFile?.delete()
+                                    cameraCaptureFile = null
+                                    cameraCaptureUri = null
+                                    android.widget.Toast.makeText(context, "Couldn't open the camera", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Choose photo", color = HolocallColors.TextPrimary) },
                             leadingIcon = { Icon(Icons.Default.Image, null, tint = HolocallColors.PrimaryBlue) },
                             onClick = { attachmentMenu = false; imagePicker.launch("image/*") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Choose video", color = HolocallColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.VideoLibrary, null, tint = HolocallColors.PrimaryBlue) },
+                            onClick = { attachmentMenu = false; videoPicker.launch("video/*") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Choose file (up to 3.5 MB)", color = HolocallColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.AttachFile, null, tint = HolocallColors.PrimaryBlue) },
+                            onClick = {
+                                attachmentMenu = false
+                                filePicker.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "text/plain",
+                                        "text/csv",
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                        "application/msword",
+                                        "application/vnd.ms-excel",
+                                        "application/vnd.ms-powerpoint",
+                                        "application/rtf",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                    ),
+                                )
+                            },
                         )
                         DropdownMenuItem(
                             text = { Text("Share location", color = HolocallColors.TextPrimary) },
@@ -453,19 +562,27 @@ fun ChatScreen(
                     }
                 }
 
-                // Mic: tap = start recording; tap again = send
+                // Request RECORD_AUDIO at runtime. A call owns the microphone
+                // while active, so voice-note capture is intentionally disabled there.
                 val recordingNow = state.recording
+                val hasMicPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                 IconButton(
                     onClick = {
-                        if (recordingNow) vm.stopRecording(send = true)
-                        else vm.startRecording()
+                        when {
+                            recordingNow -> vm.finishRecording()
+                            hasMicPermission -> vm.startRecording()
+                            else -> microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     },
-                    enabled = !state.uploadingVoice,
+                    enabled = !callAudioActive && !state.uploadingVoice && !state.voicePreviewAvailable,
                 ) {
                     Icon(
-                        if (recordingNow) Icons.Default.Check else Icons.Default.Mic,
-                        contentDescription = if (recordingNow) "Send voice" else "Record voice",
-                        tint = if (recordingNow) HolocallColors.Success else HolocallColors.PrimaryBlue,
+                        if (recordingNow) Icons.Default.StopCircle else Icons.Default.Mic,
+                        contentDescription = if (recordingNow) "Stop and preview voice" else "Record voice",
+                        tint = if (recordingNow) HolocallColors.Error else HolocallColors.PrimaryBlue,
                     )
                 }
 
@@ -582,15 +699,6 @@ fun ChatScreen(
                 }
             }
 
-            if (state.recording) {
-                Text(
-                    "● Recording… ${state.recordingMs / 1000}s — tap ✓ to send",
-                    color = HolocallColors.Error,
-                    fontSize = 12.sp,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    textAlign = TextAlign.Center,
-                )
-            }
             if (state.uploadingVoice) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -814,6 +922,32 @@ fun ChatScreen(
 }
 
 @Composable
+private fun AudioWaveform(
+    levels: List<Float>,
+    modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color,
+) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val samples = levels.takeLast(32)
+        val count = maxOf(20, samples.size)
+        val slotWidth = size.width / count
+        for (index in 0 until count) {
+            val sampleIndex = index - (count - samples.size)
+            val level = if (sampleIndex in samples.indices) samples[sampleIndex].coerceIn(0f, 1f) else 0.08f
+            val barHeight = (size.height * (0.16f + level * 0.84f)).coerceAtMost(size.height)
+            val x = slotWidth * index + slotWidth / 2f
+            drawLine(
+                color = color.copy(alpha = if (sampleIndex in samples.indices) 0.92f else 0.25f),
+                start = androidx.compose.ui.geometry.Offset(x, (size.height - barHeight) / 2f),
+                end = androidx.compose.ui.geometry.Offset(x, (size.height + barHeight) / 2f),
+                strokeWidth = maxOf(2.dp.toPx(), slotWidth * 0.42f),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ActionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
@@ -839,6 +973,7 @@ private fun MessageBubble(
     onPlayPause: () -> Unit,
     onOpenLocation: (Double, Double) -> Unit,
     imageAuthHeader: String,
+    onDownloadAttachment: (ChatMessage, (java.io.File?, String?) -> Unit) -> Unit,
     isGroup: Boolean,
     onLongPress: (ChatMessage) -> Unit,
     onTranscribe: (ChatMessage) -> Unit = {},
@@ -999,33 +1134,121 @@ private fun MessageBubble(
                 "IMAGE" -> {
                     val mediaUrl = message.mediaStorageKey?.takeIf { it.startsWith("db:") }
                         ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
-                    if (mediaUrl != null) {
+                    val imageContext = LocalContext.current
+                    var imageFailed by remember(message.id, mediaUrl, imageAuthHeader) { mutableStateOf(false) }
+                    var retryIndex by remember(message.id, mediaUrl, imageAuthHeader) { mutableStateOf(0) }
+                    if (mediaUrl != null && !imageFailed) {
                         coil.compose.AsyncImage(
-                            model = coil.request.ImageRequest.Builder(LocalContext.current)
-                                .data(mediaUrl)
+                            model = coil.request.ImageRequest.Builder(imageContext)
+                                .data(if (retryIndex == 0) mediaUrl else "$mediaUrl?retry=$retryIndex")
                                 .addHeader("Authorization", imageAuthHeader)
                                 .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
                                 .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                                .crossfade(false)
                                 .build(),
                             contentDescription = "Shared photo",
                             contentScale = ContentScale.Crop,
+                            onState = { painterState ->
+                                if (painterState is coil.compose.AsyncImagePainter.State.Error) imageFailed = true
+                            },
                             modifier = Modifier
                                 .padding(6.dp)
-                                .width(200.dp)
-                                .height(200.dp)
+                                .widthIn(max = 240.dp)
+                                .heightIn(max = 260.dp)
                                 .clip(RoundedCornerShape(12.dp)),
                         )
                     } else {
-                        Text("📷 Photo", color = contentColor, fontSize = 14.sp, modifier = Modifier.padding(10.dp))
+                        Column(
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .width(210.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(HolocallColors.SecondaryBackground)
+                                .padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(Icons.Default.BrokenImage, null, tint = HolocallColors.TextSecondary, modifier = Modifier.size(28.dp))
+                            Text(
+                                if (mediaUrl == null) "Photo attachment is unavailable" else "Photo couldn't load",
+                                color = HolocallColors.TextPrimary,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (mediaUrl != null) {
+                                TextButton(onClick = { imageFailed = false; retryIndex++ }) { Text("Try again") }
+                            }
+                        }
                     }
                 }
                 "FILE" -> {
-                    Text(
-                        "📎 ${message.type}",
-                        color = contentColor,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(10.dp),
-                    )
+                    val attachmentContext = LocalContext.current
+                    val isVideo = message.mediaMimeType?.startsWith("video/") == true ||
+                        message.mediaMimeType.isNullOrBlank() && message.text?.startsWith("video:") == true
+                    var openingAttachment by remember(message.id) { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier
+                            .widthIn(min = 190.dp, max = 250.dp)
+                            .clickable(enabled = !openingAttachment) {
+                                openingAttachment = true
+                                onDownloadAttachment(message) { file, error ->
+                                    openingAttachment = false
+                                    if (file == null) {
+                                        android.widget.Toast.makeText(
+                                            attachmentContext,
+                                            error ?: "Couldn't download this attachment",
+                                            android.widget.Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else {
+                                        runCatching {
+                                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                                attachmentContext,
+                                                "${attachmentContext.packageName}.fileprovider",
+                                                file,
+                                            )
+                                            val mime = message.mediaMimeType
+                                                ?: attachmentContext.contentResolver.getType(uri)
+                                                ?: "application/octet-stream"
+                                            attachmentContext.startActivity(
+                                                Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(uri, mime)
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                },
+                                            )
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(
+                                                attachmentContext,
+                                                "No app can open this ${if (isVideo) "video" else "file"}",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (isVideo) Icons.Default.PlayCircle else Icons.Default.InsertDriveFile,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                message.mediaFileName ?: if (isVideo) "Video" else "File attachment",
+                                color = contentColor,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                            )
+                            Text(
+                                if (openingAttachment) "Downloading…" else message.mediaMimeType ?: "Tap to open",
+                                color = contentColor.copy(alpha = 0.75f),
+                                fontSize = 10.sp,
+                            )
+                        }
+                        if (openingAttachment) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
                 }
                 "SYSTEM" -> {
                     Text(
@@ -1058,9 +1281,10 @@ private fun MessageBubble(
                 if (message.mine) {
                     Spacer(Modifier.width(3.dp))
                     Icon(
-                        Icons.Default.DoneAll,
-                        contentDescription = "Delivered",
-                        tint = HolocallColors.TextPrimary.copy(alpha = 0.85f),
+                        if (message.readAt != null) Icons.Default.DoneAll else Icons.Default.Done,
+                        contentDescription = if (message.readAt != null) "Seen" else "Sent",
+                        tint = if (message.readAt != null) HolocallColors.PrimaryBlue
+                            else HolocallColors.TextPrimary.copy(alpha = 0.78f),
                         modifier = Modifier.size(12.dp),
                     )
                 }

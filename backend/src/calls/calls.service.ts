@@ -75,14 +75,11 @@ export class CallsService {
     const storedCallType =
       dto.callType === 'STANDARD' ? 'VIDEO' : dto.callType === 'AR' ? 'HOLOGRAM' : dto.callType;
 
-    // Serialize the active-call check and creation. Checking only the exact
-    // direction allowed A→B and B→A to ring simultaneously; a non-atomic
-    // check also admitted duplicate sessions under fast repeated taps.
+    // Serialize the active-call check and creation. Block overlapping calls
+    // for either participant, not only duplicate calls between this pair.
+    const participants = [callerId, dto.receiverId];
     const activeCallWhere = {
-      OR: [
-        { callerId, receiverId: dto.receiverId },
-        { callerId: dto.receiverId, receiverId: callerId },
-      ],
+      OR: [{ callerId: { in: participants } }, { receiverId: { in: participants } }],
       status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
     };
     const sessionToken = uuidv4();
@@ -96,7 +93,9 @@ export class CallsService {
             select: { id: true },
           });
           if (activeCall) {
-            throw new BadRequestException('A call between you two is already active');
+            throw new BadRequestException(
+              'You or the person you are calling is already in another call',
+            );
           }
 
           const call = await tx.call.create({
@@ -141,7 +140,10 @@ export class CallsService {
             where: activeCallWhere,
             select: { id: true },
           });
-          if (activeCall) throw new BadRequestException('A call between you two is already active');
+          if (activeCall)
+            throw new BadRequestException(
+              'You or the person you are calling is already in another call',
+            );
         }
         throw error;
       });
@@ -184,6 +186,16 @@ export class CallsService {
             if (existingSession) return { call, session: existingSession };
             throw new BadRequestException('Call is connected on another session');
           }
+
+          const otherActiveCall = await tx.call.findFirst({
+            where: {
+              id: { not: callId },
+              OR: [{ callerId: userId }, { receiverId: userId }],
+              status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+            },
+            select: { id: true },
+          });
+          if (otherActiveCall) throw new BadRequestException('You are already in another call');
 
           const now = new Date();
           const claim = await tx.call.updateMany({

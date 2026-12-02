@@ -16,9 +16,9 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { MediaService } from './media.service';
 
 /**
- * DB-backed media upload/download (avatars, voice notes).
- * GET requires a valid JWT so media is never publicly crawlable; clients
- * attach `Authorization: Bearer …` (including image loaders via headers map).
+ * DB-backed media upload/download (images, voice notes, short videos and files).
+ * GET requires a valid JWT and a media-sharing relationship; clients attach
+ * `Authorization: Bearer …` (including image loaders via headers map).
  */
 @ApiTags('media')
 @ApiBearerAuth()
@@ -27,7 +27,7 @@ export class MediaController {
   constructor(private readonly media: MediaService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Upload media (image/audio ≤3.5MB) → { mediaId, url }' })
+  @ApiOperation({ summary: 'Upload supported media (≤3.5MB) → { mediaId, url }' })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 3_500_000 } }))
   async upload(@CurrentUser('id') userId: string, @UploadedFile() file: Express.Multer.File) {
     if (!file) {
@@ -53,10 +53,11 @@ export class MediaController {
       'Cache-Control': 'private, no-store',
       Vary: 'Authorization',
       'Accept-Ranges': 'none',
+      'X-Content-Type-Options': 'nosniff',
     });
     return new StreamableFile(Buffer.from(row.data), {
       type: row.mime,
-      disposition: 'inline',
+      disposition: row.kind === 'file' ? 'attachment' : 'inline',
     });
   }
 }

@@ -34,6 +34,22 @@ export class MediaService {
     'audio/ogg',
     'audio/wav',
     'audio/webm',
+    'video/mp4',
+    'video/webm',
+    'video/3gpp',
+    'video/quicktime',
+    'application/pdf',
+    'text/plain',
+    'application/zip',
+    'application/x-zip-compressed',
+    'text/csv',
+    'application/msword',
+    'application/vnd.ms-excel',
+    'application/vnd.ms-powerpoint',
+    'application/rtf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   ];
 
   constructor(private readonly prisma: PrismaService) {}
@@ -56,7 +72,13 @@ export class MediaService {
       });
     }
 
-    const kind = mime.startsWith('image/') ? 'image' : 'audio';
+    const kind = mime.startsWith('image/')
+      ? 'image'
+      : mime.startsWith('audio/')
+        ? 'audio'
+        : mime.startsWith('video/')
+          ? 'video'
+          : 'file';
     const row = await this.prisma.media.create({
       data: {
         ownerId,

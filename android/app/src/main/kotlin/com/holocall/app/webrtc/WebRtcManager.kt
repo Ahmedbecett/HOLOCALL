@@ -1,6 +1,8 @@
 package com.holocall.app.webrtc
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.webrtc.*
 import timber.log.Timber
@@ -43,11 +45,14 @@ class WebRtcManager @Inject constructor(
     private var isSpeakerOn = true
     private var previousAudioMode: Int? = null
     private var previousSpeakerphoneOn: Boolean? = null
+    private var previousCommunicationDevice: AudioDeviceInfo? = null
+    private var previousCommunicationDeviceCaptured = false
 
     interface Listener {
         fun onIceCandidate(candidate: IceCandidate)
         fun onTrackAdded(track: MediaStreamTrack)
         fun onConnectionStateChange(state: PeerConnection.PeerConnectionState)
+        fun onIceConnectionStateChange(state: PeerConnection.IceConnectionState) {}
         fun onCallEnded()
     }
 
@@ -81,7 +86,9 @@ class WebRtcManager @Inject constructor(
         peerConnection = peerConnectionFactory?.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(signalingState: PeerConnection.SignalingState?) {}
 
-            override fun onIceConnectionChange(iceConnectionState: PeerConnection.IceConnectionState?) {}
+            override fun onIceConnectionChange(iceConnectionState: PeerConnection.IceConnectionState?) {
+                iceConnectionState?.let { listener?.onIceConnectionStateChange(it) }
+            }
 
             override fun onIceConnectionReceivingChange(receiving: Boolean) {}
 
@@ -288,7 +295,35 @@ class WebRtcManager @Inject constructor(
         if (previousAudioMode == null) previousAudioMode = audioManager.mode
         if (previousSpeakerphoneOn == null) previousSpeakerphoneOn = audioManager.isSpeakerphoneOn
         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isSpeakerphoneOn = speakerOn
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val routed = runCatching {
+                if (!previousCommunicationDeviceCaptured) {
+                    previousCommunicationDevice = audioManager.communicationDevice
+                    previousCommunicationDeviceCaptured = true
+                }
+                val preferredTypes = if (speakerOn) {
+                    listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                } else {
+                    listOf(
+                        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                        AudioDeviceInfo.TYPE_BLE_HEADSET,
+                        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+                    )
+                }
+                val target = audioManager.availableCommunicationDevices.firstOrNull { it.type in preferredTypes }
+                target != null && audioManager.setCommunicationDevice(target)
+            }.onFailure { Timber.w(it, "Could not select the requested call audio route") }
+                .getOrDefault(false)
+            if (!routed) {
+                @Suppress("DEPRECATION")
+                runCatching { audioManager.isSpeakerphoneOn = speakerOn }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = speakerOn
+        }
         Timber.d("Speaker ${if (speakerOn) "ON" else "OFF"}")
     }
 
@@ -302,28 +337,62 @@ class WebRtcManager @Inject constructor(
         val pc = peerConnection ?: run { onResult(null, null); return }
         try {
             pc.getStats { report ->
-                var rttMs: Int? = null
-                var isRelay: Boolean? = null
-                for ((_, stats) in report.statsMap) {
-                    if (stats.type == "candidate-pair" &&
-                        (stats.members["state"] == "succeeded" || stats.members["nominated"] == true)
-                    ) {
-                        val rtt = stats.members["currentRoundTripTime"] as? Number
-                        if (rtt != null) rttMs = (rtt.toDouble() * 1000).toInt()
+                val stats = report.statsMap.values
+                val localCandidateTypes = stats
+                    .filter { it.type == "local-candidate" }
+                    .mapNotNull { candidate ->
+                        (candidate.id to (candidate.members["candidateType"] as? String))
+                            .takeIf { (id, type) -> id.isNotBlank() && type != null }
                     }
-                    if (stats.type == "local-candidate" &&
-                        stats.members["candidateType"] == "relay"
-                    ) {
-                        // Any relay local-candidate exists; authoritative selection
-                        // comes from the pair's localCandidateId when present.
-                        isRelay = true
-                    }
+                    .toMap()
+                val selectedPair = stats.firstOrNull { pair ->
+                    pair.type == "candidate-pair" &&
+                        (pair.members["selected"] == true || pair.members["nominated"] == true)
+                }
+                val rttMs = (selectedPair?.members?.get("currentRoundTripTime") as? Number)
+                    ?.let { (it.toDouble() * 1000).toInt() }
+                val localCandidateId = selectedPair?.members?.get("localCandidateId") as? String
+                val isRelay = localCandidateId?.let { id ->
+                    localCandidateTypes[id]?.equals("relay", ignoreCase = true)
                 }
                 onResult(rttMs, isRelay)
             }
         } catch (t: Throwable) {
             Timber.w(t, "getStats failed")
             onResult(null, null)
+        }
+    }
+
+    /**
+     * Sample the already-running WebRTC capture graph for the local microphone
+     * level. This deliberately avoids opening a second AudioRecord against the
+     * same microphone, which can cause Android to mute one of the two clients.
+     */
+    fun sampleLocalAudioLevel(onResult: (Float) -> Unit) {
+        if (isMuted) {
+            onResult(0f)
+            return
+        }
+        val pc = peerConnection ?: run { onResult(0f); return }
+        try {
+            pc.getStats { report ->
+                val localAudioLevel = report.statsMap.values
+                    .asSequence()
+                    .filter { stats -> stats.type in setOf("media-source", "track", "outbound-rtp") }
+                    .filter { stats ->
+                        stats.members["kind"] == "audio" || stats.members["mediaType"] == "audio" ||
+                            stats.type == "media-source"
+                    }
+                    .mapNotNull { stats -> stats.members["audioLevel"] as? Number }
+                    .map { it.toFloat() }
+                    .firstOrNull { it.isFinite() }
+                    ?.coerceIn(0f, 1f)
+                    ?: 0f
+                onResult(localAudioLevel)
+            }
+        } catch (error: Throwable) {
+            Timber.v(error, "WebRTC local audio level is not available")
+            onResult(0f)
         }
     }
 
@@ -362,15 +431,29 @@ class WebRtcManager @Inject constructor(
         listener = null
         isMuted = false
         isCameraEnabled = true
-        if (previousAudioMode != null || previousSpeakerphoneOn != null) {
+        if (previousAudioMode != null || previousSpeakerphoneOn != null || previousCommunicationDeviceCaptured) {
             runCatching {
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                previousSpeakerphoneOn?.let { audioManager.isSpeakerphoneOn = it }
+                val restoredCommunicationRoute =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && previousCommunicationDeviceCaptured) {
+                        val previousDevice = previousCommunicationDevice
+                        if (previousDevice != null) audioManager.setCommunicationDevice(previousDevice)
+                        else {
+                            audioManager.clearCommunicationDevice()
+                            true
+                        }
+                    } else false
+                if (!restoredCommunicationRoute) {
+                    @Suppress("DEPRECATION")
+                    previousSpeakerphoneOn?.let { audioManager.isSpeakerphoneOn = it }
+                }
                 audioManager.mode = previousAudioMode ?: android.media.AudioManager.MODE_NORMAL
             }.onFailure { Timber.w(it, "Could not restore audio routing") }
         }
         previousAudioMode = null
         previousSpeakerphoneOn = null
+        previousCommunicationDevice = null
+        previousCommunicationDeviceCaptured = false
         isSpeakerOn = true
 
         Timber.d("WebRTC closed")

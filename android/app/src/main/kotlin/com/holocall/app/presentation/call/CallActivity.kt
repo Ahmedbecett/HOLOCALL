@@ -44,7 +44,6 @@ import com.holocall.app.presence.DeviceInfoCollector
 import com.holocall.app.service.CallService
 import com.holocall.app.signaling.SignalingClient
 import com.holocall.app.webrtc.FaceTrackingSink
-import com.holocall.app.webrtc.MicLevelMeter
 import com.holocall.app.webrtc.LivePersonSegmenter
 import com.holocall.app.webrtc.WebRtcManager
 import com.holocall.calls.data.ActiveCallData
@@ -54,6 +53,7 @@ import com.holocall.common.util.safeApiCall
 import com.holocall.design.theme.HolocallTheme
 import com.holocall.messages.presentation.ChatScreen
 import com.holocall.messages.presentation.ChatViewModel
+import com.holocall.network.data.local.AudioCaptureCoordinator
 import com.holocall.network.data.local.CallPreferences
 import com.holocall.network.data.local.TokenManager
 import com.holocall.network.data.model.CreateConversationRequest
@@ -61,6 +61,7 @@ import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.webrtc.IceCandidate
@@ -70,6 +71,8 @@ import org.webrtc.PeerConnection
 import org.webrtc.SessionDescription
 import org.webrtc.SdpObserver
 import timber.log.Timber
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 /**
@@ -125,6 +128,7 @@ class CallActivity : ComponentActivity() {
     @Inject lateinit var webrtcManager: WebRtcManager
     @Inject lateinit var tokenManager: TokenManager
     @Inject lateinit var apiClient: HolocallApiClient
+    @Inject lateinit var audioCaptureCoordinator: AudioCaptureCoordinator
     private val callChatViewModel: ChatViewModel by viewModels()
 
     private val inCallChatVisibleState = mutableStateOf(false)
@@ -151,7 +155,13 @@ class CallActivity : ComponentActivity() {
     // Live lip-sync (Phase B1): local mic level -> peer over signaling;
     // the peer's level drives the hologram's mouth in real time.
     private val peerSpeakingLevel = mutableStateOf(0f)
-    private var micMeter: MicLevelMeter? = null
+    private var micLevelJob: kotlinx.coroutines.Job? = null
+    private val micStatsInFlight = AtomicBoolean(false)
+    private val pendingRemoteIceCandidates = ConcurrentLinkedQueue<IceCandidate>()
+    @Volatile private var remoteDescriptionReady = false
+    private var iceRestartJob: kotlinx.coroutines.Job? = null
+    private var iceRestartAttempts = 0
+    @Volatile private var latestIceState = PeerConnection.IceConnectionState.NEW
 
     // Facial presence (Phase B2): local face -> peer hologram; the peer's
     // face drives our hologram head/expression. PIP shows the real camera.
@@ -202,6 +212,7 @@ class CallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        audioCaptureCoordinator.beginCall()
 
         // Holographic Presence: consent store + honest ARCore support check.
         callPreferences = CallPreferences(this)
@@ -544,6 +555,11 @@ class CallActivity : ComponentActivity() {
                 runOnUiThread { peerConnectionState.value = state }
             }
 
+            override fun onIceConnectionStateChange(state: PeerConnection.IceConnectionState) {
+                Timber.i("ICE connection state: $state")
+                runOnUiThread { handleIceConnectionState(id, state) }
+            }
+
             override fun onCallEnded() {
                 runOnUiThread { callEndedSignal.value = true }
             }
@@ -576,21 +592,30 @@ class CallActivity : ComponentActivity() {
             }
 
             override fun onOffer(type: String, sdp: String, from: String) {
-                // Callee path: set the remote offer, then answer.
+                // Buffer trickle candidates until the remote description is applied.
+                remoteDescriptionReady = false
                 val remoteSdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
                 webrtcManager.setRemoteDescription(remoteSdp, simpleObserver(
-                    onSetSuccess = { createAndSendAnswer(id) },
-                    onSetFailure = { Timber.w("setRemoteDescription failed: $it") },
+                    onSetSuccess = {
+                        remoteDescriptionReady = true
+                        flushRemoteIceCandidates()
+                        createAndSendAnswer(id)
+                    },
+                    onSetFailure = { Timber.e("setRemoteDescription(offer) failed: $it") },
                 ))
             }
 
             override fun onAnswer(type: String, sdp: String, from: String) {
                 com.holocall.app.util.CallTonePlayer.stopAll()
-                // Caller path: apply the callee's answer.
+                remoteDescriptionReady = false
                 val remoteSdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
                 webrtcManager.setRemoteDescription(remoteSdp, simpleObserver(
-                    onSetSuccess = { Timber.d("Remote answer applied — call establishing") },
-                    onSetFailure = { Timber.w("setRemoteDescription(answer) failed: $it") },
+                    onSetSuccess = {
+                        remoteDescriptionReady = true
+                        flushRemoteIceCandidates()
+                        Timber.d("Remote answer applied — call establishing")
+                    },
+                    onSetFailure = { Timber.e("setRemoteDescription(answer) failed: $it") },
                 ))
             }
 
@@ -600,7 +625,8 @@ class CallActivity : ComponentActivity() {
                     candidate.optInt("sdpMLineIndex", 0),
                     candidate.optString("candidate"),
                 )
-                webrtcManager.addIceCandidate(ice)
+                if (remoteDescriptionReady) webrtcManager.addIceCandidate(ice)
+                else pendingRemoteIceCandidates.add(ice)
             }
 
             override fun onCallEnded(from: String) {
@@ -633,10 +659,23 @@ class CallActivity : ComponentActivity() {
             }
         })
 
-        // Live lip-sync (Phase B1): stream local mic amplitude to the peer;
-        // the peer's amplitude arrives via onSpeakingLevel -> hologram mouth.
-        micMeter = MicLevelMeter(this@CallActivity) { level -> client.sendSpeakingLevel(id, level) }
-        if (isMicOn) micMeter?.start()
+        // Lip-sync level comes from WebRTC's existing audio capture stats. Do
+        // not open a parallel AudioRecord while WebRTC owns the microphone.
+        micLevelJob = lifecycleScope.launch {
+            while (isActive && !callEndRequested) {
+                if (!isMicOn) {
+                    client.sendSpeakingLevel(id, 0f)
+                } else if (micStatsInFlight.compareAndSet(false, true)) {
+                    webrtcManager.sampleLocalAudioLevel { level ->
+                        micStatsInFlight.set(false)
+                        if (signalingClient === client) {
+                            client.sendSpeakingLevel(id, if (isMicOn) level else 0f)
+                        }
+                    }
+                }
+                delay(180)
+            }
+        }
 
         // Facial presence (Phase B2): the local face (from the very frames
         // the call sends) drives the peer's hologram head + smile.
@@ -674,26 +713,91 @@ class CallActivity : ComponentActivity() {
         client.joinRoom(id)
     }
 
-    private fun createAndSendOffer(id: String) {
-        webrtcManager.createOffer(MediaConstraints(), simpleObserver(
+    private fun createAndSendOffer(id: String, iceRestart: Boolean = false) {
+        if (callEndRequested) return
+        val constraints = MediaConstraints()
+        if (iceRestart) {
+            constraints.mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+        }
+        webrtcManager.createOffer(constraints, simpleObserver(
             onCreateSuccess = { sdp ->
-                webrtcManager.setLocalDescription(sdp, simpleObserver())
-                signalingClient?.sendOffer(id, sdp.type.canonicalForm(), sdp.description)
-                Timber.d("Offer sent")
+                // SDP must be installed before it is signaled; otherwise the
+                // peer can answer before this PeerConnection reaches have-local-offer.
+                webrtcManager.setLocalDescription(sdp, simpleObserver(
+                    onSetSuccess = {
+                        signalingClient?.sendOffer(id, sdp.type.canonicalForm(), sdp.description)
+                        Timber.i("${if (iceRestart) "ICE-restart o" else "O"}ffer sent")
+                    },
+                    onSetFailure = { Timber.e("setLocalDescription(offer) failed: $it") },
+                ))
             },
-            onCreateFailure = { Timber.w("createOffer failed: $it") },
+            onCreateFailure = { Timber.e("createOffer failed: $it") },
         ))
     }
 
     private fun createAndSendAnswer(id: String) {
+        if (callEndRequested) return
         webrtcManager.createAnswer(MediaConstraints(), simpleObserver(
             onCreateSuccess = { sdp ->
-                webrtcManager.setLocalDescription(sdp, simpleObserver())
-                signalingClient?.sendAnswer(id, sdp.type.canonicalForm(), sdp.description)
-                Timber.d("Answer sent")
+                webrtcManager.setLocalDescription(sdp, simpleObserver(
+                    onSetSuccess = {
+                        signalingClient?.sendAnswer(id, sdp.type.canonicalForm(), sdp.description)
+                        Timber.d("Answer sent")
+                    },
+                    onSetFailure = { Timber.e("setLocalDescription(answer) failed: $it") },
+                ))
             },
-            onCreateFailure = { Timber.w("createAnswer failed: $it") },
+            onCreateFailure = { Timber.e("createAnswer failed: $it") },
         ))
+    }
+
+    private fun flushRemoteIceCandidates() {
+        while (true) {
+            val candidate = pendingRemoteIceCandidates.poll() ?: break
+            webrtcManager.addIceCandidate(candidate)
+        }
+    }
+
+    private fun handleIceConnectionState(callId: String, state: PeerConnection.IceConnectionState) {
+        latestIceState = state
+        when (state) {
+            PeerConnection.IceConnectionState.CONNECTED,
+            PeerConnection.IceConnectionState.COMPLETED -> {
+                iceRestartAttempts = 0
+                iceRestartJob?.cancel()
+                iceRestartJob = null
+            }
+            PeerConnection.IceConnectionState.DISCONNECTED -> scheduleIceRestart(callId, 5_000)
+            PeerConnection.IceConnectionState.FAILED -> scheduleIceRestart(callId, 250)
+            else -> Unit
+        }
+    }
+
+    /** Caller-led ICE restart after a sustained outage; ordinary transient
+     * disconnects are allowed to recover automatically before renegotiation. */
+    private fun scheduleIceRestart(callId: String, waitMs: Long) {
+        if (!isCaller || callEndRequested || iceRestartAttempts >= 2 || iceRestartJob?.isActive == true) return
+        iceRestartJob = lifecycleScope.launch {
+            delay(waitMs)
+            if (callEndRequested || latestIceState == PeerConnection.IceConnectionState.CONNECTED ||
+                latestIceState == PeerConnection.IceConnectionState.COMPLETED
+            ) return@launch
+            if (latestIceState != PeerConnection.IceConnectionState.DISCONNECTED &&
+                latestIceState != PeerConnection.IceConnectionState.FAILED
+            ) return@launch
+
+            iceRestartAttempts += 1
+            Timber.w("Attempting ICE restart $iceRestartAttempts/2 for call $callId")
+            createAndSendOffer(callId, iceRestart = true)
+            delay(6_000)
+            val currentIceState = latestIceState
+            if (!callEndRequested && currentIceState != PeerConnection.IceConnectionState.CONNECTED &&
+                currentIceState != PeerConnection.IceConnectionState.COMPLETED && iceRestartAttempts < 2
+            ) {
+                iceRestartJob = null
+                scheduleIceRestart(callId, 500)
+            }
+        }
     }
 
     private fun simpleObserver(
@@ -809,12 +913,7 @@ class CallActivity : ComponentActivity() {
     private fun handleToggleMic() {
         isMicOn = !isMicOn
         webrtcManager.toggleMic(!isMicOn)
-        if (isMicOn) {
-            micMeter?.start()
-        } else {
-            micMeter?.stop()
-            callId?.let { signalingClient?.sendSpeakingLevel(it, 0f) }
-        }
+        if (!isMicOn) callId?.let { signalingClient?.sendSpeakingLevel(it, 0f) }
     }
 
     private fun handleToggleSpeaker() {
@@ -863,8 +962,12 @@ class CallActivity : ComponentActivity() {
         callChatViewModel.setChatVisible(false)
         super.onDestroy()
         com.holocall.app.util.CallTonePlayer.stopAll()
-        micMeter?.stop()
-        micMeter = null
+        micLevelJob?.cancel()
+        micLevelJob = null
+        iceRestartJob?.cancel()
+        iceRestartJob = null
+        pendingRemoteIceCandidates.clear()
+        remoteDescriptionReady = false
         faceSink?.close()
         personSegmenter?.close()
         personSegmenter = null
@@ -874,6 +977,7 @@ class CallActivity : ComponentActivity() {
         // Only tear down media when the user really leaves (not on rotation —
         // configChanges handles orientation; this activity only dies on finish).
         if (isFinishing) {
+            audioCaptureCoordinator.endCall()
             signalingClient?.disconnect()
             signalingClient = null
             webrtcManager.close()

@@ -117,6 +117,14 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       return { event: 'error', data: { message: 'Not authorized to join this call room' } };
     }
 
+    const roomSockets = await this.server.in(data.roomId).fetchSockets();
+    if (roomSockets.some((socket) => socket.data?.userId === userId && socket.id !== client.id)) {
+      return {
+        event: 'error',
+        data: { message: 'This account is already connected to this call' },
+      };
+    }
+
     client.join(data.roomId);
     // Tell everyone else in the room that this participant is ready.
     client.to(data.roomId).emit('peer-ready', { from: userId });

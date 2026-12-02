@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Work is capped at ~4 samples/second and has a single-frame in-flight guard,
  * so slower phones drop stale samples instead of building a memory/CPU queue.
  *
- * The mouth itself stays voice-driven (MicLevelMeter, Phase B1) which is
+ * The mouth itself stays voice-driven (WebRTC local audio stats, Phase B1) which is
  * tighter than per-frame lips analysis on a call budget.
  *
  * Everything degrades gracefully: any failure simply means no presence
