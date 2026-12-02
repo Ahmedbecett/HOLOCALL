@@ -183,7 +183,6 @@ fun ChatScreen(
                         DropdownMenu(
                             expanded = moreActionsOpen,
                             onDismissRequest = { moreActionsOpen = false },
-                            containerColor = HolocallColors.SurfaceCard,
                         ) {
                             DropdownMenuItem(
                                 text = { Text(if (searchOpen) "Close search" else "Search in chat", color = HolocallColors.TextPrimary) },
@@ -377,7 +376,6 @@ fun ChatScreen(
                     DropdownMenu(
                         expanded = attachmentMenu,
                         onDismissRequest = { attachmentMenu = false },
-                        containerColor = HolocallColors.SurfaceCard,
                     ) {
                         DropdownMenuItem(
                             text = { Text("Photo", color = HolocallColors.TextPrimary) },
@@ -453,7 +451,6 @@ fun ChatScreen(
                     DropdownMenu(
                         expanded = sendMenu,
                         onDismissRequest = { sendMenu = false },
-                        containerColor = HolocallColors.SurfaceCard,
                     ) {
                         Text(
                             "Schedule for:",

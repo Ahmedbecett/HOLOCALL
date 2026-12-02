@@ -121,7 +121,6 @@ fun HomeScreen(
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
-                            containerColor = HolocallColors.SurfaceCard,
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Moments", color = HolocallColors.TextPrimary) },

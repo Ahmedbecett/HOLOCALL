@@ -531,7 +531,6 @@ private fun CallPickerRow(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = HolocallColors.SurfaceCard,
         ) {
             options.forEach { option ->
                 DropdownMenuItem(
