@@ -61,10 +61,10 @@ fun AvatarCreationScreen(
 
     // Navigate to customization as soon as the GLB export finishes.
     LaunchedEffect(creationState) {
-        when (creationState) {
+        when (val currentState = creationState) {
             AvatarCreationState.Completed -> onCompleted()
             is AvatarCreationState.Error -> {
-                startError = creationState.message
+                startError = currentState.message
                 currentStep = 2
             }
             else -> Unit
