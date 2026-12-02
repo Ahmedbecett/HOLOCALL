@@ -3,6 +3,7 @@
 package com.holocall.messages.presentation
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -91,10 +92,23 @@ fun MessagesScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         items(conversations) { conversation ->
-                            ConversationListItem(
-                                conversation = conversation,
-                                onClick = { onOpenConversation(conversation.id, conversation.otherUserId, conversation.otherUserName) },
-                            )
+                            var pinMenu by remember { mutableStateOf(false) }
+                            Box {
+                                ConversationListItem(
+                                    conversation = conversation,
+                                    onClick = { onOpenConversation(conversation.id, conversation.otherUserId, conversation.otherUserName) },
+                                    onLongClick = { pinMenu = true },
+                                )
+                                DropdownMenu(expanded = pinMenu, onDismissRequest = { pinMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (conversation.pinned) "Unpin" else "Pin to top") },
+                                        onClick = {
+                                            pinMenu = false
+                                            viewModel?.setPinned(conversation.id, !conversation.pinned)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -120,14 +134,17 @@ fun MessagesScreen(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationListItem(
     conversation: ConversationItem,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
     ) {
         Row(
@@ -147,11 +164,22 @@ private fun ConversationListItem(
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = conversation.otherUserName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = HolocallColors.TextPrimary,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (conversation.pinned) {
+                        Icon(
+                            Icons.Default.PushPin,
+                            contentDescription = "Pinned",
+                            tint = HolocallColors.PrimaryBlue,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = conversation.otherUserName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = HolocallColors.TextPrimary,
+                    )
+                }
                 Text(
                     text = conversation.lastMessage ?: "",
                     style = MaterialTheme.typography.bodySmall,

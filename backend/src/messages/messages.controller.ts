@@ -35,6 +35,23 @@ export class MessagesController {
     return this.messagesService.createConversation(userId, dto);
   }
 
+  @Get('sync')
+  @ApiOperation({ summary: 'Delta sync across my conversations since a timestamp' })
+  @ApiQuery({ name: 'since', required: true })
+  async sync(@CurrentUser('id') userId: string, @Query('since') since: string) {
+    return this.messagesService.sync(userId, String(since || ''));
+  }
+
+  @Post(':id/pin')
+  @ApiOperation({ summary: 'Pin or unpin a conversation (per-user)' })
+  async setPinned(
+    @CurrentUser('id') userId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: { pinned?: boolean },
+  ) {
+    return this.messagesService.setPinned(userId, id, body?.pinned !== false);
+  }
+
   @Get(':id/messages')
   @ApiOperation({ summary: 'Get messages in a conversation' })
   @ApiQuery({ name: 'page', required: false })

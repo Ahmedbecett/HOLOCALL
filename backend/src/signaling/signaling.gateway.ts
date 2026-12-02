@@ -259,6 +259,48 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
    * hologram's lip-sync (Phase B1). Tiny payload, ~15 msgs/sec; relayed
    * inside the call room only, level clamped for safety.
    */
+
+  /**
+   * HOLO Rooms (stage E): voice presence inside a persistent room. Same
+   * WebRTC primitives as calls (peer-ready / offer / answer / ice /
+   * speaking-level / presence) but the channel is a rooms-table id and the
+   * gate is room membership instead of a 1:1 call pair.
+   */
+  @SubscribeMessage('holo-join')
+  async handleHoloJoin(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string },
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    const room = await this.prisma.room.findUnique({ where: { id: data?.roomId } });
+    if (!room || !room.isActive) {
+      return { event: 'error', data: { message: 'Room not found or ended' } };
+    }
+    const participant = await this.prisma.roomParticipant.findUnique({
+      where: { roomId_userId: { roomId: room.id, userId } },
+    });
+    if (!participant || participant.leftAt) {
+      this.logger.warn(`holo-join denied: user=${userId} room=${room.id}`);
+      return { event: 'error', data: { message: 'Join the room via REST first' } };
+    }
+    client.join(room.id);
+    client.to(room.id).emit('peer-ready', { from: userId, room: room.id, role: participant.role });
+    return { event: 'holo-joined', data: { roomId: room.id, role: participant.role } };
+  }
+
+  @SubscribeMessage('holo-leave')
+  async handleHoloLeave(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string },
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    client.leave(data?.roomId);
+    client.to(data?.roomId).emit('peer-left', { from: userId, room: data?.roomId });
+    return { event: 'holo-left', data: { roomId: data?.roomId } };
+  }
+
   @SubscribeMessage('speaking-level')
   handleSpeakingLevel(
     @ConnectedSocket() client: AuthenticatedSocket,

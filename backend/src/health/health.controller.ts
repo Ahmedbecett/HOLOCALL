@@ -14,7 +14,16 @@ export class HealthController {
     private readonly appwrite: AppwriteService,
   ) {}
 
-  @Get()
+  
+  @Get('time')
+  @Public()
+  @ApiOperation({ summary: 'Server UTC time (sync anchor for offline catch-up + timezones)' })
+  serverTime() {
+    const now = new Date();
+    return { utc: now.toISOString(), epochMs: now.getTime(), timezone: 'UTC' };
+  }
+
+@Get()
   @Public()
   @ApiOperation({ summary: 'Health check endpoint' })
   async healthCheck() {

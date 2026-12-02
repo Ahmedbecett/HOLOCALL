@@ -339,6 +339,7 @@ data class ConversationResponse(
     @SerializedName("lastMessage") val lastMessage: LastMessage?,
     @SerializedName("unreadCount") val unreadCount: Int = 0,
     @SerializedName("groupMembers") val groupMembers: List<ContactResponse> = emptyList(),
+    @SerializedName("pinned") val pinned: Boolean = false,
 )
 
 data class LastMessage(
@@ -356,6 +357,8 @@ data class SendMessageRequest(
     // Voice notes (mediaId from /media upload), location shares (lat/lng),
     // and any future per-type metadata live here.
     @SerializedName("metadata") val metadata: Map<String, Any?>? = null,
+    // Stage A: ISO-8601 schedule time — server stores status=scheduled until due.
+    @SerializedName("scheduledAt") val scheduledAt: String? = null,
 )
 
 data class MediaUploadResponse(
@@ -521,4 +524,135 @@ data class ResetPasswordRequest(
     @SerializedName("email") val email: String,
     @SerializedName("code") val code: String,
     @SerializedName("newPassword") val newPassword: String,
+)
+
+// ============================================
+// Stage A: pin chats / scheduled messages / sync
+// ============================================
+
+data class PinRequest(
+    @SerializedName("pinned") val pinned: Boolean = true,
+)
+
+data class PinResponse(
+    @SerializedName("conversationId") val conversationId: String,
+    @SerializedName("pinned") val pinned: Boolean,
+)
+
+data class ConversationDelta(
+    @SerializedName("id") val id: String,
+    @SerializedName("updatedAt") val updatedAt: String,
+)
+
+data class SyncResponse(
+    @SerializedName("since") val since: String,
+    @SerializedName("now") val now: String,
+    @SerializedName("conversationCount") val conversationCount: Int,
+    @SerializedName("changedConversations") val changedConversations: List<ConversationDelta> = emptyList(),
+    @SerializedName("messages") val messages: List<MessageResponse> = emptyList(),
+    @SerializedName("hasMore") val hasMore: Boolean = false,
+)
+
+// ============================================
+// Stage B: AI — STT / voice summaries / suggestions / rephrase
+// ============================================
+
+data class TranscribeRequest(
+    @SerializedName("mediaId") val mediaId: String,
+    @SerializedName("language") val language: String? = null,
+)
+
+data class TranscribeResponse(
+    @SerializedName("ok") val ok: Boolean,
+    @SerializedName("text") val text: String? = null,
+    @SerializedName("reason") val reason: String? = null,
+)
+
+data class VoiceSummaryResponse(
+    @SerializedName("ok") val ok: Boolean,
+    @SerializedName("transcript") val transcript: String? = null,
+    @SerializedName("summary") val summary: String? = null,
+    @SerializedName("reason") val reason: String? = null,
+)
+
+data class SuggestRepliesRequest(
+    @SerializedName("conversationId") val conversationId: String,
+)
+
+data class SuggestRepliesResponse(
+    @SerializedName("ok") val ok: Boolean,
+    @SerializedName("suggestions") val suggestions: List<String> = emptyList(),
+    @SerializedName("reason") val reason: String? = null,
+)
+
+data class RephraseRequest(
+    @SerializedName("text") val text: String,
+    @SerializedName("tone") val tone: String = "friendly",
+)
+
+data class RephraseResponse(
+    @SerializedName("ok") val ok: Boolean,
+    @SerializedName("rephrased") val rephrased: String? = null,
+    @SerializedName("reason") val reason: String? = null,
+)
+
+// ============================================
+// Stage E: HOLO Rooms
+// ============================================
+
+data class CreateRoomRequest(
+    @SerializedName("name") val name: String,
+    @SerializedName("topic") val topic: String? = null,
+    @SerializedName("maxSpeakers") val maxSpeakers: Int = 8,
+)
+
+data class RoomUser(
+    @SerializedName("id") val id: String,
+    @SerializedName("username") val username: String,
+    @SerializedName("displayName") val displayName: String,
+)
+
+data class RoomParticipantResponse(
+    @SerializedName("userId") val userId: String,
+    @SerializedName("role") val role: String,
+    @SerializedName("muted") val muted: Boolean = false,
+    @SerializedName("user") val user: RoomUser? = null,
+)
+
+data class RoomResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("topic") val topic: String? = null,
+    @SerializedName("hostId") val hostId: String,
+    @SerializedName("isActive") val isActive: Boolean = true,
+    @SerializedName("maxSpeakers") val maxSpeakers: Int = 8,
+    @SerializedName("createdAt") val createdAt: String? = null,
+    @SerializedName("host") val host: RoomUser? = null,
+    @SerializedName("participants") val participants: List<RoomParticipantResponse> = emptyList(),
+    @SerializedName("participantCount") val participantCount: Int = 0,
+)
+
+data class JoinRoomResponse(
+    @SerializedName("room") val room: RoomResponse? = null,
+    @SerializedName("participant") val participant: RoomParticipantResponse? = null,
+    @SerializedName("role") val role: String = "listener",
+)
+
+// ============================================
+// Stage G: block management
+// ============================================
+
+data class BlockedUserResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("user") val user: ContactResponse,
+    @SerializedName("createdAt") val createdAt: String,
+)
+
+data class SimpleOkResponse(
+    @SerializedName("ok") val ok: Boolean,
+)
+
+data class MuteRequest(
+    @SerializedName("muted") val muted: Boolean = true,
+    @SerializedName("targetUserId") val targetUserId: String? = null,
 )

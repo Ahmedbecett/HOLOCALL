@@ -190,6 +190,8 @@ model User {
   @@index([accountStatus])
   @@index([createdAt])
   @@map("users")
+  roomsHosted   Room[]            @relation("RoomHost")
+  roomVisits    RoomParticipant[] @relation("RoomUser")
 }
 
 // ============================================
@@ -361,6 +363,7 @@ model ConversationMember {
   userId         String   @map("user_id") @db.Uuid
   joinedAt       DateTime @default(now()) @map("joined_at")
   lastReadAt     DateTime? @map("last_read_at")
+  pinnedAt       DateTime? @map("pinned_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id])
@@ -377,6 +380,7 @@ model Message {
   encryptedPayload Json        @map("encrypted_payload")
   mediaStorageKey  String?     @map("media_storage_key")
   status           String      @default("sent")
+  scheduledAt      DateTime?   @map("scheduled_at")
   readAt           DateTime?   @map("read_at")
   createdAt        DateTime    @default(now()) @map("created_at")
   deletedAt        DateTime?   @map("deleted_at")
@@ -387,6 +391,41 @@ model Message {
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
+}
+
+model Room {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  topic       String?
+  hostId      String   @map("host_id") @db.Uuid
+  isActive    Boolean  @default(true) @map("is_active")
+  maxSpeakers Int      @default(8) @map("max_speakers")
+  createdAt   DateTime @default(now()) @map("created_at")
+  endedAt     DateTime? @map("ended_at")
+
+  host         User              @relation("RoomHost", fields: [hostId], references: [id])
+  participants RoomParticipant[]
+
+  @@index([hostId])
+  @@index([isActive])
+  @@map("rooms")
+}
+
+model RoomParticipant {
+  id        String    @id @default(uuid()) @db.Uuid
+  roomId    String    @map("room_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  role      String    @default("listener")
+  muted     Boolean   @default(false)
+  joinedAt  DateTime  @default(now()) @map("joined_at")
+  leftAt    DateTime? @map("left_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation("RoomUser", fields: [userId], references: [id])
+
+  @@unique([roomId, userId])
+  @@index([roomId])
+  @@map("room_participants")
 }
 
 model PasswordResetCode {

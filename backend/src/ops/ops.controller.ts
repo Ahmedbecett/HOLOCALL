@@ -168,7 +168,7 @@ export class OpsController {
   async applyAdditive(@Req() req: any) {
     await this.verifyGitHubActionsOidc(req);
 
-    const ADDITIVE_VERSION = 'additive-4-moments-presence';
+    const ADDITIVE_VERSION = 'additive-5-pin-scheduled-rooms';
     const STATEMENTS: string[] = [
       // Voice-note / avatar storage (DB-backed, bytea).
       `CREATE TABLE IF NOT EXISTS "media" (
@@ -238,6 +238,36 @@ export class OpsController {
             ALTER TABLE "moment_views" ADD CONSTRAINT "moment_views_viewer_id_fkey" FOREIGN KEY ("viewer_id") REFERENCES "users"("id") ON DELETE CASCADE;
           END IF;
         END $$`,
+
+      // additive-5: pin chats, scheduled messages, HOLO Rooms (all nullable/additive)
+      `ALTER TABLE "conversation_members" ADD COLUMN IF NOT EXISTS "pinned_at" TIMESTAMP(3)`,
+      `ALTER TABLE "messages" ADD COLUMN IF NOT EXISTS "scheduled_at" TIMESTAMP(3)`,
+      `CREATE TABLE IF NOT EXISTS "rooms" (
+          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+          "name" TEXT NOT NULL,
+          "topic" TEXT,
+          "host_id" UUID NOT NULL,
+          "is_active" BOOLEAN NOT NULL DEFAULT true,
+          "max_speakers" INTEGER NOT NULL DEFAULT 8,
+          "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "ended_at" TIMESTAMP(3),
+          CONSTRAINT "rooms_pkey" PRIMARY KEY ("id")
+      )`,
+      `CREATE TABLE IF NOT EXISTS "room_participants" (
+          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+          "room_id" UUID NOT NULL,
+          "user_id" UUID NOT NULL,
+          "role" TEXT NOT NULL DEFAULT 'listener',
+          "muted" BOOLEAN NOT NULL DEFAULT false,
+          "joined_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "left_at" TIMESTAMP(3),
+          CONSTRAINT "room_participants_pkey" PRIMARY KEY ("id")
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "room_participants_room_id_user_id_key" ON "room_participants"("room_id", "user_id")`,
+      `CREATE INDEX IF NOT EXISTS "rooms_host_id_idx" ON "rooms"("host_id")`,
+      `CREATE INDEX IF NOT EXISTS "rooms_is_active_idx" ON "rooms"("is_active")`,
+      `CREATE INDEX IF NOT EXISTS "room_participants_room_id_idx" ON "room_participants"("room_id")`,
+      `CREATE INDEX IF NOT EXISTS "messages_scheduled_at_status_idx" ON "messages"("scheduled_at", "status")`,
     ];
 
     // Cheap short-circuit (but statements remain idempotent so it's safe to

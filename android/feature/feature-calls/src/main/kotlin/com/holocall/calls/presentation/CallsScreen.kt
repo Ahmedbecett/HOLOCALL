@@ -74,33 +74,107 @@ fun CallsScreen(
             }
             is CallsState.Success -> {
                 val calls = (callsState as CallsState.Success).calls
-                if (calls.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(paddingValues),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "No calls yet",
-                            color = HolocallColors.TextSecondary,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                val roomsVm = viewModel
+                val roomsState by roomsVm?.roomsState?.collectAsState()
+                    ?: remember { mutableStateOf(CallsViewModel.RoomsState.Loading) }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // ===== Stage E: HOLO Rooms =====
+                    item(key = "rooms-header") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "HOLO Rooms",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = HolocallColors.TextPrimary,
+                                )
+                                Text(
+                                    "Group voice rooms — live now",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HolocallColors.TextSecondary,
+                                )
+                            }
+                            var showCreate by remember { mutableStateOf(false) }
+                            Button(onClick = { showCreate = true }) { Text("New room") }
+                            if (showCreate) {
+                                var name by remember { mutableStateOf("") }
+                                androidx.compose.material3.AlertDialog(
+                                    onDismissRequest = { showCreate = false },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showCreate = false
+                                            if (name.isNotBlank()) roomsVm?.createRoom(name.trim(), null)
+                                        }) { Text("Create") }
+                                    },
+                                    dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } },
+                                    title = { Text("New HOLO Room") },
+                                    text = {
+                                        OutlinedTextField(
+                                            value = name,
+                                            onValueChange = { name = it },
+                                            placeholder = { Text("Room name") },
+                                            singleLine = true,
+                                        )
+                                    },
+                                )
+                            }
+                        }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(paddingValues),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(calls) { call ->
-                            CallHistoryCard(
-                                call = call,
-                                onCallClick = { pendingContactId = call.contactId },
+                    when (roomsState) {
+                        is CallsViewModel.RoomsState.Success -> {
+                            val rooms = (roomsState as CallsViewModel.RoomsState.Success).rooms
+                            if (rooms.isEmpty()) {
+                                item(key = "rooms-empty") {
+                                    Text(
+                                        "No active rooms — create one and share it with friends",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = HolocallColors.TextSecondary,
+                                    )
+                                }
+                            }
+                            items(rooms, key = { "room-${it.id}" }) { room ->
+                                RoomCard(
+                                    room = room,
+                                    myUserId = null,
+                                    onJoin = {
+                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        roomsVm?.joinRoom(room.id) { roomId, info ->
+                                            val (nm, role) = info.split('|').let { it.getOrNull(0) to it.getOrNull(1) }
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                "Joined $nm as $role",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                    onEnd = { roomsVm?.endRoom(room.id) },
+                                )
+                            }
+                        }
+                        else -> {}
+                    }
+
+                    // ===== Call history =====
+                    if (calls.isEmpty()) {
+                        item(key = "calls-empty") {
+                            Text(
+                                "No calls yet",
+                                color = HolocallColors.TextSecondary,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(top = 12.dp),
                             )
                         }
+                    }
+                    items(calls, key = { "call-${it.id}" }) { call ->
+                        CallHistoryCard(
+                            call = call,
+                            onCallClick = { pendingContactId = call.contactId },
+                        )
                     }
                 }
             }
@@ -214,6 +288,50 @@ private fun CallHistoryCard(
 
             IconButton(onClick = { /* TODO: Call back */ }) {
                 Icon(Icons.Default.Phone, contentDescription = "Call Back", tint = HolocallColors.PrimaryBlue)
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun RoomCard(
+    room: com.holocall.network.data.model.RoomResponse,
+    myUserId: String?,
+    onJoin: () -> Unit,
+    onEnd: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier.size(48.dp),
+                shape = MaterialTheme.shapes.small,
+                color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Groups, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(room.name, style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
+                Text(
+                    "${room.participantCount} in room · host ${room.host?.displayName ?: room.host?.username ?: "—"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HolocallColors.TextSecondary,
+                )
+            }
+            Button(onClick = onJoin, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                Text("Join")
+            }
+            if (room.hostId == myUserId) {
+                TextButton(onClick = onEnd) { Text("End", color = HolocallColors.Error) }
             }
         }
     }

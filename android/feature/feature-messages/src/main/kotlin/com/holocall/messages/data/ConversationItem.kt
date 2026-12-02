@@ -8,4 +8,5 @@ data class ConversationItem(
     val lastMessage: String?,
     val lastMessageTime: String?,
     val unreadCount: Int,
+    val pinned: Boolean = false,
 )

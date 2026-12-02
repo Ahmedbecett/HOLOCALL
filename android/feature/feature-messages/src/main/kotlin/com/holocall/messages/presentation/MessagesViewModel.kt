@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
 import com.holocall.messages.data.ConversationItem
+import com.holocall.network.data.model.PinRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,17 @@ class MessagesViewModel @Inject constructor(
         loadConversations()
     }
 
+    /** Stage A: pin/unpin a conversation (server persists per-user). */
+    fun setPinned(conversationId: String, pinned: Boolean) {
+        viewModelScope.launch {
+            when (val result = safeApiCall { apiClient.setConversationPinned(conversationId, PinRequest(pinned)) }) {
+                is Result.Success -> loadConversations()
+                is Result.Error -> {}
+                is Result.Loading -> {}
+            }
+        }
+    }
+
     fun loadConversations() {
         viewModelScope.launch {
             _messagesState.value = MessagesState.Loading
@@ -42,6 +54,7 @@ class MessagesViewModel @Inject constructor(
                                 lastMessage = c.lastMessage?.messageType,
                                 lastMessageTime = c.lastMessage?.createdAt,
                                 unreadCount = 0, // TODO
+                                pinned = c.pinned,
                             )
                         }
                         _messagesState.value = MessagesState.Success(conversations)
