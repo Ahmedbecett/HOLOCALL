@@ -26,12 +26,11 @@ import { AppModule } from '../src/app.module';
 
 type Res = { status: number; body: any };
 
-/** Log every response to the annotation channel (job logs may be unreadable). */
+/** Log failures to the annotation channel (job logs may be unreadable).
+ *  Only errors are annotated — Actions caps annotations per step (~10). */
 function note(label: string, res: Res, okStatuses: number[]) {
-  const head = JSON.stringify(res.body || {}).slice(0, 240);
-  if (okStatuses.includes(res.status)) {
-    console.log(`::notice::FRN ${label} HTTP ${res.status}`);
-  } else {
+  if (!okStatuses.includes(res.status)) {
+    const head = JSON.stringify(res.body || {}).slice(0, 240);
     console.log(`::error::FRN ${label} UNEXPECTED HTTP ${res.status} body=${head}`);
   }
 }
@@ -119,6 +118,16 @@ describe('Friend request system (e2e, two real accounts)', () => {
   });
 
   it('send → direction-aware search → accept → contacts → chat (full accept flow)', async () => {
+    try {
+      await acceptFlow();
+    } catch (err) {
+      console.log(`::error::FRN T1 FAIL: ${(err as Error).message?.slice(0, 300)}`);
+      throw err;
+    }
+    console.log('::notice::FRN T1 PASS — full accept flow verified');
+  });
+
+  async function acceptFlow() {
     const A = await registerAccount('A');
     const B = await registerAccount('B');
     console.log(`::notice::FRN ids A=${A.id} B=${B.id}`);
@@ -229,10 +238,21 @@ describe('Friend request system (e2e, two real accounts)', () => {
       token: B.token,
       ok: [200],
     });
-    expect((msgs.body as any[]).some((m) => m.content === 'hello from A')).toBe(true);
-  });
+    const msgList: any[] = Array.isArray(msgs.body) ? msgs.body : (msgs.body?.items ?? []);
+    expect(msgList.some((m) => m.content === 'hello from A')).toBe(true);
+  }
 
   it('reject → no friendship, no re-processing, re-send allowed later', async () => {
+    try {
+      await rejectFlow();
+    } catch (err) {
+      console.log(`::error::FRN T2 FAIL: ${(err as Error).message?.slice(0, 300)}`);
+      throw err;
+    }
+    console.log('::notice::FRN T2 PASS — reject flow verified');
+  });
+
+  async function rejectFlow() {
     const C = await registerAccount('C');
     const D = await registerAccount('D');
 
@@ -275,9 +295,19 @@ describe('Friend request system (e2e, two real accounts)', () => {
     expect(resend.status).toBe(201);
     expect(resend.body.status).toBe('PENDING');
     expect(resend.body.id).toBe(requestId);
-  });
+  }
 
   it('sent-requests endpoint lists outgoing pending requests', async () => {
+    try {
+      await sentFlow();
+    } catch (err) {
+      console.log(`::error::FRN T3 FAIL: ${(err as Error).message?.slice(0, 300)}`);
+      throw err;
+    }
+    console.log('::notice::FRN T3 PASS — sent endpoint verified');
+  });
+
+  async function sentFlow() {
     const E = await registerAccount('E');
     const F = await registerAccount('F');
 
@@ -295,5 +325,5 @@ describe('Friend request system (e2e, two real accounts)', () => {
     expect(
       (sent.body as any[]).some((r) => r.id === requestId && r.receiver.id === F.id),
     ).toBe(true);
-  });
+  }
 });
