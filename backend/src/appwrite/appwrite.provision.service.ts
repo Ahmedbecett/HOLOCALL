@@ -319,11 +319,6 @@ export class AppwriteProvisionService {
     for (let i = 0; i < 20; i++) {
       await this.appwrite.deleteDocument(HOLOCALL_DATABASE_ID, 'messageStatus', `probe-${ts}-${i}`);
     }
-    } catch (e) {
-      // Never let a test crash the endpoint — record and continue.
-      report.tests['test_block_error'] = String(e instanceof Error ? e.message : e).slice(0, 160);
-      notes.push(`live tests aborted early: ${String(e instanceof Error ? e.message : e).slice(0, 120)}`);
-    }
 
     // 6h) Backup/restore semantics (category 8): delete → recreate with the
     // SAME id → verify content reads back intact. Platform-level backups are
@@ -351,6 +346,11 @@ export class AppwriteProvisionService {
       (brRead.data as { status?: string })?.status === 'delivered';
     report.tests['backup_restore'] = restored ? 'PASS (delete→recreate→verify)' : `FAIL (${brCreate1.status}/${brCreate2.status}/${brRead.status})`;
     await this.appwrite.deleteDocument(HOLOCALL_DATABASE_ID, 'messageStatus', brId);
+    } catch (e) {
+      // Never let a test crash the endpoint — record and continue.
+      report.tests['test_block_error'] = String(e instanceof Error ? e.message : e).slice(0, 160);
+      notes.push(`live tests aborted early: ${String(e instanceof Error ? e.message : e).slice(0, 120)}`);
+    }
 
     // ---- 7) All data sources connected (the unified layer) ----
     report.dataSources = {
