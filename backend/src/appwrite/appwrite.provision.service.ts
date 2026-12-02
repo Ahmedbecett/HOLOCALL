@@ -158,18 +158,19 @@ export class AppwriteProvisionService {
       }
     }
 
-    // ---- 3) Wait until attributes are AVAILABLE (bounded) ----
-    const deadline = Date.now() + 100_000;
+    // ---- 3) Wait until attributes are AVAILABLE (bounded, parallel polls) ----
+    const deadline = Date.now() + 60_000;
     let allReady = false;
     while (Date.now() < deadline && !allReady) {
-      allReady = true;
-      for (const spec of COLLECTIONS) {
-        const col = await this.appwrite.getCollection(HOLOCALL_DATABASE_ID, spec.id);
-        const ready = spec.attributes.every((a) =>
-          (col.data.attributes || []).some((x) => x.key === a.key && x.status === 'available'),
-        );
-        if (!ready) allReady = false;
-      }
+      const cols = await Promise.all(
+        COLLECTIONS.map((spec) =>
+          this.appwrite.getCollection(HOLOCALL_DATABASE_ID, spec.id).catch(() => ({ status: 0, data: {} as { attributes?: Array<{ key: string; status: string }> } })),
+        ),
+      );
+      allReady = COLLECTIONS.every((spec, i) => {
+        const attrs = (cols[i].data as { attributes?: Array<{ key: string; status: string }> }).attributes || [];
+        return spec.attributes.every((a) => attrs.some((x) => x.key === a.key && x.status === 'available'));
+      });
       if (!allReady) await new Promise((r) => setTimeout(r, 5_000));
     }
 
@@ -212,7 +213,8 @@ export class AppwriteProvisionService {
       if (!report.storageBucket.created) notes.push(`bucket create HTTP ${created.status}`);
     }
 
-    // ---- 6) LIVE TESTS ----
+    // ---- 6) LIVE TESTS (fully guarded — every failure lands in the report) ----
+    try {
     const ts = Date.now().toString(36);
     // 6a) Account creation + session issuance (what Android login maps onto)
     const testUserId = `probe${ts}`.slice(0, 36);
@@ -344,6 +346,11 @@ export class AppwriteProvisionService {
       (brRead.data as { status?: string })?.status === 'delivered';
     report.tests['backup_restore'] = restored ? 'PASS (delete→recreate→verify)' : `FAIL (${brCreate1.status}/${brCreate2.status}/${brRead.status})`;
     await this.appwrite.deleteDocument(HOLOCALL_DATABASE_ID, 'messageStatus', brId);
+    } catch (e) {
+      // Never let a test crash the endpoint — record and continue.
+      report.tests['test_block_error'] = String(e instanceof Error ? e.message : e).slice(0, 160);
+      notes.push(`live tests aborted early: ${String(e instanceof Error ? e.message : e).slice(0, 120)}`);
+    }
 
     // ---- 7) All data sources connected (the unified layer) ----
     report.dataSources = {

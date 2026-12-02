@@ -71,6 +71,7 @@ jobs:
             "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
             -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC")
           echo "appwrite setup: HTTP $CODE"
+          echo "body head: $(head -c 200 /tmp/aw.json 2>/dev/null)"
           head -c 400 /tmp/aw.json; echo
           python3 - <<'PYE'
           import json
@@ -93,6 +94,9 @@ jobs:
           for k, v in (d.get('tests') or {}).items():
               lines.append(f"{k}={str(v)[:60]}")
           print(f"::notice::APPWRITE~{'~'.join(lines)[:2800]}")
+          if not d.get('keyValid'):
+              body = open('/tmp/aw.json','rb').read()[:240].decode('utf-8','replace')
+              print(f"::error::appwrite setup raw body: {body}")
           PYE
 
       - name: Generate schema DDL from prisma/schema.prisma
