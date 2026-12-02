@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.holocall.design.theme.HolocallColors
 import com.holocall.messages.data.ConversationItem
 
@@ -91,7 +92,22 @@ fun MessagesScreen(
                         contentPadding = PaddingValues(vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(conversations) { conversation ->
+                        var shownPinnedHeader = false
+                        var shownAllHeader = false
+                        conversations.forEach { conversation ->
+                            if (conversation.pinned && !shownPinnedHeader) {
+                                shownPinnedHeader = true
+                                item(key = "header-pinned") {
+                                    SectionLabel("PINNED")
+                                }
+                            }
+                            if (!conversation.pinned && !shownAllHeader) {
+                                shownAllHeader = true
+                                item(key = "header-all") {
+                                    if (shownPinnedHeader) SectionLabel("ALL CHATS")
+                                }
+                            }
+                            item(key = conversation.id) {
                             var pinMenu by remember { mutableStateOf(false) }
                             Box {
                                 ConversationListItem(
@@ -108,6 +124,7 @@ fun MessagesScreen(
                                         },
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -187,17 +204,48 @@ private fun ConversationListItem(
                     maxLines = 1,
                 )
             }
-            if (conversation.unreadCount > 0) {
-                Badge(
-                    containerColor = HolocallColors.PrimaryBlue,
-                ) {
-                    Text(
-                        text = "${conversation.unreadCount}",
-                        color = HolocallColors.TextPrimary,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = formatChatTime(conversation.lastMessageTime),
+                    color = HolocallColors.TextSecondary,
+                    fontSize = 11.sp,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                if (conversation.unreadCount > 0) {
+                    Badge(containerColor = HolocallColors.PrimaryBlue) {
+                        Text(
+                            text = "${conversation.unreadCount}",
+                            color = HolocallColors.TextPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+
+private fun formatChatTime(iso: String?): String {
+    if (iso.isNullOrBlank()) return ""
+    return runCatching {
+        val t = java.time.OffsetDateTime.parse(iso)
+        val now = java.time.OffsetDateTime.now()
+        val sameDay = t.toLocalDate() == now.toLocalDate()
+        when {
+            sameDay -> t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            t.toLocalDate() == now.minusDays(1).toLocalDate() -> "Yesterday"
+            else -> t.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))
+        }
+    }.getOrDefault("")
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = HolocallColors.TextSecondary,
+        modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp),
+    )
 }

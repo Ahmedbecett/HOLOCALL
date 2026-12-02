@@ -5,8 +5,10 @@ data class ConversationItem(
     val otherUserId: String,
     val otherUserName: String,
     val otherUserProfileImage: String?,
+    /** Friendly preview already mapped (📷 Photo / 🎤 Voice / text). */
     val lastMessage: String?,
     val lastMessageTime: String?,
     val unreadCount: Int,
     val pinned: Boolean = false,
+    val isOnline: Boolean = false,
 )
