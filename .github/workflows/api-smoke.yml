@@ -56,7 +56,7 @@ jobs:
           except Exception as e:
               raw = open('/tmp/health.json','rb').read()[:220].decode('utf-8','replace')
               print(f"::error::prod /health non-JSON ({e}) — body: {raw}")
-              print("::error::Every DB-touching path is failing while /api/ping stays alive — the production database (Neon) is refusing connections. If this is Neon free-tier compute-hours exhaustion, data is kept; check Neon Console → Project → Usage, or upgrade the plan to restore immediately.")
+              print("::error::Every Nest route is failing while /api/ping (standalone lambda) stays alive — AppModule runtime boot crash or DB refusal. Raw body above identifies which.")
               raise SystemExit(1)
           PYE
 
