@@ -2,6 +2,7 @@
 
 package com.holocall.settings.presentation
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
+    onOpenDevices: () -> Unit = {},
+    onOpenBlocked: () -> Unit = {},
     viewModel: SettingsViewModel? = null,
 ) {
     val settingsState by viewModel?.settingsState?.collectAsState() ?: remember {
@@ -51,6 +54,33 @@ fun SettingsScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // ===== Stage G: devices/sessions + blocked users =====
+            SettingsSection(title = "Privacy & devices") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenDevices() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Smartphone, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text("Devices & sessions", color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenBlocked() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Block, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text("Blocked users", color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
+                }
+            }
             // ===== Language ("all the languages of the world") =====
             var showLangDialog by remember { mutableStateOf(false) }
             var selectedLang by remember { mutableStateOf("") }

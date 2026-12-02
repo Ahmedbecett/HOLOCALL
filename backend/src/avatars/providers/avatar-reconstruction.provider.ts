@@ -51,7 +51,10 @@ export class AvatarReconstructionProvider {
    * Upload input photos to the reconstruction service.
    * Returns a provider job ID plus the AI-derived appearance profile.
    */
-  async uploadFiles(inputFileKeys: string[], storageService: StorageService): Promise<ProviderUploadResult> {
+  async uploadFiles(
+    inputFileKeys: string[],
+    storageService: StorageService,
+  ): Promise<ProviderUploadResult> {
     this.logger.log(`Uploading ${inputFileKeys.length} files to ${this.provider}`);
 
     // Free tier: nothing to upload anywhere — the photos already live in Supabase Storage.
@@ -62,7 +65,11 @@ export class AvatarReconstructionProvider {
     // photos are inspected so their digital human resembles them.
     const appearance = await this.analyzePhotos(inputFileKeys, storageService);
 
-    return { providerJobId, appearance: appearance?.profile ?? null, photoNotice: appearance?.reason ?? null };
+    return {
+      providerJobId,
+      appearance: appearance?.profile ?? null,
+      photoNotice: appearance?.reason ?? null,
+    };
   }
 
   /**
@@ -96,7 +103,9 @@ export class AvatarReconstructionProvider {
         return { profile: null, reason: analysis.reason };
       }
 
-      this.logger.log(`Gemini appearance analysis applied (${Object.keys(analysis.profile).join(', ')})`);
+      this.logger.log(
+        `Gemini appearance analysis applied (${Object.keys(analysis.profile).join(', ')})`,
+      );
       return { profile: analysis.profile, reason: null };
     } catch (err) {
       this.logger.warn(

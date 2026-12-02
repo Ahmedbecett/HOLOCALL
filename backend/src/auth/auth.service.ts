@@ -1,4 +1,10 @@
-import { Injectable, UnauthorizedException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  ConflictException,
+  BadRequestException,
+  Logger,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
@@ -266,7 +272,9 @@ export class AuthService {
       return { sent: true, via: 'push' };
     }
 
-    this.logger.warn(`No delivery channel for password reset (user ${user.id}) — configure SMTP_* env vars`);
+    this.logger.warn(
+      `No delivery channel for password reset (user ${user.id}) — configure SMTP_* env vars`,
+    );
     return { sent: false };
   }
 
@@ -307,7 +315,10 @@ export class AuthService {
 
     await this.prisma.$transaction([
       this.prisma.user.update({ where: { id: user.id }, data: { passwordHash } }),
-      this.prisma.passwordResetCode.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
+      this.prisma.passwordResetCode.update({
+        where: { id: record.id },
+        data: { usedAt: new Date() },
+      }),
     ]);
 
     return { ok: true };

@@ -31,7 +31,10 @@ export class MediaController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 3_500_000 } }))
   async upload(@CurrentUser('id') userId: string, @UploadedFile() file: Express.Multer.File) {
     if (!file) {
-      throw new BadRequestException({ code: 'NO_FILE', message: 'multipart field "file" required' });
+      throw new BadRequestException({
+        code: 'NO_FILE',
+        message: 'multipart field "file" required',
+      });
     }
     return this.media.store(userId, file);
   }

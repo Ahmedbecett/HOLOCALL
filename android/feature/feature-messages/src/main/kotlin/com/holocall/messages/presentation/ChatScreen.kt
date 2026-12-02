@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -197,6 +198,8 @@ fun ChatScreen(
                         imageAuthHeader = authHeader,
                         isGroup = state.isGroup,
                         onLongPress = { vm.setActionTarget(it) },
+                        onTranscribe = { vm.transcribeVoice(it) },
+                        voiceToolLoadingFor = state.voiceToolLoadingFor,
                         onOpenLocation = { lat, lng ->
                             runCatching {
                                 context.startActivity(
@@ -215,6 +218,32 @@ fun ChatScreen(
                     fontSize = 12.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     textAlign = TextAlign.Center,
+                )
+            }
+
+            // Stage B: AI reply suggestions (chips) above the composer
+            if (state.suggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.suggestions.take(3).forEach { sg ->
+                        SuggestionChip(
+                            onClick = { input = sg },
+                            label = { Text(sg, fontSize = 12.sp, maxLines = 1) },
+                        )
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { vm.loadSuggestions() }
+
+            // Stage A: scheduled-notice banner
+            state.scheduledNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    color = HolocallColors.Success,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
 
@@ -255,6 +284,25 @@ fun ChatScreen(
                     ),
                 )
 
+                // Stage B: AI rephrase of the draft (long-friendly menu)
+                var rephraseMenu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { rephraseMenu = true }, enabled = input.isNotBlank()) {
+                        Icon(Icons.Default.AutoFixHigh, "Rephrase", tint = HolocallColors.PrimaryBlue)
+                    }
+                    DropdownMenu(expanded = rephraseMenu, onDismissRequest = { rephraseMenu = false }) {
+                        listOf("friendly", "professional", "shorter").forEach { tone ->
+                            DropdownMenuItem(
+                                text = { Text(tone.replaceFirstChar { it.uppercase() }) },
+                                onClick = {
+                                    rephraseMenu = false
+                                    vm.rephraseDraft(input, tone)
+                                },
+                            )
+                        }
+                    }
+                }
+
                 // Attach photo
                 IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !state.sending) {
                     Icon(Icons.Default.AttachFile, "Send photo", tint = HolocallColors.PrimaryBlue)
@@ -276,22 +324,66 @@ fun ChatScreen(
                     )
                 }
 
-                // Send text
-                IconButton(
-                    onClick = {
-                        if (input.isNotBlank()) {
-                            vm.sendText(input)
-                            input = ""
+                // Send text (long-press = schedule)
+                var sendMenu by remember { mutableStateOf(false) }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    if (input.isNotBlank() && !state.sending) {
+                                        vm.sendText(input)
+                                        input = ""
+                                    }
+                                },
+                                onLongClick = { if (input.isNotBlank()) sendMenu = true },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            "Send",
+                            tint = HolocallColors.PrimaryBlue,
+                        )
+                    }
+                    DropdownMenu(expanded = sendMenu, onDismissRequest = { sendMenu = false }) {
+                        Text("Schedule for:", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
+                        listOf(15 to "15 minutes", 60 to "1 hour", 180 to "3 hours", 540 to "Tomorrow 9:00").forEach { (mins, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    sendMenu = false
+                                    vm.sendScheduled(input, mins)
+                                    input = ""
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Stage B: STT/summary result dialog
+            state.voiceToolResult?.let { vt ->
+                AlertDialog(
+                    onDismissRequest = { vm.dismissVoiceTool() },
+                    confirmButton = { TextButton(onClick = { vm.dismissVoiceTool() }) { Text("Close") } },
+                    title = { Text(if (vt.summary != null) "Voice summary" else "Transcript") },
+                    text = {
+                        Column {
+                            if (!vt.ok) {
+                                Text(vt.reason ?: "AI unavailable", color = HolocallColors.Error)
+                            } else {
+                                vt.summary?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                                vt.transcript?.let {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                                }
+                                if (vt.transcript == null && vt.summary == null) Text("No speech detected")
+                            }
                         }
                     },
-                    enabled = !state.sending,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        "Send",
-                        tint = HolocallColors.PrimaryBlue,
-                    )
-                }
+                )
             }
 
             // Reply bar (Messenger-style)
@@ -380,6 +472,51 @@ fun ChatScreen(
                 if (target.type == "TEXT" && target.text != null) {
                     ActionRow(Icons.Default.Translate, "Translate (HOLOCALL AI)") {
                         vm.translate(target)
+                    }
+                }
+                if (!target.mine) {
+                    ActionRow(Icons.Default.Block, "Block user") {
+                        vm.setActionTarget(null)
+                        vm.blockPeer { }
+                    }
+                    var showReport by remember { mutableStateOf(true) }
+                    ActionRow(Icons.Default.Flag, "Report user") {
+                        vm.setActionTarget(null)
+                        showReport = true
+                    }
+                    if (showReport) {
+                        var reason by remember { mutableStateOf("") }
+                        var type by remember { mutableStateOf("HARASSMENT") }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showReport = false },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    showReport = false
+                                    vm.reportPeer(type, reason.ifBlank { null }) { }
+                                }) { Text("Submit") }
+                            },
+                            dismissButton = { TextButton(onClick = { showReport = false }) { Text("Cancel") } },
+                            title = { Text("Report user") },
+                            text = {
+                                Column {
+                                    listOf("IMPERSONATION", "HARASSMENT", "INAPPROPRIATE_CONTENT", "SPAM", "OTHER").forEach { t ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth().clickable { type = t },
+                                        ) {
+                                            androidx.compose.material3.RadioButton(selected = type == t, onClick = { type = t })
+                                            Text(t.replace('_', ' '), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = reason,
+                                        onValueChange = { reason = it },
+                                        placeholder = { Text("Details (optional)") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            },
+                        )
                     }
                 }
                 ActionRow(Icons.Default.Close, "Cancel") {
@@ -471,6 +608,8 @@ private fun MessageBubble(
     imageAuthHeader: String,
     isGroup: Boolean,
     onLongPress: (ChatMessage) -> Unit,
+    onTranscribe: (ChatMessage) -> Unit = {},
+    voiceToolLoadingFor: String? = null,
 ) {
     val bubbleColor = if (message.mine) HolocallColors.PrimaryBlue else HolocallColors.SurfaceCard
     val contentColor = HolocallColors.TextPrimary
@@ -552,6 +691,26 @@ private fun MessageBubble(
                                         .background(contentColor.copy(alpha = 0.55f), RoundedCornerShape(2.dp)),
                                 )
                             }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        // Stage B: one-tap STT on any voice note
+                        if (voiceToolLoadingFor == message.id) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = contentColor,
+                            )
+                        } else {
+                            Text(
+                                "Aa",
+                                color = contentColor,
+                                fontSize = 11.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onTranscribe(message) }
+                                    .padding(horizontal = 4.dp),
+                            )
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(

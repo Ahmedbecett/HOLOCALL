@@ -63,10 +63,64 @@ class CallsViewModel @Inject constructor(
             }
         }
     }
+    // ========================= STAGE E: HOLO ROOMS =========================
+
+    private val _roomsState = MutableStateFlow<RoomsState>(RoomsState.Loading)
+    val roomsState: StateFlow<RoomsState> = _roomsState.asStateFlow()
+
+    sealed class RoomsState {
+        data object Loading : RoomsState()
+        data class Success(val rooms: List<com.holocall.network.data.model.RoomResponse>) : RoomsState()
+        data class Error(val message: String) : RoomsState()
+    }
+
+    init { loadRooms() } // second init block runs after the first — both run
+
+    fun loadRooms() {
+        viewModelScope.launch {
+            _roomsState.value = RoomsState.Loading
+            when (val r = safeApiCall { apiClient.getRooms() }) {
+                is Result.Success -> _roomsState.value = RoomsState.Success(r.data.body().orEmpty())
+                is Result.Error -> _roomsState.value = RoomsState.Error(r.message ?: "Failed to load rooms")
+                is Result.Loading -> {}
+            }
+        }
+    }
+
+    fun createRoom(name: String, topic: String?) {
+        viewModelScope.launch {
+            safeApiCall { apiClient.createRoom(com.holocall.network.data.model.CreateRoomRequest(name, topic)) }
+            loadRooms()
+        }
+    }
+
+    /** Join a room (server marks participant; voice rides the signaling socket). */
+    fun joinRoom(roomId: String, onJoined: (String, String) -> Unit) {
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.joinRoom(roomId) }) {
+                is Result.Success -> {
+                    val b = r.data.body()
+                    val roomName = b?.room?.name ?: ""
+                    val role = b?.role ?: "listener"
+                    onJoined(roomId, "$roomName|$role")
+                    loadRooms()
+                }
+                else -> loadRooms()
+            }
+        }
+    }
+
+    fun endRoom(roomId: String) {
+        viewModelScope.launch {
+            safeApiCall { apiClient.endRoom(roomId) }
+            loadRooms()
+        }
+    }
 }
 
 sealed class CallsState {
     data object Loading : CallsState()
     data class Success(val calls: List<CallHistoryItem>) : CallsState()
     data class Error(val message: String) : CallsState()
+
 }

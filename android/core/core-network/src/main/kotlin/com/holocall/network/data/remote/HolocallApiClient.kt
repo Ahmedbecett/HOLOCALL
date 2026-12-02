@@ -256,6 +256,74 @@ interface HolocallApiClient {
     // ICE / TURN (WebRTC)
     // ============================================
 
+    // ============================================
+    // Stage A: pin / scheduled / sync
+    // ============================================
+
+    @POST("conversations/{id}/pin")
+    suspend fun setConversationPinned(@Path("id") id: String, @Body body: PinRequest): Response<PinResponse>
+
+    @GET("conversations/sync")
+    suspend fun syncConversations(@Query("since") since: String): Response<SyncResponse>
+
+    // ============================================
+    // Stage B: AI extras
+    // ============================================
+
+    @POST("ai/transcribe")
+    suspend fun aiTranscribe(@Body body: TranscribeRequest): Response<TranscribeResponse>
+
+    @POST("ai/summarize-voice")
+    suspend fun aiSummarizeVoice(@Body body: TranscribeRequest): Response<VoiceSummaryResponse>
+
+    @POST("ai/suggest-replies")
+    suspend fun aiSuggestReplies(@Body body: SuggestRepliesRequest): Response<SuggestRepliesResponse>
+
+    @POST("ai/rephrase")
+    suspend fun aiRephrase(@Body body: RephraseRequest): Response<RephraseResponse>
+
+    // ============================================
+    // Stage E: HOLO Rooms
+    // ============================================
+
+    @GET("rooms")
+    suspend fun getRooms(@Query("mine") mine: Int = 0): Response<List<RoomResponse>>
+
+    @POST("rooms")
+    suspend fun createRoom(@Body body: CreateRoomRequest): Response<RoomResponse>
+
+    @GET("rooms/{id}")
+    suspend fun getRoom(@Path("id") id: String): Response<RoomResponse>
+
+    @POST("rooms/{id}/join")
+    suspend fun joinRoom(@Path("id") id: String): Response<JoinRoomResponse>
+
+    @POST("rooms/{id}/leave")
+    suspend fun leaveRoom(@Path("id") id: String): Response<SimpleOkResponse>
+
+    @POST("rooms/{id}/mute")
+    suspend fun setRoomMuted(@Path("id") id: String, @Body body: MuteRequest): Response<SimpleOkResponse>
+
+    @DELETE("rooms/{id}")
+    suspend fun endRoom(@Path("id") id: String): Response<SimpleOkResponse>
+
+    // ============================================
+    // Stage G: block management
+    // ============================================
+
+    @POST("contacts/users/{id}/block")
+    suspend fun blockContact(@Path("id") id: String): Response<SimpleOkResponse>
+
+    @POST("contacts/users/{id}/unblock")
+    suspend fun unblockUser(@Path("id") id: String): Response<SimpleOkResponse>
+
+    @GET("contacts/blocked")
+    suspend fun getBlockedUsers(): Response<List<BlockedUserResponse>>
+
+    // ============================================
+    // ICE / TURN (WebRTC)
+    // ============================================
+
     @GET("ice-servers")
     suspend fun getIceServers(): Response<IceServersResponse>
 }

@@ -19,6 +19,10 @@ import com.holocall.network.data.model.AiTranslateRequest
 import com.holocall.network.data.model.ReactMessageRequest
 import com.holocall.network.data.model.SendMessageRequest
 import com.holocall.network.data.model.MediaUploadResponse
+import com.holocall.network.data.model.CreateReportRequest
+import com.holocall.network.data.model.RephraseRequest
+import com.holocall.network.data.model.SuggestRepliesRequest
+import com.holocall.network.data.model.TranscribeRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -90,6 +94,24 @@ data class ChatState(
     val showForwardDialog: Boolean = false,
     /** Long-press action sheet target. */
     val actionTarget: ChatMessage? = null,
+    // ===== Stage B: AI reply suggestions / rephrase =====
+    val suggestions: List<String> = emptyList(),
+    val suggestionsLoading: Boolean = false,
+    val rephrasedPreview: String? = null,
+    // ===== Stage B: voice-note tools (STT + summary) =====
+    val voiceToolLoadingFor: String? = null,
+    val voiceToolResult: VoiceToolResult? = null,
+    // ===== Stage A: scheduled send confirmation =====
+    val scheduledNotice: String? = null,
+)
+
+/** Result of transcribe / summarize-voice on a voice note (honest ok/reason). */
+data class VoiceToolResult(
+    val messageId: String,
+    val transcript: String?,
+    val summary: String?,
+    val ok: Boolean,
+    val reason: String? = null,
 )
 
 /**
@@ -461,6 +483,141 @@ class ChatViewModel @Inject constructor(
                 loadMessages(showSpinner = false)
             } catch (e: Exception) {
                 _state.value = _state.value.copy(sending = false, error = e.message ?: "Send failed")
+            }
+        }
+    }
+
+    // ========================= STAGE G: BLOCK / REPORT =========================
+
+    /** Who is the other party in a 1:1 chat (for block/report). */
+    fun peerUserId(): String? {
+        val msgs = _state.value.messages
+        return msgs.firstOrNull { !it.mine }?.senderId
+    }
+
+    fun blockPeer(onDone: (Boolean) -> Unit) {
+        val peer = peerUserId() ?: return onDone(false)
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.blockContact(peer) }) {
+                is Result.Success -> onDone(true)
+                else -> onDone(false)
+            }
+        }
+    }
+
+    fun reportPeer(reportType: String, description: String?, onDone: (Boolean) -> Unit) {
+        val peer = peerUserId() ?: return onDone(false)
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.createReport(CreateReportRequest(peer, reportType, description)) }) {
+                is Result.Success -> onDone(true)
+                else -> onDone(false)
+            }
+        }
+    }
+
+    // ========================= STAGE B: AI SUGGESTIONS / REPHRASE =========================
+
+    /** Fetch 3 smart reply suggestions from the server (Gemini, chat context). */
+    fun loadSuggestions() {
+        val convId = conversationId
+        viewModelScope.launch {
+            _state.value = _state.value.copy(suggestionsLoading = true)
+            when (val r = safeApiCall { apiClient.aiSuggestReplies(SuggestRepliesRequest(convId)) }) {
+                is Result.Success -> {
+                    val body = r.data.body()
+                    _state.value = _state.value.copy(
+                        suggestionsLoading = false,
+                        suggestions = if (body?.ok == true) body.suggestions else emptyList(),
+                    )
+                }
+                else -> _state.value = _state.value.copy(suggestionsLoading = false, suggestions = emptyList())
+            }
+        }
+    }
+
+    /** Rephrase the draft text in a chosen tone; result goes to rephrasedPreview. */
+    fun rephraseDraft(text: String, tone: String = "friendly") {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.aiRephrase(RephraseRequest(text, tone)) }) {
+                is Result.Success -> {
+                    val body = r.data.body()
+                    _state.value = _state.value.copy(
+                        rephrasedPreview = if (body?.ok == true) body.rephrased else null,
+                    )
+                }
+                else -> _state.value = _state.value.copy(rephrasedPreview = null)
+            }
+        }
+    }
+
+    // ========================= STAGE B: VOICE-NOTE STT + SUMMARY =========================
+
+    private fun mediaIdOf(msg: ChatMessage): String? = msg.mediaStorageKey?.removePrefix("db:")
+
+    fun transcribeVoice(msg: ChatMessage) {
+        val mediaId = mediaIdOf(msg) ?: return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(voiceToolLoadingFor = msg.id)
+            when (val r = safeApiCall { apiClient.aiTranscribe(TranscribeRequest(mediaId)) }) {
+                is Result.Success -> {
+                    val body = r.data.body()
+                    _state.value = _state.value.copy(
+                        voiceToolLoadingFor = null,
+                        voiceToolResult = VoiceToolResult(msg.id, body?.text, null, body?.ok == true, body?.reason),
+                    )
+                }
+                is Result.Error -> _state.value = _state.value.copy(
+                    voiceToolLoadingFor = null,
+                    voiceToolResult = VoiceToolResult(msg.id, null, null, false, r.message),
+                )
+                is Result.Loading -> {}
+            }
+        }
+    }
+
+    fun summarizeVoice(msg: ChatMessage) {
+        val mediaId = mediaIdOf(msg) ?: return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(voiceToolLoadingFor = msg.id)
+            when (val r = safeApiCall { apiClient.aiSummarizeVoice(TranscribeRequest(mediaId)) }) {
+                is Result.Success -> {
+                    val body = r.data.body()
+                    _state.value = _state.value.copy(
+                        voiceToolLoadingFor = null,
+                        voiceToolResult = VoiceToolResult(msg.id, body?.transcript, body?.summary, body?.ok == true, body?.reason),
+                    )
+                }
+                is Result.Error -> _state.value = _state.value.copy(
+                    voiceToolLoadingFor = null,
+                    voiceToolResult = VoiceToolResult(msg.id, null, null, false, r.message),
+                )
+                is Result.Loading -> {}
+            }
+        }
+    }
+
+    fun dismissVoiceTool() {
+        _state.value = _state.value.copy(voiceToolResult = null)
+    }
+
+    // ========================= STAGE A: SCHEDULED SEND =========================
+
+    /** Schedule this text for delivery at [delayMinutes] from now (server-side). */
+    fun sendScheduled(text: String, delayMinutes: Int) {
+        val convId = conversationId
+        val whenIso = java.time.Instant.now().plusSeconds(delayMinutes * 60L).toString()
+        viewModelScope.launch {
+            when (val r = safeApiCall {
+                apiClient.sendMessage(
+                    convId,
+                    SendMessageRequest(messageType = "TEXT", content = text, mediaStorageKey = null, scheduledAt = whenIso),
+                )
+            }) {
+                is Result.Success -> _state.value = _state.value.copy(
+                    scheduledNotice = "Scheduled ✓ — delivered in ${delayMinutes}m",
+                )
+                else -> _state.value = _state.value.copy(scheduledNotice = null)
             }
         }
     }

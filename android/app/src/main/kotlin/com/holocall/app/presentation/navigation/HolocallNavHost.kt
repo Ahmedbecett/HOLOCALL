@@ -368,6 +368,22 @@ fun navigateToTab(
                         popUpTo(MainRoutes.Home.route) { inclusive = true }
                     }
                 },
+                onOpenDevices = { navController.navigate(MainRoutes.Devices.route) },
+                onOpenBlocked = { navController.navigate(MainRoutes.Blocked.route) },
+            )
+        }
+
+        // Stage G: devices & sessions management
+        composable(MainRoutes.Devices.route) {
+            com.holocall.settings.presentation.DevicesScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        // Stage G: blocked users management
+        composable(MainRoutes.Blocked.route) {
+            com.holocall.settings.presentation.BlockedScreen(
+                onBack = { navController.popBackStack() },
             )
         }
 

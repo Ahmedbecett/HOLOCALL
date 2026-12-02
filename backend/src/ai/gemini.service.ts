@@ -195,6 +195,16 @@ export class GeminiService {
     return this.generate([{ text: prompt }]);
   }
 
+  /**
+   * Multi-part generation (text + inline media) for AI features that need
+   * more than plain text — e.g. speech-to-text on voice notes.
+   * Returns null when unconfigured; callers degrade honestly.
+   */
+  async generateParts(parts: Record<string, unknown>[]): Promise<string | null> {
+    if (!this.apiKey) return null;
+    return this.generate(parts);
+  }
+
   // ------------------------------------------------------------------
   // internals
   // ------------------------------------------------------------------

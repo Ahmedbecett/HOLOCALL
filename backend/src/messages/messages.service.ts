@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { SendMessageDto } from './dto/send-message.dto';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 
@@ -13,9 +14,13 @@ import { CreateConversationDto } from './dto/create-conversation.dto';
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async getConversations(userId: string) {
+    await this.flushDue(userId);
     const conversations = await this.prisma.conversation.findMany({
       where: {
         members: {
@@ -49,6 +54,22 @@ export class MessagesService {
       },
       orderBy: { updatedAt: 'desc' },
     });
+
+    // Pinned chats float to the top (per-user pinnedAt on ConversationMember)
+    const pinnedRows = await this.prisma.conversationMember.findMany({
+      where: { userId, pinnedAt: { not: null } },
+      select: { conversationId: true, pinnedAt: true },
+    });
+    const pinnedMap = new Map(pinnedRows.map((r) => [r.conversationId, r.pinnedAt as Date]));
+    conversations.sort((a: any, b: any) => {
+      const pa = pinnedMap.has(a.id) ? 1 : 0;
+      const pb = pinnedMap.has(b.id) ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+    for (const c of conversations) {
+      (c as any).pinned = pinnedMap.has(c.id);
+    }
 
     // Real unread counts: incoming messages not read yet.
     const convIds = conversations.map((c) => c.id);
@@ -198,6 +219,7 @@ export class MessagesService {
   }
 
   async getMessages(userId: string, conversationId: string, page: number = 1, limit: number = 50) {
+    await this.flushDue(userId, conversationId);
     // Verify membership
     const membership = await this.prisma.conversationMember.findFirst({
       where: { conversationId, userId },
@@ -309,6 +331,28 @@ export class MessagesService {
       ...(dto.metadata || {}),
     };
 
+    // Scheduled messages: stored with status 'scheduled'; flushDue() promotes
+    // them to 'sent' once due (called on list/sync reads).
+    const schedAt = dto.scheduledAt ? new Date(dto.scheduledAt) : null;
+    const isScheduled = schedAt && schedAt.getTime() > Date.now() + 5000;
+    if (isScheduled) {
+      const scheduled = await this.prisma.message.create({
+        data: {
+          conversationId,
+          senderId: userId,
+          messageType: dto.messageType,
+          encryptedPayload,
+          mediaStorageKey: dto.mediaStorageKey || null,
+          status: 'scheduled',
+          scheduledAt: schedAt,
+        },
+        include: {
+          sender: { select: { id: true, username: true, displayName: true } },
+        },
+      });
+      return scheduled;
+    }
+
     const message = await this.prisma.message.create({
       data: {
         conversationId,
@@ -333,6 +377,28 @@ export class MessagesService {
       where: { id: conversationId },
       data: { updatedAt: new Date() },
     });
+
+    // F: push notification to other members (fire-and-forget, never blocks)
+    const others = await this.prisma.conversationMember.findMany({
+      where: { conversationId, userId: { not: userId } },
+      select: { userId: true },
+    });
+    const senderName =
+      (message as any).sender?.displayName || (message as any).sender?.username || 'New message';
+    for (const o of others) {
+      this.notifications
+        .createNotification(
+          o.userId,
+          'MESSAGE',
+          senderName,
+          String((encryptedPayload as any).content || 'Sent you a message'),
+          {
+            conversationId,
+            messageId: message.id,
+          },
+        )
+        .catch(() => undefined);
+    }
 
     return message;
   }
@@ -380,5 +446,82 @@ export class MessagesService {
       where: { id: messageId },
       data: { deletedAt: new Date() },
     });
+  }
+  /**
+   * Promote due scheduled messages to 'sent' (lazy delivery — runs on reads).
+   * Bounded and idempotent; safe to call on every list/sync request.
+   */
+  async flushDue(userId?: string, conversationId?: string): Promise<number> {
+    const now = new Date();
+    const where: any = { status: 'scheduled', scheduledAt: { lte: now } };
+    if (conversationId) where.conversationId = conversationId;
+    else if (userId) where.conversation = { members: { some: { userId } } };
+    const due = await this.prisma.message.findMany({
+      where,
+      select: { id: true, conversationId: true },
+      take: 100,
+    });
+    if (!due.length) return 0;
+    const ids = due.map((d) => d.id);
+    await this.prisma.message.updateMany({ where: { id: { in: ids } }, data: { status: 'sent' } });
+    for (const d of due) {
+      await this.prisma.conversation
+        .update({
+          where: { id: d.conversationId },
+          data: { updatedAt: new Date() },
+        })
+        .catch(() => undefined);
+    }
+    return ids.length;
+  }
+
+  /** Cross-conversation delta sync since a timestamp (F: offline catch-up). */
+  async sync(userId: string, sinceIso: string) {
+    const since = new Date(sinceIso);
+    if (isNaN(since.getTime())) throw new BadRequestException('Invalid since timestamp');
+    await this.flushDue(userId);
+    const convs = await this.prisma.conversationMember.findMany({
+      where: { userId },
+      select: { conversationId: true, pinnedAt: true, lastReadAt: true },
+    });
+    const convIds = convs.map((c) => c.conversationId);
+    const [messages, convUpdates] = await Promise.all([
+      this.prisma.message.findMany({
+        where: {
+          conversationId: { in: convIds },
+          status: { not: 'scheduled' },
+          createdAt: { gt: since },
+          deletedAt: null,
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 300,
+        include: { sender: { select: { id: true, username: true, displayName: true } } },
+      }),
+      this.prisma.conversation.findMany({
+        where: { id: { in: convIds }, updatedAt: { gt: since } },
+        select: { id: true, updatedAt: true },
+      }),
+    ]);
+    return {
+      since: sinceIso,
+      now: new Date().toISOString(),
+      conversationCount: convIds.length,
+      changedConversations: convUpdates,
+      messages,
+      hasMore: messages.length >= 300,
+    };
+  }
+
+  /** Pin / unpin a conversation for the current user (A: pin chats). */
+  async setPinned(userId: string, conversationId: string, pinned: boolean) {
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: { conversationId, userId },
+    });
+    if (!membership) throw new ForbiddenException('Not a member of this conversation');
+    await this.prisma.conversationMember.update({
+      where: { id: membership.id },
+      data: { pinnedAt: pinned ? new Date() : null },
+    });
+    return { conversationId, pinned };
   }
 }

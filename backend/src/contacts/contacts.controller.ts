@@ -53,6 +53,24 @@ export class ContactsController {
     return this.contactsService.rejectRequest(userId, id);
   }
 
+  @Post('users/:id/block')
+  @ApiOperation({ summary: 'Block a user (G)' })
+  async block(@CurrentUser('id') userId: string, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.contactsService.blockUser(userId, id);
+  }
+
+  @Post('users/:id/unblock')
+  @ApiOperation({ summary: 'Unblock a user (G)' })
+  async unblock(@CurrentUser('id') userId: string, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.contactsService.unblockUser(userId, id);
+  }
+
+  @Get('blocked')
+  @ApiOperation({ summary: 'Users I blocked (G)' })
+  async blocked(@CurrentUser('id') userId: string) {
+    return this.contactsService.listBlocked(userId);
+  }
+
   @Delete(':id')
   @ApiOperation({ summary: 'Remove contact' })
   async removeContact(

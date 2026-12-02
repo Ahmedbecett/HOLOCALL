@@ -11,6 +11,13 @@ export class SendMessageDto {
   @IsOptional()
   content?: string;
 
+  @ApiPropertyOptional({
+    description: 'ISO timestamp — schedule delivery (status=scheduled until due)',
+  })
+  @IsString()
+  @IsOptional()
+  scheduledAt?: string;
+
   @ApiPropertyOptional({ description: 'Storage key for uploaded media' })
   @IsString()
   @IsOptional()

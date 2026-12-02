@@ -278,4 +278,31 @@ export class ContactsService {
 
     return block;
   }
+  /** Remove an existing block (G: block management UI). */
+  async unblockUser(userId: string, targetUserId: string) {
+    const res = await this.prisma.block.deleteMany({
+      where: { blockerId: userId, blockedUserId: targetUserId },
+    });
+    if (res.count === 0) throw new NotFoundException('Not blocked');
+    return { ok: true, unblocked: targetUserId };
+  }
+
+  /** All users I have blocked (G: blocked list UI). */
+  async listBlocked(userId: string) {
+    const blocks = await this.prisma.block.findMany({
+      where: { blockerId: userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        blocked: {
+          select: {
+            id: true,
+            username: true,
+            displayName: true,
+            profile: { select: { profileImageKey: true } },
+          },
+        },
+      },
+    });
+    return blocks.map((b) => ({ id: b.id, user: b.blocked, createdAt: b.createdAt }));
+  }
 }
