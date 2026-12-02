@@ -276,7 +276,17 @@ jobs:
               SEND=$(curl -sS -m 60 -o /tmp/frn_send.json -w "%{http_code}" -X POST "$VER/api/v1/contacts/requests" \
                 -H 'Content-Type: application/json' -H "Authorization: Bearer $TA" -d "{\"userId\":\"$IDB\"}")
               curl -sS -m 60 -o /tmp/frn_srchb.json "$VER/api/v1/users/search?q=frnA$GITHUB_RUN_ID" -H "Authorization: Bearer $TB"
-              DIRB=$(python3 -c "import json\nd=json.load(open('/tmp/frn_srchb.json')) if open('/tmp/frn_srchb.json').read().startswith('[') else []\nu=next((x for x in d if isinstance(x,dict) and x.get('friendshipStatus')=='PENDING_RECEIVED'), None)\nprint('PENDING_RECEIVED' if u else 'MISS', u.get('friendshipRequestId','') if u else '')" 2>/dev/null)
+              DIRB=$(python3 - <<'PYE'
+          import json
+          try:
+              raw = open('/tmp/frn_srchb.json').read()
+              d = json.loads(raw) if raw.startswith('[') else []
+              u = next((x for x in d if isinstance(x, dict) and x.get('friendshipStatus') == 'PENDING_RECEIVED'), None)
+              print('PENDING_RECEIVED' if u else 'MISS', (u.get('friendshipRequestId') or '') if u else '')
+          except Exception as e:
+              print('ERR', str(e)[:120])
+          PYE
+          )
               REQID=$(echo "$DIRB" | awk '{print $2}')
               DUP=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" -X POST "$VER/api/v1/contacts/requests" \
                 -H 'Content-Type: application/json' -H "Authorization: Bearer $TA" -d "{\"userId\":\"$IDB\"}")
