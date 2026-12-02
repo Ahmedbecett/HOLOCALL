@@ -5,9 +5,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { StorageModule } from '../storage/storage.module';
 
 @Module({
-  imports: [StorageModule],
+  imports: [StorageModule, NotificationsModule],
   controllers: [MessagesController],
-  imports: [NotificationsModule],
   providers: [MessagesService],
   exports: [MessagesService],
 })

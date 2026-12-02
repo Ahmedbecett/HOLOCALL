@@ -138,11 +138,12 @@ fun CallsScreen(
                                 }
                             }
                             items(rooms, key = { "room-${it.id}" }) { room ->
+                                val ctx = androidx.compose.ui.platform.LocalContext.current
                                 RoomCard(
                                     room = room,
                                     myUserId = null,
                                     onJoin = {
-                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        val ctx = ctx
                                         roomsVm?.joinRoom(room.id) { roomId, info ->
                                             val (nm, role) = info.split('|').let { it.getOrNull(0) to it.getOrNull(1) }
                                             android.widget.Toast.makeText(
