@@ -46,18 +46,36 @@ class MessagesViewModel @Inject constructor(
                     val data = result.data.body()
                     if (data != null) {
                         val conversations = data.map { c ->
+                            val preview = when (c.lastMessage?.messageType) {
+                                "AUDIO" -> "🎤 Voice message"
+                                "LOCATION" -> "📍 Location"
+                                "IMAGE" -> "📷 Photo"
+                                "FILE" -> "📎 File"
+                                else -> c.lastMessage?.content?.takeIf { it.isNotBlank() }
+                                    ?: c.groupMembers.takeIf { it.isNotEmpty() }?.let { "Group · ${it.size + 1} members" }
+                                    ?: "Tap to start chatting"
+                            }
                             ConversationItem(
                                 id = c.id,
                                 otherUserId = c.otherUser?.id ?: "",
-                                otherUserName = c.otherUser?.displayName ?: c.otherUser?.username ?: "Unknown",
+                                otherUserName = c.otherUser?.displayName
+                                    ?: c.otherUser?.username
+                                    ?: c.groupMembers.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.displayName ?: it.username }?.take(40)
+                                    ?: "Group",
                                 otherUserProfileImage = c.otherUser?.profile?.profileImageKey,
-                                lastMessage = c.lastMessage?.messageType,
+                                lastMessage = preview,
                                 lastMessageTime = c.lastMessage?.createdAt,
-                                unreadCount = 0, // TODO
+                                unreadCount = c.unreadCount,
                                 pinned = c.pinned,
+                                isOnline = c.otherUser?.isOnline ?: false,
                             )
                         }
-                        _messagesState.value = MessagesState.Success(conversations)
+                        _messagesState.value = MessagesState.Success(
+                            conversations.sortedWith(
+                                compareByDescending<ConversationItem> { it.pinned }
+                                    .thenByDescending { it.lastMessageTime ?: "" },
+                            ),
+                        )
                     } else {
                         _messagesState.value = MessagesState.Success(emptyList())
                     }
