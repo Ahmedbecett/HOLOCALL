@@ -112,7 +112,7 @@ class ArHologramView(
         @Volatile
         private var statusSink: ((String) -> Unit)? = null
 
-        private fun setStatusSink(sink: ((String) -> Unit)?) {
+        fun setStatusSink(sink: ((String) -> Unit)?) {
             statusSink = sink
             lastReportedStatus = null
             sink?.let { reportStatus("TAP A DETECTED SURFACE TO PLACE THE 3D AVATAR") }

@@ -150,17 +150,20 @@ class WebRtcManager @Inject constructor(
             ?: enumerator.deviceNames.firstOrNull()
 
         if (cameraName != null) {
+            var capturer: VideoCapturer? = null
             try {
                 val egl = eglBase ?: EglBase.create().also { eglBase = it }
                 val helper = SurfaceTextureHelper.create("CaptureThread", egl.eglBaseContext)
                 surfaceTextureHelper = helper
 
-                val capturer = enumerator.createCapturer(cameraName, null)
-                videoCapturer = capturer
+                val activeCapturer = enumerator.createCapturer(cameraName, null)
+                    ?: throw IllegalStateException("No camera capturer available for $cameraName")
+                capturer = activeCapturer
+                videoCapturer = activeCapturer
 
-                videoSource = factory.createVideoSource(capturer.isScreencast)
-                capturer.initialize(helper, context, videoSource?.capturerObserver)
-                capturer.startCapture(640, 480, 15)
+                videoSource = factory.createVideoSource(activeCapturer.isScreencast)
+                activeCapturer.initialize(helper, context, videoSource?.capturerObserver)
+                activeCapturer.startCapture(640, 480, 15)
                 isCapturingVideo = true
 
                 localVideoTrack = factory.createVideoTrack("video0", videoSource)
@@ -168,7 +171,9 @@ class WebRtcManager @Inject constructor(
                 localVideoTrack?.let { track -> peerConnection?.addTrack(track, listOf("holocall-call")) }
                 localFrameSink?.let { localVideoTrack?.addSink(it) }
             } catch (t: Throwable) {
-                runCatching { capturer.stopCapture() }
+                runCatching { capturer?.stopCapture() }
+                runCatching { capturer?.dispose() }
+                videoCapturer = null
                 isCapturingVideo = false
                 Timber.e(t, "Failed to start camera capture — continuing audio-only")
                 // The call continues with audio only; the 3D avatar still renders.
