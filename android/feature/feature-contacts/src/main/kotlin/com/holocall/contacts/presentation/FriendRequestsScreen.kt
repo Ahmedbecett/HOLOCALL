@@ -81,7 +81,7 @@ fun FriendRequestsScreen(
                         }
                     }
                 }
-                state.requests.isEmpty() -> {
+                state.requests.isEmpty() && state.sentRequests.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
@@ -106,6 +106,17 @@ fun FriendRequestsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(vertical = 12.dp),
                     ) {
+                        if (state.requests.isNotEmpty()) {
+                            item(key = "incoming-header") {
+                                Text(
+                                    "Incoming Request",
+                                    color = HolocallColors.PrimaryBlue,
+                                    fontSize = 13.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
                         items(state.requests, key = { it.id }) { req ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -162,6 +173,64 @@ fun FriendRequestsScreen(
                                         ) {
                                             Text("Reject", color = HolocallColors.Error)
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ===== Outgoing: "Request Sent" (no action available) =====
+                        if (state.sentRequests.isNotEmpty()) {
+                            item(key = "sent-header") {
+                                Text(
+                                    "Request Sent",
+                                    color = HolocallColors.TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                            }
+                            items(state.sentRequests, key = { "sent-" + it.id }) { sent ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = HolocallColors.SurfaceCard.copy(alpha = 0.6f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val mediaUrl = sent.profileImageKey?.takeIf { it.startsWith("db:") }
+                                            ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
+                                        if (mediaUrl != null) {
+                                            coil.compose.AsyncImage(
+                                                model = coil.request.ImageRequest.Builder(context)
+                                                    .data(mediaUrl)
+                                                    .addHeader("Authorization", authHeader)
+                                                    .build(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(48.dp).clip(CircleShape),
+                                            )
+                                        } else {
+                                            Surface(shape = CircleShape, color = HolocallColors.PrimaryBlue.copy(alpha = 0.25f)) {
+                                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        sent.name.take(1).uppercase(),
+                                                        color = HolocallColors.PrimaryBlue,
+                                                        fontSize = 18.sp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(sent.name, color = HolocallColors.TextPrimary, fontSize = 15.sp)
+                                            Text("@${sent.username}", color = HolocallColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                        Text(
+                                            "Request Sent",
+                                            color = HolocallColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                        )
                                     }
                                 }
                             }

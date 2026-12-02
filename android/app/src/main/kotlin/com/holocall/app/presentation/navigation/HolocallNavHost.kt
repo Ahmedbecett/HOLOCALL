@@ -197,6 +197,7 @@ fun navigateToTab(
 
         composable(MainRoutes.Contacts.route) {
             val contactsCallViewModel: HomeViewModel = hiltViewModel()
+            val contactsViewModel: com.holocall.contacts.presentation.ContactsViewModel = hiltViewModel()
             ContactsScreen(
                 selectedTab = com.holocall.design.components.NavTabs.CONTACTS,
                 onNavigateTab = { navigateToTab(navController, it) },
@@ -217,8 +218,11 @@ fun navigateToTab(
                         )
                     }
                 },
-                onStartChat = { _ ->
-                    navController.navigate(MainRoutes.Messages.route)
+                onStartChat = { contactId ->
+                    // Real DM: create-or-reuse the DIRECT conversation, then open it.
+                    contactsViewModel.openDirectChat(contactId) { conversationId ->
+                        navController.navigate(MainRoutes.Chat.create(conversationId, contactId, ""))
+                    }
                 },
                 onAddFriend = {
                     navController.navigate(MainRoutes.AddFriend.route)

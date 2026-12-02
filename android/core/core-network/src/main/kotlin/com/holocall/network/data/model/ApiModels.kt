@@ -149,6 +149,14 @@ data class FriendshipResponse(
     @SerializedName("status") val status: String,
 )
 
+/** Outgoing friend request (contacts/requests/sent) — receiver included. */
+data class SentRequestResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("receiver") val receiver: ContactResponse,
+    @SerializedName("status") val status: String,
+    @SerializedName("createdAt") val createdAt: String,
+)
+
 // ============================================
 // Avatars
 // ============================================
@@ -509,6 +517,8 @@ data class UserSearchResult(
     @SerializedName("avatarPreviewKey") val avatarPreviewKey: String?,
     /** NONE | PENDING_SENT | PENDING_RECEIVED | FRIENDS */
     @SerializedName("friendshipStatus") val friendshipStatus: String,
+    /** Friendship row id when a request exists — the accept/decline target. */
+    @SerializedName("friendshipRequestId") val friendshipRequestId: String? = null,
 )
 
 data class ForgotPasswordRequest(

@@ -123,29 +123,7 @@ export class ContactsService {
       throw new NotFoundException('User not found');
     }
 
-    // Check if already friends or request pending
-    const existingFriendship = await this.prisma.friendship.findFirst({
-      where: {
-        OR: [
-          { requesterId: userId, receiverId },
-          { requesterId: receiverId, receiverId: userId },
-        ],
-      },
-    });
-
-    if (existingFriendship) {
-      if (existingFriendship.status === 'ACCEPTED') {
-        throw new ConflictException('Already friends');
-      }
-      if (existingFriendship.status === 'PENDING') {
-        throw new ConflictException('Friend request already pending');
-      }
-      if (existingFriendship.status === 'BLOCKED') {
-        throw new BadRequestException('Cannot send request to this user');
-      }
-    }
-
-    // Check if blocked
+    // Check if blocked (either direction blocks the request)
     const block = await this.prisma.block.findFirst({
       where: {
         OR: [
@@ -159,12 +137,61 @@ export class ContactsService {
       throw new BadRequestException('Cannot send request to this user');
     }
 
-    const friendship = await this.prisma.friendship.create({
-      data: {
-        requesterId: userId,
-        receiverId,
-        status: 'PENDING',
+    // Serialize the check-then-write so two concurrent sends cannot both
+    // create rows for the same pair (server-side truth, not UI state).
+    const friendship = await this.prisma.$transaction(
+      async (tx) => {
+        const existing = await tx.friendship.findFirst({
+          where: {
+            OR: [
+              { requesterId: userId, receiverId },
+              { requesterId: receiverId, receiverId: userId },
+            ],
+          },
+        });
+
+        if (existing) {
+          if (existing.status === 'ACCEPTED') {
+            throw new ConflictException('Already friends');
+          }
+          if (existing.status === 'PENDING') {
+            // Same-direction pending: duplicate. Opposite-direction pending:
+            // the other user already requested me — surface it either way.
+            throw new ConflictException('Friend request already pending');
+          }
+          if (existing.status === 'BLOCKED') {
+            throw new BadRequestException('Cannot send request to this user');
+          }
+          // REJECTED: the receiver declined earlier. Re-sending is allowed —
+          // reset the SAME-direction row back to PENDING (no duplicate row,
+          // no unique-constraint 500).
+          if (
+            existing.status === 'REJECTED' &&
+            existing.requesterId === userId &&
+            existing.receiverId === receiverId
+          ) {
+            return tx.friendship.update({
+              where: { id: existing.id },
+              data: { status: 'PENDING' },
+            });
+          }
+          // REJECTED in the opposite direction: the unique constraint is
+          // directional, so a fresh request from me is a new, valid row.
+        }
+
+        return tx.friendship.create({
+          data: {
+            requesterId: userId,
+            receiverId,
+            status: 'PENDING',
+          },
+        });
       },
+      { isolationLevel: 'Serializable' },
+    ).catch((err) => {
+      // Last-resort guard for the directional unique constraint under a race.
+      if (err instanceof ConflictException || err instanceof BadRequestException) throw err;
+      throw new ConflictException('Friend request already exists');
     });
 
     const requester = await this.prisma.user.findUnique({
@@ -183,17 +210,29 @@ export class ContactsService {
   }
 
   async acceptRequest(userId: string, requestId: string) {
-    const friendship = await this.prisma.friendship.findFirst({
+    // ATOMIC accept: the where-clause includes status=PENDING and
+    // receiverId=me, so double-taps, replays and the requester trying to
+    // accept their own request all update zero rows (server-side authz).
+    const res = await this.prisma.friendship.updateMany({
       where: {
         id: requestId,
         receiverId: userId,
         status: 'PENDING',
       },
+      data: { status: 'ACCEPTED' },
     });
 
-    if (!friendship) {
-      throw new NotFoundException('Friend request not found');
+    if (res.count === 0) {
+      const row = await this.prisma.friendship.findUnique({ where: { id: requestId } });
+      if (!row) throw new NotFoundException('Friend request not found');
+      if (row.receiverId !== userId) {
+        throw new NotFoundException('Friend request not found');
+      }
+      // Already processed (ACCEPTED / REJECTED) — do not re-process.
+      throw new ConflictException('Friend request already processed');
     }
+
+    const row = await this.prisma.friendship.findUnique({ where: { id: requestId } });
 
     const accepter = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -201,36 +240,62 @@ export class ContactsService {
     });
 
     // Let the requester know they are now a contact (enables calls).
-    if (accepter) {
+    if (row && accepter) {
       await this.notifications.createFriendRequestNotification(
-        friendship.requesterId,
+        row.requesterId,
         `${accepter.displayName || accepter.username} accepted`,
       );
     }
 
-    return this.prisma.friendship.update({
-      where: { id: requestId },
-      data: { status: 'ACCEPTED' },
-    });
+    return row;
   }
 
   async rejectRequest(userId: string, requestId: string) {
-    const friendship = await this.prisma.friendship.findFirst({
+    // ATOMIC reject (same guarantees as acceptRequest).
+    const res = await this.prisma.friendship.updateMany({
       where: {
         id: requestId,
         receiverId: userId,
         status: 'PENDING',
       },
-    });
-
-    if (!friendship) {
-      throw new NotFoundException('Friend request not found');
-    }
-
-    return this.prisma.friendship.update({
-      where: { id: requestId },
       data: { status: 'REJECTED' },
     });
+
+    if (res.count === 0) {
+      const row = await this.prisma.friendship.findUnique({ where: { id: requestId } });
+      if (!row || row.receiverId !== userId) {
+        throw new NotFoundException('Friend request not found');
+      }
+      throw new ConflictException('Friend request already processed');
+    }
+
+    // No friendship is created; the row keeps status REJECTED so the same
+    // receiver cannot be asked to process it twice, while the requester
+    // may send a fresh request later (sendRequest resets it to PENDING).
+    return { ok: true, id: requestId, status: 'REJECTED' };
+  }
+
+  /** Requests I SENT that are still awaiting the other user's answer. */
+  async getSentRequests(userId: string) {
+    const requests = await this.prisma.friendship.findMany({
+      where: {
+        requesterId: userId,
+        status: 'PENDING',
+      },
+      include: {
+        receiver: {
+          select: {
+            id: true,
+            username: true,
+            displayName: true,
+            profile: { select: { profileImageKey: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return requests;
   }
 
   async removeContact(userId: string, contactId: string) {

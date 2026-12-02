@@ -24,9 +24,15 @@ export class ContactsController {
   }
 
   @Get('requests')
-  @ApiOperation({ summary: 'Get pending friend requests' })
+  @ApiOperation({ summary: 'Get pending friend requests (incoming)' })
   async getPendingRequests(@CurrentUser('id') userId: string) {
     return this.contactsService.getPendingRequests(userId);
+  }
+
+  @Get('requests/sent')
+  @ApiOperation({ summary: 'Get pending friend requests I sent (outgoing)' })
+  async getSentRequests(@CurrentUser('id') userId: string) {
+    return this.contactsService.getSentRequests(userId);
   }
 
   @Post('requests')

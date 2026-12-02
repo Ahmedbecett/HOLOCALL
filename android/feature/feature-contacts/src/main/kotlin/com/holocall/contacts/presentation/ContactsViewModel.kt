@@ -37,6 +37,22 @@ class ContactsViewModel @Inject constructor(
         loadPendingCount()
     }
 
+    /** Open (or reuse) a DIRECT conversation with a friend — real DM. */
+    fun openDirectChat(contactId: String, onReady: (conversationId: String) -> Unit) {
+        viewModelScope.launch {
+            when (val r = safeApiCall {
+                apiClient.createConversation(
+                    com.holocall.network.data.model.CreateConversationRequest(
+                        otherUserId = contactId,
+                    ),
+                )
+            }) {
+                is Result.Success -> r.data.body()?.id?.let { onReady(it) }
+                else -> {}
+            }
+        }
+    }
+
     /** Messenger-style group chat with accepted friends (real backend group). */
     fun createGroup(name: String, memberIds: List<String>, onCreated: (String) -> Unit) {
         if (memberIds.isEmpty()) return

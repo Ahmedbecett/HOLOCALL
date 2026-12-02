@@ -66,6 +66,16 @@ jobs:
       # No *.spec.ts files exist yet — jest would exit 1 with "No tests
       # found". passWithNoTests keeps CI green until real tests land.
       - run: npx jest --passWithNoTests
+      # FRIEND SYSTEM E2E: two real accounts through the full HTTP pipeline
+      # (send → direction search → accept → contacts → DM + message; reject
+      # + re-send). Runs against the throwaway CI Postgres only.
+      - name: Friend-flow e2e (two real accounts)
+        run: npx jest --config ./test/jest-e2e.json --runInBand --forceExit
+        env:
+          DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
+          JWT_SECRET: ci-friend-flow-secret
+          JWT_REFRESH_SECRET: ci-friend-flow-refresh
+          NODE_ENV: test
       - name: npm build (diagnosable)
         run: |
           npm run build > /tmp/build.log 2>&1 || {

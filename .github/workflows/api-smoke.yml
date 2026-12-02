@@ -253,6 +253,54 @@ jobs:
             echo "::notice::USER FLOW VERIFIED — register + login returned tokens (app login path works end-to-end)"
           fi
 
+          # ==== FRIEND SYSTEM E2E (PROD, two real accounts) =====================
+          # A sends → search shows direction + request id → B accepts → both
+          # contacts lists contain each other → duplicate/self/double guards.
+          FA="frnA$GITHUB_RUN_ID"; FB="frnB$GITHUB_RUN_ID"
+          curl -sS -m 60 -o /tmp/frn_a_reg.json -X POST "$VER/api/v1/auth/register" -H 'Content-Type: application/json' \
+            -d "{\"username\":\"${FA:0:30}\",\"email\":\"${FA}@test.holocall.dev\",\"password\":\"TestPass123\"}" 2>/dev/null
+          curl -sS -m 60 -o /tmp/frn_b_reg.json -X POST "$VER/api/v1/auth/register" -H 'Content-Type: application/json' \
+            -d "{\"username\":\"${FB:0:30}\",\"email\":\"${FB}@test.holocall.dev\",\"password\":\"TestPass123\"}" 2>/dev/null
+          TA=$(curl -sS -m 60 -X POST "$VER/api/v1/auth/login" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${FA}@test.holocall.dev\",\"password\":\"TestPass123\"}" 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin).get('accessToken',''))" 2>/dev/null)
+          TB=$(curl -sS -m 60 -X POST "$VER/api/v1/auth/login" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${FB}@test.holocall.dev\",\"password\":\"TestPass123\"}" 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin).get('accessToken',''))" 2>/dev/null)
+          echo "friend flow: tokenA len ${#TA}, tokenB len ${#TB}"
+          FRIEND_OK=0
+          if [ -n "$TA" ] && [ -n "$TB" ]; then
+            curl -sS -m 60 -o /tmp/frn_a_me.json "$VER/api/v1/users/me" -H "Authorization: Bearer $TA"
+            curl -sS -m 60 -o /tmp/frn_b_me.json "$VER/api/v1/users/me" -H "Authorization: Bearer $TB"
+            IDA=$(python3 -c "import json;print(json.load(open('/tmp/frn_a_me.json')).get('id',''))" 2>/dev/null)
+            IDB=$(python3 -c "import json;print(json.load(open('/tmp/frn_b_me.json')).get('id',''))" 2>/dev/null)
+            if [ -n "$IDA" ] && [ -n "$IDB" ]; then
+              SEND=$(curl -sS -m 60 -o /tmp/frn_send.json -w "%{http_code}" -X POST "$VER/api/v1/contacts/requests" \
+                -H 'Content-Type: application/json' -H "Authorization: Bearer $TA" -d "{\"userId\":\"$IDB\"}")
+              curl -sS -m 60 -o /tmp/frn_srchb.json "$VER/api/v1/users/search?q=frnA$GITHUB_RUN_ID" -H "Authorization: Bearer $TB"
+              DIRB=$(python3 -c "import json\nd=json.load(open('/tmp/frn_srchb.json')) if open('/tmp/frn_srchb.json').read().startswith('[') else []\nu=next((x for x in d if isinstance(x,dict) and x.get('friendshipStatus')=='PENDING_RECEIVED'), None)\nprint('PENDING_RECEIVED' if u else 'MISS', u.get('friendshipRequestId','') if u else '')" 2>/dev/null)
+              REQID=$(echo "$DIRB" | awk '{print $2}')
+              DUP=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" -X POST "$VER/api/v1/contacts/requests" \
+                -H 'Content-Type: application/json' -H "Authorization: Bearer $TA" -d "{\"userId\":\"$IDB\"}")
+              ACC=$(curl -sS -m 60 -o /tmp/frn_acc.json -w "%{http_code}" -X POST "$VER/api/v1/contacts/requests/$REQID/accept" \
+                -H "Authorization: Bearer $TB")
+              ACC2=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" -X POST "$VER/api/v1/contacts/requests/$REQID/accept" \
+                -H "Authorization: Bearer $TB")
+              curl -sS -m 60 -o /tmp/frn_cta.json "$VER/api/v1/contacts" -H "Authorization: Bearer $TA"
+              curl -sS -m 60 -o /tmp/frn_ctb.json "$VER/api/v1/contacts" -H "Authorization: Bearer $TB"
+              INA=$(python3 -c "import json;d=json.load(open('/tmp/frn_cta.json'));print(1 if any(c.get('id')=='$IDB' for c in d.get('items',[])) else 0)" 2>/dev/null)
+              INB=$(python3 -c "import json;d=json.load(open('/tmp/frn_ctb.json'));print(1 if any(c.get('id')=='$IDA' for c in d.get('items',[])) else 0)" 2>/dev/null)
+              echo "friend flow: send=$SEND dirB=[$DIRB] dup=$DUP accept=$ACC accept2=$ACC2 inA=$INA inB=$INB"
+              if [ "$SEND" = "201" ] && [ "$ACC" = "201" ] && [ "$DUP" = "409" ] && [ "$ACC2" = "409" ] && [ "$INA" = "1" ] && [ "$INB" = "1" ]; then
+                FRIEND_OK=1
+              fi
+            fi
+          fi
+          echo "::notice::FRIEND FLOW PROD~send+direction+accept+contacts verified: $FRIEND_OK (1 = full pass)"
+          if [ "$FRIEND_OK" != "1" ]; then
+            echo "::error::Friend system PROD flow FAILED — send=$SEND dirB=[$DIRB] dup=$DUP accept=$ACC accept2=$ACC2 inA=$INA inB=$INB"
+            echo "friend-flow | FAIL" >> /tmp/smoke_results.txt
+          else
+            echo "friend-flow | PASS" >> /tmp/smoke_results.txt
+          fi
           # ==== AUTHENTICATED FLOW: profile bio/avatar + voice-note media + location msg ====
           UNIQ2="auth$GITHUB_RUN_ID"
           AREG=$(curl -sS -m 60 -X POST "$VER/api/v1/auth/register" -H 'Content-Type: application/json' \
