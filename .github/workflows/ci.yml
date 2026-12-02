@@ -71,8 +71,12 @@ jobs:
       # + re-send). Runs against the throwaway CI Postgres only.
       - name: Friend-flow e2e (two real accounts)
         # Only the friend-flow spec — the legacy app.e2e-spec.ts is stale (no
-        # global prefix) and out of scope for this job.
-        run: npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 friend-flow
+        # global prefix) and out of scope for this job. Jest's own exit code is
+        # annotated because blob logs are not always retrievable.
+        run: |
+          npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 friend-flow; CODE=$?
+          echo "::notice::FRN jest exit code=$CODE"
+          exit $CODE
         env:
           DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
           JWT_SECRET: ci-friend-flow-secret
