@@ -65,6 +65,7 @@ jobs:
               "https://holocall-backend.vercel.app/api/v1/ops/appwrite/setup" \
               -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC")
             echo "setup attempt $ATTEMPT: HTTP $CODE"
+          echo "body head: $(head -c 200 /tmp/aw.json 2>/dev/null)"
             COMPLETE=$(python3 -c "import json;d=json.load(open('/tmp/aw.json'));print(d.get('complete', False))" 2>/dev/null || echo False)
             [ "$CODE" = "200" ] && [ "$COMPLETE" = "True" ] && break
             sleep 15
@@ -100,4 +101,7 @@ jobs:
               lines.append(f"note: {str(n)[:180]}")
           blob = ' ~ '.join(lines)[:2900]
           print(f"::notice::APPWRITE REPORT~{blob}")
+          if not d.get('keyValid'):
+              body = open('/tmp/aw.json','rb').read()[:240].decode('utf-8','replace')
+              print(f"::error::appwrite setup raw body: {body}")
           PYEOF
