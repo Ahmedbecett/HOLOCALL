@@ -319,4 +319,11 @@ interface HolocallApiClient {
 
     @GET("contacts/blocked")
     suspend fun getBlockedUsers(): Response<List<BlockedUserResponse>>
+
+    // ============================================
+    // ICE / TURN (WebRTC)
+    // ============================================
+
+    @GET("ice-servers")
+    suspend fun getIceServers(): Response<IceServersResponse>
 }
