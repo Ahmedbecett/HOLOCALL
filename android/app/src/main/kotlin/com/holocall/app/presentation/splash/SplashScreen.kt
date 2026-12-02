@@ -55,7 +55,7 @@ fun SplashScreen(
     )
 
     LaunchedEffect(Unit) {
-        delay(900)
+        delay(900) // FAST boot; session check below
         val hasSession = checkSession()
         if (hasSession) {
             onNavigateToHome()
@@ -120,10 +120,35 @@ fun SplashScreen(
                 color = HolocallColors.TextSecondary,
                 textAlign = TextAlign.Center,
             )
+            Text(
+                "3D Calls • Real Presence",
+                color = HolocallColors.PrimaryBlue,
+                style = MaterialTheme.typography.titleSmall,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                "More than a call...\nA real hologram connection",
+                color = HolocallColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(26.dp),
+                strokeWidth = 2.dp,
+                color = HolocallColors.PrimaryBlue,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                "Loading...",
+                color = HolocallColors.TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
 
         // Version number — bottom center
-        Text(
+Text(
             text = "v${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelMedium,
             color = HolocallColors.TextSecondary.copy(alpha = 0.7f),

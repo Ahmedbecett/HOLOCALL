@@ -86,6 +86,9 @@ data class ChatState(
     val replyTo: ChatMessage? = null,
     /** Typing indicator from the peer (WebSocket bridge). */
     val peerTyping: Boolean = false,
+    /** Peer presence dot in the header (from real contacts list). */
+    val peerOnline: Boolean = false,
+    val peerProfileImage: String? = null,
     /** HOLOCALL AI: result dialog text / loading. */
     val aiLoading: Boolean = false,
     val aiResult: String? = null,
@@ -159,8 +162,30 @@ class ChatViewModel @Inject constructor(
     private var player: MediaPlayer? = null
     private var playingId: String? = null
 
+
+    /** Real presence dot: peer's isOnline from the contacts list (<120s). */
+    private fun fetchPeerPresence(peerId: String) {
+        if (peerId.isBlank()) return
+        viewModelScope.launch {
+            when (val r = safeApiCall {
+                apiClient.getContacts(page = 1, limit = 100)
+            }) {
+                is Result.Success -> {
+                    val body = r.data.body()?.items.orEmpty()
+                    val peer = body.firstOrNull { it.id == peerId }
+                    _state.value = _state.value.copy(
+                        peerOnline = peer?.isOnline ?: false,
+                        peerProfileImage = peer?.profile?.profileImageKey,
+                    )
+                }
+                else -> {}
+            }
+        }
+    }
+
     fun start(conversationId: String, peerId: String) {
         this.conversationId = conversationId
+        fetchPeerPresence(peerId)
         this.peerId = peerId
         typingBridge.start(conversationId)
         loadConversationMeta()

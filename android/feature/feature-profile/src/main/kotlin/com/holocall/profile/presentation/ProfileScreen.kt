@@ -5,6 +5,7 @@ package com.holocall.profile.presentation
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +36,7 @@ fun ProfileScreen(
     onEditProfile: () -> Unit,
     onNavigateToContacts: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onOpenAvatar: () -> Unit = {},
     onLogout: () -> Unit,
     viewModel: ProfileViewModel? = null,
 ) {
@@ -200,6 +202,32 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
+                    // 3D Avatar card (per design ref) → real avatar preview
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        onClick = onOpenAvatar,
+                        colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.ViewInAr, contentDescription = null, tint = HolocallColors.PrimaryBlue)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("3D Avatar", style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
+                                Text("Your 3D presence ready", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     // Friends (REAL accepted count) → opens Contacts
                     Card(
                         modifier = Modifier
@@ -227,10 +255,24 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Quick links (Messenger-style rows)
-                    ProfileLinkRow(Icons.Default.Notifications, "Notifications")
-                    ProfileLinkRow(Icons.Default.Shield, "Privacy & Security")
-                    ProfileLinkRow(Icons.Default.Info, "About HOLOCALL")
-                    ProfileLinkRow(Icons.Default.HelpOutline, "Help & Support")
+                    var showAbout by remember { mutableStateOf(false) }
+                    ProfileLinkRow(Icons.Default.Notifications, "Notifications") { onNavigateToSettings() }
+                    ProfileLinkRow(Icons.Default.Shield, "Privacy & Security") { onNavigateToSettings() }
+                    ProfileLinkRow(Icons.Default.Info, "About HOLOCALL") { showAbout = true }
+                    ProfileLinkRow(Icons.Default.HelpOutline, "Help & Support") { onNavigateToSettings() }
+                    if (showAbout) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showAbout = false },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = { showAbout = false }) { Text("OK") } },
+                            title = { Text("HOLOCALL") },
+                            text = {
+                            val v = runCatching {
+                                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                            }.getOrNull() ?: ""
+                            Text("HOLOCALL — 3D Calls • Real Presence\nVersion $v\n\nMore than a call... A real hologram connection.")
+                        },
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(24.dp))
 
@@ -249,14 +291,26 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Button(
-                        onClick = onLogout,
+                    // Gradient logout (per design ref)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = HolocallColors.Error),
+                            .padding(horizontal = 16.dp)
+                            .height(48.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple),
+                                ),
+                            )
+                            .clickable { onLogout() },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("Logout")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Logout, null, tint = HolocallColors.TextPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Logout", color = HolocallColors.TextPrimary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(32.dp))
@@ -343,12 +397,16 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ProfileLinkRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
+private fun ProfileLinkRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    onClick: () -> Unit = {},
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        onClick = { /* summarized sections; full control lives in Settings (gear) */ },
+        onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = HolocallColors.SurfaceCard),
     ) {
         Row(

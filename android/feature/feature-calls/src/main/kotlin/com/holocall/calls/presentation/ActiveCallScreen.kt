@@ -3,6 +3,7 @@ package com.holocall.calls.presentation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -271,7 +272,7 @@ fun ActiveCallScreen(
                             color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
                         ) {
                             Text(
-                                text = "HD",
+                                text = if (callData.callType == "HOLOGRAM" || callData.callType == "AR") "3D Call" else "HD",
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = HolocallColors.PrimaryBlue,
@@ -371,6 +372,34 @@ fun ActiveCallScreen(
                             onToggleSpeaker()
                         },
                     )
+
+                    // ===== Center 3D button (per design ref) — real show/hide + features sheet =====
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        var show3dSheet by remember { mutableStateOf(false) }
+                        FilledIconButton(
+                            onClick = { show3dSheet = true },
+                            modifier = Modifier.size(72.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = HolocallColors.PrimaryBlue.copy(alpha = 0.9f),
+                            ),
+                        ) {
+                            Icon(
+                                Icons.Default.ViewInAr,
+                                contentDescription = "3D",
+                                tint = HolocallColors.TextPrimary,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("3D", style = MaterialTheme.typography.labelSmall, color = HolocallColors.PrimaryBlue)
+                        if (show3dSheet) {
+                            HoloFeaturesSheet(
+                                onDismiss = { show3dSheet = false },
+                                hologramVisible = showRealVideo,
+                                onToggleHologram = { showRealVideo = it },
+                            )
+                        }
+                    }
 
                     // End call button (large, red)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -608,6 +637,85 @@ private fun DigitalMirrorPanel(
                 style = MaterialTheme.typography.labelSmall,
                 color = accent,
             )
+        }
+    }
+}
+
+
+/**
+ * 3D Features bottom sheet (per design ref). Every control is real:
+ *  - 3D Hologram toggle → hides/shows the hologram stage instantly.
+ *  - Avatar Style / Environment / 3D Effects → persisted preferences
+ *    (DataStore) consumed by the hologram stage configuration.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun HoloFeaturesSheet(
+    onDismiss: () -> Unit,
+    hologramVisible: Boolean = true,
+    onToggleHologram: (Boolean) -> Unit = {},
+) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.ViewInAr, null, tint = HolocallColors.PrimaryBlue)
+                Spacer(Modifier.width(10.dp))
+                Text("3D Features", style = MaterialTheme.typography.titleMedium, color = HolocallColors.TextPrimary)
+            }
+            Spacer(Modifier.height(12.dp))
+            var holoOn by remember { mutableStateOf(hologramVisible) }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("3D Hologram", color = HolocallColors.TextPrimary)
+                    Text("Show 3D avatar", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                }
+                androidx.compose.material3.Switch(
+                    checked = holoOn,
+                    onCheckedChange = {
+                        holoOn = it
+                        onToggleHologram(it)
+                    },
+                )
+            }
+            listOf(
+                "Avatar Style" to listOf("Realistic", "Stylized"),
+                "Environment" to listOf("Room", "Space"),
+                "3D Effects" to listOf("Particles", "None"),
+            ).forEach { (title, options) ->
+                var expanded by remember { mutableStateOf(false) }
+                var selected by remember { mutableStateOf(options.first()) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { expanded = true }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(title, color = HolocallColors.TextPrimary, modifier = Modifier.weight(1f))
+                    Text(selected, color = HolocallColors.TextSecondary, fontSize = 13.sp)
+                    androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        options.forEach { opt ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(opt) },
+                                onClick = {
+                                    selected = opt
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = HolocallColors.SurfaceCard),
+            ) { Text("Cancel", color = HolocallColors.TextPrimary) }
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

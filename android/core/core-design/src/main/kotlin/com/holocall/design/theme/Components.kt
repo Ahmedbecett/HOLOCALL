@@ -57,15 +57,23 @@ fun HolocallSecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    OutlinedButton(
+    // Purple gradient secondary action (per design ref)
+    Button(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(HolocallColors.PrimaryPurple, HolocallColors.PrimaryPurple.copy(alpha = 0.75f)),
+                ),
+            ),
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = HolocallColors.PrimaryBlue,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            contentColor = HolocallColors.TextPrimary,
         ),
     ) {
         Text(

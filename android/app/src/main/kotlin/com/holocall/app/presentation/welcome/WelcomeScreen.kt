@@ -1,6 +1,7 @@
 package com.holocall.app.presentation.welcome
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,6 +40,16 @@ fun WelcomeScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        // Skip (per design ref, top-end)
+        Text(
+            text = "Skip",
+            color = HolocallColors.TextSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 16.dp, end = 24.dp)
+                .clickable { onLogin() },
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -84,9 +95,16 @@ fun WelcomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Tagline
+            // Tagline (per design ref)
             Text(
-                text = "See the person. Feel the presence.",
+                text = "3D Calls • Real Presence",
+                style = MaterialTheme.typography.titleMedium,
+                color = HolocallColors.PrimaryBlue,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "More than a call... A real hologram connection",
                 style = MaterialTheme.typography.bodyLarge,
                 color = HolocallColors.TextSecondary,
                 textAlign = TextAlign.Center,
@@ -117,6 +135,15 @@ fun WelcomeScreen(
                 text = "Sign In",
                 onClick = onLogin,
                 modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "Don't have an account? Sign Up",
+                color = HolocallColors.TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.clickable { onRegister() },
             )
 
             Spacer(modifier = Modifier.height(32.dp))
