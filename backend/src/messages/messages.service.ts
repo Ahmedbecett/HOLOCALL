@@ -458,7 +458,7 @@ export class MessagesService {
     else if (userId) where.conversation = { members: { some: { userId } } };
     const due = await this.prisma.message.findMany({
       where,
-      select: { id: true, conversationId: true, updatedAt: true },
+      select: { id: true, conversationId: true },
       take: 100,
     });
     if (!due.length) return 0;

@@ -22,7 +22,6 @@ import com.holocall.network.data.model.MediaUploadResponse
 import com.holocall.network.data.model.CreateReportRequest
 import com.holocall.network.data.model.RephraseRequest
 import com.holocall.network.data.model.SuggestRepliesRequest
-import com.holocall.network.data.model.SendMessageRequest
 import com.holocall.network.data.model.TranscribeRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel

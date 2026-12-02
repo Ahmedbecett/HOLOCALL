@@ -608,6 +608,8 @@ private fun MessageBubble(
     imageAuthHeader: String,
     isGroup: Boolean,
     onLongPress: (ChatMessage) -> Unit,
+    onTranscribe: (ChatMessage) -> Unit = {},
+    voiceToolLoadingFor: String? = null,
 ) {
     val bubbleColor = if (message.mine) HolocallColors.PrimaryBlue else HolocallColors.SurfaceCard
     val contentColor = HolocallColors.TextPrimary
