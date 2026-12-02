@@ -79,8 +79,16 @@ jobs:
           CODE=$?
           echo "::notice::FRN jest exit=$CODE"
           if [ "$CODE" -ne 0 ]; then
-            TAIL=$(tail -c 1200 /tmp/frn-jest.log | tr '\n' '~')
-            echo "::error::FRN jest tail: $TAIL"
+            # Full "suite failed" block + summary, split into <=700-char annotations
+            grep -n "●" /tmp/frn-jest.log | head -6 || true
+            python3 -c "import re
+t=open('/tmp/frn-jest.log').read()
+i=t.find('● Test suite failed to run')
+seg=t[i:i+2600] if i>=0 else t[-2600:]
+seg=seg.replace('\n','~')
+import sys
+chunks=[seg[k:k+700] for k in range(0,len(seg),700)][:3]
+[print(f'::error::FRN jestlog[{n}]: {c}') for n,c in enumerate(chunks)]"
           fi
           exit $CODE
         env:
