@@ -63,12 +63,6 @@ class CallsViewModel @Inject constructor(
             }
         }
     }
-}
-
-sealed class CallsState {
-    data object Loading : CallsState()
-    data class Success(val calls: List<CallHistoryItem>) : CallsState()
-    data class Error(val message: String) : CallsState()
     // ========================= STAGE E: HOLO ROOMS =========================
 
     private val _roomsState = MutableStateFlow<RoomsState>(RoomsState.Loading)
@@ -122,5 +116,11 @@ sealed class CallsState {
             loadRooms()
         }
     }
+}
+
+sealed class CallsState {
+    data object Loading : CallsState()
+    data class Success(val calls: List<CallHistoryItem>) : CallsState()
+    data class Error(val message: String) : CallsState()
 
 }
