@@ -81,14 +81,19 @@ jobs:
           # Gate on REAL results, not jest's exit code: the app-wide Bull/Redis
           # wiring emits a post-run unhandled rejection ("thrown: undefined")
           # that jest-circus counts as a suite failure AFTER all tests pass.
-          # The step is green iff 3/3 tests passed AND no ::error::FRN diagnostic
+          # The step is green iff 4/4 tests passed AND no ::error::FRN diagnostic
           # (HTTP mismatch / assertion failure) was emitted by the spec.
-          if grep -qE "Tests: +3 passed, 3 total" /tmp/frn-jest.log && ! grep -q "::error::FRN" /tmp/frn-jest.log; then
-            echo "::notice::FRN suite green: 3/3 tests passed with zero error diagnostics — ignoring post-run Bull teardown noise (jest exit was $CODE)"
+          if grep -qE "Tests: +4 passed, 4 total" /tmp/frn-jest.log && ! grep -q "::error::FRN" /tmp/frn-jest.log; then
+            echo "::notice::FRN suite green: 4/4 tests passed with zero error diagnostics — ignoring post-run Bull teardown noise (jest exit was $CODE)"
             exit 0
           fi
-          SEG=$(awk '/Test suite failed to run/{f=1} f' /tmp/frn-jest.log | head -c 2000 | tr '\n' '~')
-          echo "::error::FRN suite-fail: $SEG"
+          # One consolidated annotation with the real cause (Actions caps
+          # annotations at ~10, so per-line notices get dropped).
+          DETAIL=$(grep -aE "::error::FRN|Expected|Received|UNEXPECTED HTTP" /tmp/frn-jest.log \
+            | head -12 | tr '\n' '~')
+          echo "::error::FRN detail: ${DETAIL:0:2500}"
+          SEG=$(awk '/Test suite failed to run/{f=1} f' /tmp/frn-jest.log | head -c 800 | tr '\n' '~')
+          echo "::notice::FRN suite-fail: $SEG"
           TAIL=$(tail -c 800 /tmp/frn-jest.log | tr '\n' '~')
           echo "::error::FRN tail: $TAIL"
           exit 1

@@ -145,6 +145,44 @@ export class AuthService {
     return this.generateTokens(user);
   }
 
+  /**
+   * Diagnostic used by GET /health/auth (public, no secrets).
+   *
+   * Signs a throwaway token with each configured secret and verifies it
+   * immediately. A mismatch between what signs and what verifies is exactly
+   * what makes /auth/refresh answer 401 and every user see "session expired"
+   * 15 minutes after signing in.
+   */
+  async checkTokenSecrets(): Promise<Record<string, unknown>> {
+    const access = this.configService.get<string>('JWT_SECRET');
+    const refresh = this.configService.get<string>('JWT_REFRESH_SECRET');
+
+    const roundTrip = async (secret: string | undefined, type: 'access' | 'refresh') => {
+      try {
+        const token = await this.jwtService.signAsync(
+          { probe: true, type },
+          { secret, expiresIn: '1m' },
+        );
+        await this.jwtService.verifyAsync(token, { secret });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    return {
+      accessSecretConfigured: Boolean(access),
+      refreshSecretConfigured: Boolean(refresh),
+      // Distinct secrets are required: a refresh token must never be usable
+      // as an access token.
+      secretsDistinct: Boolean(access && refresh && access !== refresh),
+      accessRoundTrip: await roundTrip(access, 'access'),
+      refreshRoundTrip: await roundTrip(refresh, 'refresh'),
+      accessTtl: this.configService.get<string>('JWT_EXPIRES_IN', '15m'),
+      refreshTtl: this.configService.get<string>('JWT_REFRESH_EXPIRES_IN', '7d'),
+    };
+  }
+
   async validateUser(userId: string): Promise<UserPayload> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
