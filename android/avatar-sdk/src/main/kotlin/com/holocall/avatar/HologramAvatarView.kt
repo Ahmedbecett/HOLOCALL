@@ -87,6 +87,10 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
 
     init {
         setEGLContextClientVersion(2)
+        // A depth buffer is required for a SOLID body: without it every part of
+        // the mesh painted over the others, so arms, legs and hair showed as
+        // z-fighting stripes and the figure looked broken.
+        runCatching { setEGLConfigChooser(8, 8, 8, 8, 16, 0) }
         setRenderer(renderer)
         // Render at the target rate instead of waking the GL thread at display refresh (often 60–120 Hz).
         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY

@@ -442,7 +442,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
         GLES20.glClearColor(bgColorTop[0] * 0.5f, bgColorTop[1] * 0.5f, bgColorTop[2] * 0.5f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        // Depth is cleared too (mask on) so the opaque body of this frame can be
+        // sorted against itself instead of painting over its own back faces.
+        GLES20.glDepthMask(true)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        GLES20.glDepthMask(false)
 
         // ---- 1) Background (no blending — fully replaces the clear color) --
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -833,6 +837,14 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glCullFace(GLES20.GL_BACK)
 
         if (realisticMode && solidProgram > 0) {
+            // Solid body: real depth testing + two-sided shading. Culling is
+            // disabled because a mesh generated at runtime can contain faces
+            // whose winding is not the one the GPU expects; with the depth
+            // buffer the visible surface is still the nearest one.
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+            GLES20.glDepthMask(true)
             // Opaque pass: no additive blending, no depth mask tricks — the
             // body reads as skin/cloth under a key light instead of glow.
             val keyPos = attribute(solidProgram, "aPos")
@@ -857,6 +869,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
             GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glDepthMask(false)
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glEnable(GLES20.GL_CULL_FACE)
             GLES20.glUseProgram(hologramProgram)
         } else {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
@@ -1378,10 +1393,12 @@ class HologramRenderer : GLSurfaceView.Renderer {
         void main() {
             vec3 n = normalize(vNormal);
             vec3 key = normalize(uKeyDir);
-            float lambert = max(dot(n, key), 0.0);
-            float fill = max(dot(n, normalize(vec3(-0.35, 0.25, 0.90))), 0.0) * 0.28;
+            // Two-sided: |dot| keeps a wrongly-wound face lit instead of black.
+            float lambert = abs(dot(n, key));
+            float fill = abs(dot(n, normalize(vec3(-0.35, 0.25, 0.90)))) * 0.28;
+            float spec = pow(lambert, 18.0) * 0.10;
             vec3 base = vColor.rgb;
-            vec3 lit = base * (uAmbient + 0.78 * lambert + fill);
+            vec3 lit = base * (uAmbient + 0.78 * lambert + fill) + vec3(spec);
             // Subtle skin-friendly warm tint where the key light hits.
             lit += vec3(uWarm, uWarm * 0.7, uWarm * 0.4) * lambert;
             gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
