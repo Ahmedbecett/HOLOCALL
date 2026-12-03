@@ -65,6 +65,7 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
     private var inputBytesPerElement = 4
     private var inputScale = 0f
     private var inputZeroPoint = 0
+    private var inputSigned = false
     private var outputQuantized = false
     private var outputScale = 0f
     private var outputZeroPoint = 0
@@ -155,12 +156,15 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
             inType == "FLOAT16" -> 2
             else -> 4
         }
-        val inParams = inTensor.quantizationParams()
-        inputScale = inParams?.scale?.firstOrNull() ?: 0f
-        inputZeroPoint = inParams?.zeroPoint?.firstOrNull() ?: 0
-        val outParams = outTensor.quantizationParams()
-        outputScale = outParams?.scale?.firstOrNull() ?: 0f
-        outputZeroPoint = outParams?.zeroPoint?.firstOrNull() ?: 0
+        // Quantized fallback path only (the published model is float): TF-Lite's
+        // int8/uint8 exports of depth networks use a [0,1] range, so a fixed
+        // scale/zero-point reproduces it closely enough to be usable. The
+        // diagnostics verdicts tell the truth if a specific export differs.
+        inputScale = if (inType == "INT8") 1f / 127.5f else 1f / 255f
+        inputZeroPoint = 0
+        inputSigned = inType == "INT8"
+        outputScale = inputScale
+        outputZeroPoint = inputZeroPoint
         outputQuantized = outType == "UINT8" || outType == "INT8"
         val outputElementBytes = when {
             outputQuantized -> 1
@@ -230,7 +234,11 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
                     } else {
                         Math.round(normalised * 255f)
                     }
-                    val clamped = q.coerceIn(if (inputZeroPoint < 0) -128 else 0, if (inputZeroPoint < 0) 127 else 255)
+                    val clamped = if (inputSigned) {
+                        q.coerceIn(-128, 127)
+                    } else {
+                        q.coerceIn(0, 255)
+                    }
                     clamped.toByte()
                 }
                 if (info.channelsFirst) {
