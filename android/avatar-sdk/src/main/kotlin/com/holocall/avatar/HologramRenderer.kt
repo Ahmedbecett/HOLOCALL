@@ -141,7 +141,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
      */
     fun setPersona(personaId: String?) {
         val look = PersonaHumanoid.look(personaId)
+        // A companion is a PERSON, not a projection: render the body with the
+        // opaque, lit shader instead of the additive hologram one, otherwise
+        // skin and clothes are washed out into a blue ghost.
         setModel(PersonaHumanoid.build(look))
+        realisticMode = true
         personaIdActive = look.id
     }
 
@@ -150,6 +154,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
         private set
 
     fun setModel(model: GlbParser.Model?) {
+        // A raw GLB keeps the hologram look; only personas switch to solid.
+        realisticMode = false
         pendingModel = model ?: GlbParser.buildFallbackHumanoid()
         hasRealModel = model != null
         modelDirty = true
@@ -328,6 +334,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         glowProgram = tryLink("glow", GLOW_VERTEX, GLOW_FRAGMENT)
         particleProgram = tryLink("particles", PARTICLE_VERTEX, PARTICLE_FRAGMENT)
         hologramProgram = tryLink("hologram", HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
+        solidProgram = tryLink("solid", SOLID_VERTEX, SOLID_FRAGMENT)
         // The flat person shader works everywhere; the depth variant needs
         // vertex texture fetch, so it is the one allowed to fail.
         personProgram = if (vertexTextureUnits > 0) {
@@ -824,7 +831,36 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glCullFace(GLES20.GL_BACK)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
+
+        if (realisticMode && solidProgram > 0) {
+            // Opaque pass: no additive blending, no depth mask tricks — the
+            // body reads as skin/cloth under a key light instead of glow.
+            val keyPos = attribute(solidProgram, "aPos")
+            val keyNor = attribute(solidProgram, "aNormal")
+            val keyCol = attribute(solidProgram, "aColor")
+            GLES20.glUseProgram(solidProgram)
+            buf.position(0)
+            GLES20.glVertexAttribPointer(keyPos, 3, GLES20.GL_FLOAT, false, 40, buf)
+            GLES20.glEnableVertexAttribArray(keyPos)
+            buf.position(3)
+            GLES20.glVertexAttribPointer(keyNor, 3, GLES20.GL_FLOAT, false, 40, buf)
+            GLES20.glEnableVertexAttribArray(keyNor)
+            buf.position(6)
+            GLES20.glVertexAttribPointer(keyCol, 4, GLES20.GL_FLOAT, false, 40, buf)
+            GLES20.glEnableVertexAttribArray(keyCol)
+            GLES20.glUniformMatrix4fv(uniform(solidProgram, "uMVP"), 1, false, mvp, 0)
+            GLES20.glUniformMatrix3fv(uniform(solidProgram, "uNormalMat"), 1, false, normalMat, 0)
+            // Key light from the front-left of the viewer, matching the cone.
+            GLES20.glUniform3f(uniform(solidProgram, "uKeyDir"), 0.35f, 0.62f, 0.70f)
+            GLES20.glUniform1f(uniform(solidProgram, "uAmbient"), 0.34f)
+            GLES20.glUniform1f(uniform(solidProgram, "uWarm"), 0.06f + 0.10f * smileLevel)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glUseProgram(hologramProgram)
+        } else {
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
+        }
         GLES20.glDisable(GLES20.GL_CULL_FACE)
     }
 
@@ -1287,6 +1323,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
+    /** True while a companion body is on stage (opaque, lit rendering). */
+    @Volatile
+    var realisticMode: Boolean = false
+        private set
+
+    private var solidProgram = 0
+
     private val HOLOGRAM_VERTEX = """
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1307,6 +1350,41 @@ class HologramRenderer : GLSurfaceView.Renderer {
             vColor = aColor;
             vH = clamp((aPos.y - uMinY) * uInvHeight, 0.0, 1.0);
             gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    private val SOLID_VERTEX = """
+        attribute vec3 aPos;
+        attribute vec3 aNormal;
+        attribute vec4 aColor;
+        uniform mat4 uMVP;
+        uniform mat3 uNormalMat;
+        varying highp vec3 vNormal;
+        varying highp vec4 vColor;
+        void main() {
+            vNormal = uNormalMat * aNormal;
+            vColor = aColor;
+            gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    private val SOLID_FRAGMENT = """
+        precision mediump float;
+        varying highp vec3 vNormal;
+        varying highp vec4 vColor;
+        uniform vec3 uKeyDir;
+        uniform float uAmbient;
+        uniform float uWarm;
+        void main() {
+            vec3 n = normalize(vNormal);
+            vec3 key = normalize(uKeyDir);
+            float lambert = max(dot(n, key), 0.0);
+            float fill = max(dot(n, normalize(vec3(-0.35, 0.25, 0.90))), 0.0) * 0.28;
+            vec3 base = vColor.rgb;
+            vec3 lit = base * (uAmbient + 0.78 * lambert + fill);
+            // Subtle skin-friendly warm tint where the key light hits.
+            lit += vec3(uWarm, uWarm * 0.7, uWarm * 0.4) * lambert;
+            gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
         }
     """
 

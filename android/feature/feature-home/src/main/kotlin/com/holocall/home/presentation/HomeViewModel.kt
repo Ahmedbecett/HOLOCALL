@@ -228,9 +228,21 @@ class HomeViewModel @Inject constructor(
                                 .getOrNull().orEmpty()
                             val serverReason = serverMessageOf(serverBody)
                             Timber.w("createCall failed: HTTP ${response.code()} $serverReason")
+                            // Never show raw JSON to the user: reuse the same
+                            // friendly mapping as transport failures, and pass
+                            // an Arabic server sentence straight through.
+                            val isArabic = serverReason.any { ch -> ch.code in 0x0600..0x06FF }
                             reportCallFailure(
-                                "تعذّر بدء المكالمة (HTTP ${response.code()})" +
-                                    if (serverReason.isBlank()) "" else ": $serverReason",
+                                when {
+                                    serverReason.isBlank() -> when (response.code()) {
+                                        401, 403 -> "انتهت الجلسة — سجّل الدخول من جديد"
+                                        404 -> "هذا المستخدم غير متاح الآن"
+                                        in 500..599 -> "الخادم لا يستجيب الآن (HTTP ${response.code()}) — أعد المحاولة بعد قليل"
+                                        else -> "تعذّر بدء المكالمة (HTTP ${response.code()}) — أعد المحاولة"
+                                    }
+                                    isArabic -> serverReason
+                                    else -> startCallErrorMessage(serverReason, null)
+                                },
                             )
                         }
                     }
@@ -251,6 +263,10 @@ class HomeViewModel @Inject constructor(
         if (body.isBlank()) return ""
         return runCatching {
             val json = org.json.JSONObject(body)
+            // `userMessage` is the localized sentence the API returns for
+            // actionable failures (friend required, peer busy, ...).
+            val localized = json.optString("userMessage", "")
+            if (localized.isNotBlank()) return@runCatching localized
             when (val message = json.opt("message")) {
                 is String -> message
                 is org.json.JSONArray -> (0 until message.length())

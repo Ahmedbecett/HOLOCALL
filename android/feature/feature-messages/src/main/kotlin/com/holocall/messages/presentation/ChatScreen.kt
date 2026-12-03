@@ -434,8 +434,8 @@ private fun ChatScreenContent(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                contentPadding = PaddingValues(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (state.loading && state.messages.isEmpty()) {
                     item {
@@ -1220,7 +1220,7 @@ private fun MessageBubble(
                         shadowElevation = 0.dp,
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         ) {
                             ReplyPreview(message, palette)
                             when (message.type) {
@@ -1282,7 +1282,14 @@ private fun MessageBubble(
                                     color = messageTextColor,
                                 )
                             }
-                            MessageMeta(message, palette, locale)
+                            MessageMeta(
+                                message = message,
+                                palette = palette,
+                                locale = locale,
+                                modifier = Modifier.align(
+                                    if (message.mine) Alignment.End else Alignment.Start,
+                                ),
+                            )
                         }
                     }
                 }
@@ -1348,11 +1355,16 @@ private fun ReplyPreview(message: ChatMessage, palette: ChatPalette) {
 }
 
 @Composable
-private fun MessageMeta(message: ChatMessage, palette: ChatPalette, locale: java.util.Locale) {
+private fun MessageMeta(
+    message: ChatMessage,
+    palette: ChatPalette,
+    locale: java.util.Locale,
+    modifier: Modifier = Modifier,
+) {
+    // Wrap the timestamp/ticks instead of filling the row: `fillMaxWidth()` here
+    // was what stretched a one-word "CV" bubble across two thirds of the screen.
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
+        modifier = modifier.padding(top = 2.dp),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1419,8 +1431,13 @@ private fun ImageMessage(
                 // Keep the exact bytes the sender uploaded (no re-compression
                 // of our own) and decode only to the bubble size, so a long
                 // thread of big photos cannot exhaust RAM on low-end phones.
-                .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
-                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                // Decode to a bounded size: without this Coil decoded the
+                // ORIGINAL bytes (a scanned CV can be 4000x3000), which hung the
+                // bubble on a spinner and risked OOM on low-end phones. The
+                // aspect ratio is preserved, so nothing is distorted.
+                .size(1024, 1024)
+                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                 .crossfade(false)
                 .build()
         }
@@ -1431,13 +1448,13 @@ private fun ImageMessage(
         when {
             mediaUrl == null || request == null -> PhotoLoadError(
                 palette = palette,
-                message = "Photo unavailable",
+                message = "الصورة غير متاحة",
                 onRetry = null,
                 maxWidth = maxWidth,
             )
             imageFailed -> PhotoLoadError(
                 palette = palette,
-                message = "Photo couldn't load",
+                message = "تعذّر تحميل الصورة",
                 onRetry = {
                     retryIndex++
                     imageFailed = false
@@ -1533,7 +1550,7 @@ private fun PhotoLoadError(
         Text(message, style = MaterialTheme.typography.bodySmall, color = palette.primaryText)
         if (onRetry != null) {
             TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                Text("Retry", style = MaterialTheme.typography.labelMedium, color = palette.accent)
+                Text("إعادة المحاولة", style = MaterialTheme.typography.labelMedium, color = palette.accent)
             }
         }
     }
