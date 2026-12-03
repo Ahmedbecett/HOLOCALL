@@ -159,440 +159,411 @@ object PersonaHumanoid {
         val rig = GlbParser.Rig(nodes = nodes, tracks = emptyList())
 
         // ---- geometry -------------------------------------------------------
-        val parts = ArrayList<GlbParser.Primitive>(48)
-        fun add(points: Mesh, joint: String) {
+        // ONE closed shell per body part. Earlier versions stacked a second
+        // torso, a hair cap and dozens of face ellipsoids on the same surface;
+        // coplanar triangles z-fight, which is exactly the stripes/holes seen on
+        // the device. Face features are painted into the head's vertex colours
+        // instead of being extra geometry, so nothing is coincident.
+        val parts = ArrayList<GlbParser.Primitive>(24)
+        fun add(points: ArrayList<Float>, colors: ArrayList<Float>, normals: ArrayList<Float>, joint: String) {
+            val vertexCount = points.size / 3
+            val indices = IntArray(vertexCount * 4)
+            val weights = FloatArray(vertexCount * 4)
             val j = jointIndex[joint] ?: 0
-            val vertexCount = points.positions.size / 3
+            for (v in 0 until vertexCount) {
+                indices[v * 4] = j
+                weights[v * 4] = 1f
+            }
             parts.add(
                 GlbParser.Primitive(
-                    positions = points.positions,
-                    normals = points.normals,
-                    colors = points.colors,
-                    jointIndices = IntArray(vertexCount * 4) { slot -> if (slot % 4 == 0) j else 0 },
-                    jointWeights = FloatArray(vertexCount * 4) { slot -> if (slot % 4 == 0) 1f else 0f },
+                    positions = points.toFloatArray(),
+                    normals = normals.toFloatArray(),
+                    colors = colors.toFloatArray(),
+                    jointIndices = indices,
+                    jointWeights = weights,
                     skin = skin,
                 ),
             )
         }
 
-        // Torso: hips -> chest, flattened front-to-back like a real body.
-        add(
-            lathe(
-                profile = listOf(
-                    0.90f * h to 0.150f * w,
-                    1.00f * h to 0.138f * w,
-                    1.10f * h to 0.145f * w,
-                    1.22f * h to 0.163f * s,
-                    1.33f * h to 0.178f * s,
-                    1.41f * h to 0.170f * s,
-                ),
-                depth = 0.72f,
-                segments = 24,
-                color = look.top,
+        // Torso: hips → shoulders → neck base, in one lathe.
+        val torso = lathe(
+            profile = arrayOf(
+                floatArrayOf(0.86f * h, 0.155f * w),
+                floatArrayOf(0.95f * h, 0.145f * w),
+                floatArrayOf(1.05f * h, 0.140f * w),
+                floatArrayOf(1.18f * h, 0.156f * s),
+                floatArrayOf(1.30f * h, 0.176f * s),
+                floatArrayOf(1.40f * h, 0.180f * s),
+                floatArrayOf(1.45f * h, 0.148f * s),
+                floatArrayOf(1.50f * h, 0.080f * s),
             ),
-            "spine",
+            depth = 0.72f,
+            segments = 26,
+            color = look.top,
         )
-        add(
-            lathe(
-                profile = listOf(1.41f * h to 0.170f * s, 1.455f * h to 0.120f * s),
-                depth = 0.74f,
-                segments = 20,
-                color = look.top,
-            ),
-            "chest",
+        add(torso.pos, torso.col, torso.nor, "spine")
+
+        // Neck (hidden inside the head and the torso top, so its caps never show).
+        val neck = tube(
+            x0 = 0f, y0 = 1.46f * h, z0 = -0.004f,
+            x1 = 0f, y1 = 1.575f * h, z1 = -0.004f,
+            r0 = 0.056f, r1 = 0.050f, segments = 16, color = look.skin,
         )
-        // Neck + head.
-        add(capsule(0f, 1.43f * h, 0f, 0f, 1.55f * h, 0f, 0.050f, 0.047f, 16, look.skin), "neck")
-        add(ellipsoid(0f, 1.655f * h, 0f, 0.098f, 0.118f, 0.104f, 22, 16, look.skin), "head")
-        // Jaw + chin close the mouth opening when the model speaks.
-        add(ellipsoid(0f, 1.585f * h, 0.014f, 0.074f, 0.055f, 0.088f, 18, 12, look.skin), "jaw")
-        add(ellipsoid(0f, 1.588f * h, 0.086f, 0.031f, 0.013f, 0.012f, 14, 8, look.lip), "jaw")
-        // Eyes: white sclera + coloured iris, set into the face.
-        for (side in intArrayOf(-1, 1)) {
-            add(
-                ellipsoid(
-                    side * 0.037f, 1.668f * h, 0.086f,
-                    0.019f, 0.014f, 0.010f, 12, 8, rgb(0.95f, 0.95f, 0.93f),
-                ),
-                "head",
-            )
-            add(
-                ellipsoid(
-                    side * 0.037f, 1.668f * h, 0.093f,
-                    0.009f, 0.009f, 0.006f, 10, 6, look.eye,
-                ),
-                "head",
-            )
-            // Brows
-            add(
-                ellipsoid(
-                    side * 0.038f, 1.696f * h, 0.088f,
-                    0.026f, 0.006f, 0.008f, 10, 6, look.hair,
-                ),
-                "head",
-            )
-            // Ears
-            add(
-                ellipsoid(
-                    side * 0.098f, 1.652f * h, -0.004f,
-                    0.012f, 0.027f, 0.019f, 10, 6, look.skin,
-                ),
-                "head",
-            )
-        }
-        // Nose
-        add(ellipsoid(0f, 1.632f * h, 0.098f, 0.014f, 0.023f, 0.018f, 12, 8, look.skin), "head")
+        add(neck.pos, neck.col, neck.nor, "neck")
 
-        // Hair, three silhouettes so the companions look different at a glance.
-        add(hairCap(1.678f * h, 0.106f, 0.104f, 0.112f, look.hair), "head")
-        when (look.hairStyle) {
-            1 -> add(ellipsoid(0f, 1.735f * h, -0.098f, 0.062f, 0.062f, 0.062f, 14, 10, look.hair), "head")
-            2 -> {
-                for (side in intArrayOf(-1, 1)) {
-                    add(
-                        capsule(
-                            side * 0.092f, 1.70f * h, -0.045f,
-                            side * 0.098f, 1.44f * h, -0.055f,
-                            0.034f, 0.028f, 10, look.hair,
-                        ),
-                        "head",
-                    )
-                }
-            }
-        }
+        // Head — one sphere; hair, eyes, brows, nose and mouth are colours.
+        val headCenterY = 1.655f * h
+        val head = headSphere(
+            cy = headCenterY,
+            rx = 0.098f, ry = 0.118f, rz = 0.104f,
+            segments = 28, rings = 20,
+            look = look,
+        )
+        add(head.pos, head.col, head.nor, "head")
 
-        // Arms: shoulder ball, upper arm, forearm, hand.
+        // Arms: shoulder → elbow → wrist as two tubes, plus a hand sphere.
         for (side in intArrayOf(-1, 1)) {
-            val sx = side * 0.175f * s
-            val ex = side * 0.220f * s
+            val sx = side * 0.168f * s
+            val ex = side * 0.205f * s
+            val wx = side * 0.212f * s
             val shoulderJoint = if (side < 0) "shoulderL" else "shoulderR"
             val elbowJoint = if (side < 0) "elbowL" else "elbowR"
             val handJoint = if (side < 0) "handL" else "handR"
-            add(ellipsoid(sx, 1.425f * h, 0f, 0.072f, 0.070f, 0.070f, 14, 10, look.top), shoulderJoint)
-            add(capsule(sx, 1.41f * h, 0f, ex, 1.16f * h, 0f, 0.055f, 0.046f, 14, look.top), shoulderJoint)
-            add(ellipsoid(ex, 1.16f * h, 0f, 0.048f, 0.048f, 0.048f, 12, 8, look.top), elbowJoint)
-            add(capsule(ex, 1.15f * h, 0f, ex + side * 0.012f, 0.92f * h, 0f, 0.045f, 0.038f, 12, look.skin), elbowJoint)
-            add(ellipsoid(ex + side * 0.014f, 0.885f * h, 0.004f, 0.042f, 0.055f, 0.030f, 12, 8, look.skin), handJoint)
+
+            val upper = tube(
+                x0 = sx, y0 = 1.435f * h, z0 = 0f,
+                x1 = ex, y1 = 1.16f * h, z1 = 0.004f,
+                r0 = 0.058f, r1 = 0.044f, segments = 14, color = look.top,
+            )
+            add(upper.pos, upper.col, upper.nor, shoulderJoint)
+
+            val fore = tube(
+                x0 = ex, y0 = 1.16f * h, z0 = 0.004f,
+                x1 = wx, y1 = 0.945f * h, z1 = 0.008f,
+                r0 = 0.044f, r1 = 0.034f, segments = 14, color = look.top,
+            )
+            add(fore.pos, fore.col, fore.nor, elbowJoint)
+
+            val hand = sphere(
+                cx = wx, cy = 0.905f * h, cz = 0.010f,
+                rx = 0.046f, ry = 0.062f, rz = 0.030f,
+                segments = 12, rings = 8,
+            ) { _ -> look.skin }
+            add(hand.pos, hand.col, hand.nor, handJoint)
         }
 
-        // Legs: hip, thigh, knee, shin, foot.
+        // Legs: hip → knee → ankle, plus a foot.
         for (side in intArrayOf(-1, 1)) {
-            val hx = side * 0.095f * w
-            val kx = side * 0.100f * w
+            val hx = side * 0.086f * w
+            val kx = side * 0.076f * w
+            val ax = side * 0.070f * w
             val hipJoint = if (side < 0) "hipL" else "hipR"
             val kneeJoint = if (side < 0) "kneeL" else "kneeR"
             val footJoint = if (side < 0) "footL" else "footR"
-            add(capsule(hx, 0.93f * h, 0f, kx, 0.47f * h, 0f, 0.088f, 0.062f, 14, look.bottom), hipJoint)
-            add(ellipsoid(kx, 0.47f * h, 0f, 0.058f, 0.056f, 0.058f, 12, 8, look.bottom), kneeJoint)
-            add(capsule(kx, 0.46f * h, 0f, kx, 0.10f * h, 0f, 0.056f, 0.042f, 12, look.bottom), kneeJoint)
-            add(ellipsoid(kx, 0.045f * h, 0.035f, 0.055f, 0.045f, 0.115f, 12, 8, look.shoe), footJoint)
+
+            val thigh = tube(
+                x0 = hx, y0 = 0.925f * h, z0 = 0f,
+                x1 = kx, y1 = 0.505f * h, z1 = 0.004f,
+                r0 = 0.083f, r1 = 0.060f, segments = 14, color = look.bottom,
+            )
+            add(thigh.pos, thigh.col, thigh.nor, hipJoint)
+
+            val shin = tube(
+                x0 = kx, y0 = 0.505f * h, z0 = 0.004f,
+                x1 = ax, y1 = 0.095f * h, z1 = 0f,
+                r0 = 0.060f, r1 = 0.046f, segments = 14, color = look.bottom,
+            )
+            add(shin.pos, shin.col, shin.nor, kneeJoint)
+
+            val foot = sphere(
+                cx = ax, cy = 0.050f * h, cz = 0.030f,
+                rx = 0.056f, ry = 0.050f * h, rz = 0.105f,
+                segments = 12, rings = 8,
+            ) { normal -> if (normal[1] < -0.2f) look.shoe else look.bottom }
+            add(foot.pos, foot.col, foot.nor, footJoint)
         }
 
-        // Bounds over everything.
+        // Bounds from the real vertices (the renderer fits the body to 1.8 m).
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-        for (part in parts) {
-            val p = part.positions
+        for (primitive in parts) {
+            val p = primitive.positions
             var i = 0
             while (i < p.size) {
-                val x = p[i]; val y = p[i + 1]; val z = p[i + 2]
-                if (x < minX) minX = x; if (x > maxX) maxX = x
-                if (y < minY) minY = y; if (y > maxY) maxY = y
-                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+                if (p[i] < minX) minX = p[i]
+                if (p[i] > maxX) maxX = p[i]
+                if (p[i + 1] < minY) minY = p[i + 1]
+                if (p[i + 1] > maxY) maxY = p[i + 1]
+                if (p[i + 2] < minZ) minZ = p[i + 2]
+                if (p[i + 2] > maxZ) maxZ = p[i + 2]
                 i += 3
             }
         }
         return GlbParser.Model(
             primitives = parts,
-            bounds = GlbParser.Bounds(minX, minY, minZ, maxX, maxY, maxZ),
+            bounds = GlbParser.Bounds(
+                minX = minX, minY = minY, minZ = minZ,
+                maxX = maxX, maxY = maxY, maxZ = maxZ,
+            ),
             rig = rig,
         )
     }
 
     // ------------------------------------------------------------------
-    // Mesh builders (triangle soup, flat arrays: positions/normals/colors)
+    // mesh helpers — every one of them emits ONE closed, convex-ish shell
     // ------------------------------------------------------------------
 
-    private class Mesh(
-        val positions: FloatArray,
-        val normals: FloatArray,
-        val colors: FloatArray,
-    )
-
-    private class Builder {
-        private val positions = ArrayList<Float>(4096)
-        private val normals = ArrayList<Float>(4096)
-        private val colors = ArrayList<Float>(4096)
-
-        fun vertex(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, color: FloatArray) {
-            positions.add(x); positions.add(y); positions.add(z)
-            normals.add(nx); normals.add(ny); normals.add(nz)
-            colors.add(color[0]); colors.add(color[1]); colors.add(color[2]); colors.add(1f)
+    private class Part(
+        val pos: ArrayList<Float> = ArrayList(),
+        val col: ArrayList<Float> = ArrayList(),
+        val nor: ArrayList<Float> = ArrayList(),
+    ) {
+        fun tri(ax: FloatArray, bx: FloatArray, cx: FloatArray, na: FloatArray, nb: FloatArray, nc: FloatArray, ca: FloatArray, cb: FloatArray, cc: FloatArray) {
+            push(ax, na, ca); push(bx, nb, cb); push(cx, nc, cc)
         }
-
-        fun triangle(a: Int, b: Int, c: Int) {
-            // a/b/c are vertex indices already emitted; emit them again in order
-            // (triangle soup keeps the renderer's expanded-vertex contract).
-            copy(a); copy(b); copy(c)
+        private fun push(p: FloatArray, n: FloatArray, c: FloatArray) {
+            pos.add(p[0]); pos.add(p[1]); pos.add(p[2])
+            nor.add(n[0]); nor.add(n[1]); nor.add(n[2])
+            col.add(c[0]); col.add(c[1]); col.add(c[2]); col.add(1f)
         }
-
-        private fun copy(index: Int) {
-            positions.add(positions[index * 3])
-            positions.add(positions[index * 3 + 1])
-            positions.add(positions[index * 3 + 2])
-            normals.add(normals[index * 3])
-            normals.add(normals[index * 3 + 1])
-            normals.add(normals[index * 3 + 2])
-            colors.add(colors[index * 4])
-            colors.add(colors[index * 4 + 1])
-            colors.add(colors[index * 4 + 2])
-            colors.add(colors[index * 4 + 3])
-        }
-
-        /**
-         * Emits a quad as two triangles. Indices point into the emitted vertex
-         * list, so callers must add the four corners first and pass them here.
-         */
-        fun quad(a: Int, b: Int, c: Int, d: Int) {
-            triangle(a, b, c)
-            triangle(a, c, d)
-        }
-
-        fun vertexCount(): Int = positions.size / 3
-
-        fun build(): Mesh = Mesh(
-            positions = positions.toFloatArray(),
-            normals = normals.toFloatArray(),
-            colors = colors.toFloatArray(),
-        )
     }
 
-    /** Surface of revolution around Y with a per-ring radius and depth squash. */
+    /** Vertical lathe with flat caps (caps sit inside the neighbouring part). */
     private fun lathe(
-        profile: List<Pair<Float, Float>>,
+        profile: Array<FloatArray>, // [y, radiusX]
         depth: Float,
         segments: Int,
         color: FloatArray,
-    ): Mesh {
-        val b = Builder()
+    ): Part {
+        val part = Part()
         val rings = profile.size
+        fun ringPoint(ring: Int, segment: Int): FloatArray {
+            val angle = (segment.toFloat() / segments) * TWO_PI
+            val y = profile[ring][0]
+            val rx = profile[ring][1]
+            return floatArrayOf(cos(angle) * rx, y, sin(angle) * rx * depth)
+        }
+        fun ringNormal(segment: Int): FloatArray {
+            val angle = (segment.toFloat() / segments) * TWO_PI
+            val n = floatArrayOf(cos(angle) / 1f, 0f, sin(angle) / depth)
+            val len = sqrt(n[0] * n[0] + n[2] * n[2]).takeIf { it > 1e-5f } ?: 1f
+            return floatArrayOf(n[0] / len, 0f, n[2] / len)
+        }
         for (ring in 0 until rings - 1) {
-            val (y0, r0) = profile[ring]
-            val (y1, r1) = profile[ring + 1]
-            val dr = if (abs(y1 - y0) > 1e-5f) (r1 - r0) / (y1 - y0) else 0f
-            for (seg in 0 until segments) {
-                val a0 = (seg.toFloat() / segments) * Math.PI.toFloat() * 2f
-                val a1 = ((seg + 1).toFloat() / segments) * Math.PI.toFloat() * 2f
-                val base = b.vertexCount()
-                // Corner order matters: the stage draws with GL_CULL_FACE/BACK,
-                // so these four vertices must wind counter-clockwise seen from
-                // outside the body (bottom-left, top-left, top-right, bottom-right).
-                for ((angle, y, r) in listOf(
-                    Quad(a0, y0, r0), Quad(a0, y1, r1), Quad(a1, y1, r1), Quad(a1, y0, r0),
-                )) {
-                    val cx = cos(angle); val cz = sin(angle)
-                    val nx = cx
-                    val nz = cz * depth
-                    val ny = -dr
-                    val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-5f)
-                    b.vertex(
-                        cx * r, y, cz * r * depth,
-                        nx / len, ny / len, nz / len,
-                        color,
-                    )
-                }
-                b.quad(base, base + 1, base + 2, base + 3)
+            for (segment in 0 until segments) {
+                val next = (segment + 1) % segments
+                val a = ringPoint(ring, segment)
+                val b = ringPoint(ring + 1, segment)
+                val c = ringPoint(ring + 1, next)
+                val d = ringPoint(ring, next)
+                val na = ringNormal(segment)
+                val nb = ringNormal(segment)
+                val nc = ringNormal(next)
+                val nd = ringNormal(next)
+                part.tri(a, b, c, na, nb, nc, color, color, color)
+                part.tri(a, c, d, na, nc, nd, color, color, color)
             }
         }
-        return b.build()
+        // Caps (hidden inside the legs/hands in practice, but they keep the
+        // shell closed so no background can leak through).
+        val bottom = profile[0]
+        val top = profile[rings - 1]
+        for (segment in 0 until segments) {
+            val next = (segment + 1) % segments
+            val downNormal = floatArrayOf(0f, -1f, 0f)
+            part.tri(
+                floatArrayOf(0f, bottom[0], 0f),
+                ringPoint(0, next), ringPoint(0, segment),
+                downNormal, downNormal, downNormal, color, color, color,
+            )
+            val upNormal = floatArrayOf(0f, 1f, 0f)
+            part.tri(
+                floatArrayOf(0f, top[0], 0f),
+                ringPoint(rings - 1, segment), ringPoint(rings - 1, next),
+                upNormal, upNormal, upNormal, color, color, color,
+            )
+        }
+        return part
     }
 
-    private data class Quad(val angle: Float, val y: Float, val r: Float)
-
-    /** Ellipsoid with analytic normals. */
-    private fun ellipsoid(
-        cx: Float, cy: Float, cz: Float,
-        rx: Float, ry: Float, rz: Float,
-        segments: Int, rings: Int,
-        color: FloatArray,
-    ): Mesh {
-        val b = Builder()
-        val grid = Array(rings + 1) { IntArray(segments + 1) }
-        for (ring in 0..rings) {
-            val phi = (ring.toFloat() / rings) * Math.PI.toFloat() // 0..pi
-            val sy = cos(phi)
-            val sr = sin(phi)
-            val y = cy + ry * sy
-            for (seg in 0..segments) {
-                val theta = (seg.toFloat() / segments) * Math.PI.toFloat() * 2f
-                val x = cx + rx * sr * cos(theta)
-                val z = cz + rz * sr * sin(theta)
-                var nx = (x - cx) / (rx * rx)
-                var ny = (y - cy) / (ry * ry)
-                var nz = (z - cz) / (rz * rz)
-                val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
-                nx /= len; ny /= len; nz /= len
-                grid[ring][seg] = b.vertexCount()
-                // Winding: the +/- poles degenerate, but the quads below still
-                // produce valid triangles for the body of the surface.
-                b.vertex(x, y, z, nx, ny, nz, color)
-            }
-        }
-        for (ring in 0 until rings) {
-            for (seg in 0 until segments) {
-                val a = grid[ring][seg]
-                val bb = grid[ring][seg + 1]
-                val c = grid[ring + 1][seg + 1]
-                val d = grid[ring + 1][seg]
-                b.quad(a, bb, c, d)
-            }
-        }
-        return b.build()
-    }
-
-    /** Upper part of an ellipsoid only — hair that does not cover the face. */
-    private fun hairCap(cy: Float, rx: Float, ry: Float, rz: Float, color: FloatArray): Mesh {
-        val b = Builder()
-        val segments = 24
-        val rings = 8
-        val maxPhi = 1.22f // ~70°: stops above the brow
-        val grid = Array(rings + 1) { IntArray(segments + 1) }
-        for (ring in 0..rings) {
-            val phi = (ring.toFloat() / rings) * maxPhi
-            val sy = cos(phi)
-            val sr = sin(phi)
-            val y = cy + ry * sy
-            for (seg in 0..segments) {
-                val theta = (seg.toFloat() / segments) * Math.PI.toFloat() * 2f
-                val x = rx * sr * cos(theta)
-                val z = rz * sr * sin(theta)
-                var nx = x / (rx * rx)
-                var ny = (y - cy) / (ry * ry)
-                var nz = z / (rz * rz)
-                val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
-                nx /= len; ny /= len; nz /= len
-                grid[ring][seg] = b.vertexCount()
-                b.vertex(x, y, z, nx, ny, nz, color)
-            }
-        }
-        for (ring in 0 until rings) {
-            for (seg in 0 until segments) {
-                b.quad(
-                    grid[ring][seg],
-                    grid[ring][seg + 1],
-                    grid[ring + 1][seg + 1],
-                    grid[ring + 1][seg],
-                )
-            }
-        }
-        return b.build()
-    }
-
-    /** Tapered capsule between two points, with rounded ends. */
-    private fun capsule(
+    /** Straight tapered tube between two points, with flat caps. */
+    private fun tube(
         x0: Float, y0: Float, z0: Float,
         x1: Float, y1: Float, z1: Float,
         r0: Float, r1: Float,
         segments: Int,
         color: FloatArray,
-    ): Mesh {
-        val b = Builder()
-        var ax = x1 - x0; var ay = y1 - y0; var az = z1 - z0
-        val axisLen = sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(1e-5f)
-        ax /= axisLen; ay /= axisLen; az /= axisLen
-        // Orthonormal basis around the axis.
-        val helper = if (abs(ay) > 0.9f) floatArrayOf(1f, 0f, 0f) else floatArrayOf(0f, 1f, 0f)
-        var ux = helper[1] * az - helper[2] * ay
-        var uy = helper[2] * ax - helper[0] * az
-        var uz = helper[0] * ay - helper[1] * ax
-        val ulen = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-5f)
-        ux /= ulen; uy /= ulen; uz /= ulen
-        val vx = ay * uz - az * uy
-        val vy = az * ux - ax * uz
-        val vz = ax * uy - ay * ux
+    ): Part {
+        val part = Part()
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val dz = z1 - z0
+        val len = sqrt(dx * dx + dy * dy + dz * dz).takeIf { it > 1e-5f } ?: 1f
+        val axis = floatArrayOf(dx / len, dy / len, dz / len)
+        // Any vector not parallel to the axis gives the first tangent.
+        val helper = if (kotlin.math.abs(axis[1]) > 0.9f) floatArrayOf(1f, 0f, 0f) else floatArrayOf(0f, 1f, 0f)
+        val t1 = normalize(cross(axis, helper))
+        val t2 = normalize(cross(axis, t1))
 
-        val rings = 6
-        val grid = Array(rings + 1) { IntArray(segments + 1) }
-        for (ring in 0..rings) {
-            val t = ring.toFloat() / rings
-            val cx = x0 + (x1 - x0) * t
-            val cy = y0 + (y1 - y0) * t
-            val cz = z0 + (z1 - z0) * t
-            val r = r0 + (r1 - r0) * t
-            for (seg in 0..segments) {
-                val angle = (seg.toFloat() / segments) * Math.PI.toFloat() * 2f
-                val ca = cos(angle)
-                val sa = sin(angle)
-                val nx = ux * ca + vx * sa
-                val ny = uy * ca + vy * sa
-                val nz = uz * ca + vz * sa
-                grid[ring][seg] = b.vertexCount()
-                b.vertex(cx + nx * r, cy + ny * r, cz + nz * r, nx, ny, nz, color)
-            }
+        fun point(segment: Int, end: Boolean): FloatArray {
+            val angle = (segment.toFloat() / segments) * TWO_PI
+            val radius = if (end) r1 else r0
+            val cx = if (end) x1 else x0
+            val cy = if (end) y1 else y0
+            val cz = if (end) z1 else z0
+            val ox = cos(angle) * radius
+            val oy = sin(angle) * radius
+            return floatArrayOf(
+                cx + t1[0] * ox + t2[0] * oy,
+                cy + t1[1] * ox + t2[1] * oy,
+                cz + t1[2] * ox + t2[2] * oy,
+            )
         }
-        for (ring in 0 until rings) {
-            for (seg in 0 until segments) {
-                b.quad(
-                    grid[ring][seg],
-                    grid[ring][seg + 1],
-                    grid[ring + 1][seg + 1],
-                    grid[ring + 1][seg],
-                )
-            }
+        fun normal(segment: Int): FloatArray {
+            val angle = (segment.toFloat() / segments) * TWO_PI
+            val ox = cos(angle)
+            val oy = sin(angle)
+            return floatArrayOf(
+                t1[0] * ox + t2[0] * oy,
+                t1[1] * ox + t2[1] * oy,
+                t1[2] * ox + t2[2] * oy,
+            )
         }
-        // Rounded ends (small dome per cap) so joints never look cut open.
-        addDome(b, x0, y0, z0, -ax, -ay, -az, ux, uy, uz, vx, vy, vz, r0, segments, color)
-        addDome(b, x1, y1, z1, ax, ay, az, ux, uy, uz, vx, vy, vz, r1, segments, color)
-        return b.build()
+        for (segment in 0 until segments) {
+            val next = (segment + 1) % segments
+            val a = point(segment, false)
+            val b = point(segment, true)
+            val c = point(next, true)
+            val d = point(next, false)
+            val na = normal(segment)
+            val nc = normal(next)
+            part.tri(a, b, c, na, na, nc, color, color, color)
+            part.tri(a, c, d, na, nc, nc, color, color, color)
+        }
+        val startCenter = floatArrayOf(x0, y0, z0)
+        val endCenter = floatArrayOf(x1, y1, z1)
+        val backAxis = floatArrayOf(-axis[0], -axis[1], -axis[2])
+        for (segment in 0 until segments) {
+            val next = (segment + 1) % segments
+            part.tri(startCenter, point(segment, false), point(next, false), backAxis, backAxis, backAxis, color, color, color)
+            part.tri(endCenter, point(next, true), point(segment, true), axis, axis, axis, color, color, color)
+        }
+        return part
     }
 
-    private fun addDome(
-        b: Builder,
+    /** UV sphere with a per-vertex colour function (used for the painted face). */
+    private fun sphere(
         cx: Float, cy: Float, cz: Float,
-        dx: Float, dy: Float, dz: Float,
-        ux: Float, uy: Float, uz: Float,
-        vx: Float, vy: Float, vz: Float,
-        radius: Float,
-        segments: Int,
-        color: FloatArray,
-    ) {
-        val rings = 3
-        val center = b.vertexCount()
-        b.vertex(cx + dx * radius, cy + dy * radius, cz + dz * radius, dx, dy, dz, color)
-        val grid = Array(rings + 1) { IntArray(segments + 1) }
-        for (ring in 1..rings) {
-            val phi = (ring.toFloat() / rings) * (Math.PI.toFloat() / 2f)
-            val sr = sin(phi)
-            val sd = cos(phi)
-            for (seg in 0..segments) {
-                val angle = (seg.toFloat() / segments) * Math.PI.toFloat() * 2f
-                val ca = cos(angle)
-                val sa = sin(angle)
-                val nx = ux * ca + vx * sa
-                val ny = uy * ca + vy * sa
-                val nz = uz * ca + vz * sa
-                val px = cx + dx * radius * sd + nx * radius * sr
-                val py = cy + dy * radius * sd + ny * radius * sr
-                val pz = cz + dz * radius * sd + nz * radius * sr
-                grid[ring][seg] = b.vertexCount()
-                b.vertex(px, py, pz, nx * sr + dx * sd, ny * sr + dy * sd, nz * sr + dz * sd, color)
+        rx: Float, ry: Float, rz: Float,
+        segments: Int, rings: Int,
+        colorFor: (FloatArray) -> FloatArray,
+    ): Part {
+        val part = Part()
+        fun point(ring: Int, segment: Int): FloatArray {
+            val theta = (ring.toFloat() / rings) * Math.PI.toFloat()
+            val phi = (segment.toFloat() / segments) * TWO_PI
+            val sx = sin(theta) * cos(phi)
+            val sy = cos(theta)
+            val sz = sin(theta) * sin(phi)
+            return floatArrayOf(cx + sx * rx, cy + sy * ry, cz + sz * rz)
+        }
+        fun direction(ring: Int, segment: Int): FloatArray {
+            val theta = (ring.toFloat() / rings) * Math.PI.toFloat()
+            val phi = (segment.toFloat() / segments) * TWO_PI
+            return floatArrayOf(
+                sin(theta) * cos(phi),
+                cos(theta),
+                sin(theta) * sin(phi),
+            )
+        }
+        fun normal(ring: Int, segment: Int): FloatArray {
+            val theta = (ring.toFloat() / rings) * Math.PI.toFloat()
+            val phi = (segment.toFloat() / segments) * TWO_PI
+            return normalize(
+                floatArrayOf(
+                    sin(theta) * cos(phi) / rx,
+                    cos(theta) / ry,
+                    sin(theta) * sin(phi) / rz,
+                ),
+            )
+        }
+        for (ring in 0 until rings) {
+            for (segment in 0 until segments) {
+                val next = (segment + 1) % segments
+                val p00 = point(ring, segment)
+                val p01 = point(ring, next)
+                val p10 = point(ring + 1, segment)
+                val p11 = point(ring + 1, next)
+                val n00 = normal(ring, segment)
+                val n01 = normal(ring, next)
+                val n10 = normal(ring + 1, segment)
+                val n11 = normal(ring + 1, next)
+                val d00 = direction(ring, segment)
+                val d01 = direction(ring, next)
+                val d10 = direction(ring + 1, segment)
+                val d11 = direction(ring + 1, next)
+                part.tri(p00, p10, p11, n00, n10, n11, colorFor(d00), colorFor(d10), colorFor(d11))
+                part.tri(p00, p11, p01, n00, n11, n01, colorFor(d00), colorFor(d11), colorFor(d01))
             }
         }
-        // Fan from the pole to the first ring, then quads between rings.
-        for (seg in 0 until segments) {
-            b.triangle(center, grid[1][seg], grid[1][seg + 1])
+        return part
+    }
+
+    /**
+     * The head with a painted face: hair on the scalp/back, two eyes, brows,
+     * nose shading and a mouth. Pure vertex colour — no extra shells, so it can
+     * never z-fight with the skull.
+     */
+    private fun headSphere(
+        cy: Float,
+        rx: Float, ry: Float, rz: Float,
+        segments: Int, rings: Int,
+        look: Look,
+    ): Part {
+        val hairLine = when (look.hairStyle) {
+            0 -> 0.42f   // cropped
+            2 -> -0.05f  // long: hair down the back
+            else -> 0.30f
         }
-        for (ring in 1 until rings) {
-            for (seg in 0 until segments) {
-                b.quad(
-                    grid[ring][seg],
-                    grid[ring][seg + 1],
-                    grid[ring + 1][seg + 1],
-                    grid[ring + 1][seg],
-                )
+        return sphere(0f, cy, 0f, rx, ry, rz, segments, rings) { n ->
+            val nx = n[0]
+            val ny = n[1]
+            val nz = n[2]
+            val front = nz > 0.45f
+            // Hair: scalp above the hairline, and the whole back of the head.
+            val isHair = ny > hairLine || (nz < -0.30f && ny > hairLine - 0.55f)
+            when {
+                isHair -> look.hair
+                // Iris before sclera: the iris disc sits inside the eye opening.
+                front && kotlin.math.abs(nx) in 0.21f..0.33f && ny in 0.02f..0.12f ->
+                    look.eye                        // iris
+                front && kotlin.math.abs(nx) in 0.16f..0.44f && ny in -0.04f..0.16f ->
+                    rgb(0.97f, 0.96f, 0.94f)      // sclera
+                front && kotlin.math.abs(nx) in 0.16f..0.44f && ny in 0.20f..0.29f ->
+                    look.hair                       // brows
+                front && kotlin.math.abs(nx) < 0.20f && ny in -0.38f..-0.26f ->
+                    look.lip                        // mouth
+                front && kotlin.math.abs(nx) < 0.09f && ny in -0.20f..0.02f ->
+                    rgb(look.skin[0] * 0.86f, look.skin[1] * 0.80f, look.skin[2] * 0.78f) // nose shadow
+                else -> look.skin
             }
         }
+    }
+
+    private fun cross(a: FloatArray, b: FloatArray) = floatArrayOf(
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+    private fun normalize(v: FloatArray): FloatArray {
+        val len = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if (len < 1e-6f) return floatArrayOf(0f, 1f, 0f)
+        return floatArrayOf(v[0] / len, v[1] / len, v[2] / len)
     }
 
     private fun rgb(r: Float, g: Float, b: Float) = floatArrayOf(r, g, b)
+
+    private const val TWO_PI = 6.2831855f
 }
