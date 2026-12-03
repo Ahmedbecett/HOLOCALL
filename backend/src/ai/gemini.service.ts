@@ -301,8 +301,8 @@ export class GeminiService {
         };
       }
       failures.push(`${model}=${attempt.status}`);
-      // A bad key / quota fails identically on every model: stop early.
-      if (!attempt.retryWithAnotherModel) {
+      // A rejected key (400/403) fails identically on every model: stop early.
+      if (attempt.status === 400 || attempt.status === 403) {
         return {
           configured: true,
           model,
@@ -312,12 +312,20 @@ export class GeminiService {
         };
       }
     }
+    // Nothing answered: report the status that best explains why, and keep the
+    // per-model trail so the cause is never guessed.
+    const statuses = failures.map((entry) => Number(entry.split('=')[1] ?? 0));
+    const finalStatus = statuses.includes(429)
+      ? 429
+      : statuses.includes(503)
+        ? 503
+        : (statuses[statuses.length - 1] ?? 0);
     return {
       configured: true,
       model: this.modelCandidates()[0] ?? this.model,
       reachable: false,
-      status: 404,
-      detail: `no model available: ${failures.join('; ')}`,
+      status: finalStatus,
+      detail: `${this.shortReason(finalStatus)} [${failures.join('; ')}]`,
     };
   }
 
@@ -372,8 +380,13 @@ export class GeminiService {
           // 404/400 → this model is not available to this key.
           // 503 → this particular model is overloaded; a sibling model can still
           // answer, so falling through is what turns an outage into a reply.
+          // 429 → Google's free-tier quota is per model, so a sibling model may
+          // still have credit; the last one tried decides the reported reason.
           retryWithAnotherModel:
-            response.status === 404 || response.status === 400 || response.status === 503,
+            response.status === 404 ||
+            response.status === 400 ||
+            response.status === 503 ||
+            response.status === 429,
         };
       }
 
