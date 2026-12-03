@@ -1,5 +1,6 @@
 package com.holocall.app.presentation.navigation
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.hilt.navigation.compose.hiltViewModel
