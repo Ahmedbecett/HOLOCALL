@@ -36,6 +36,8 @@ fun HologramAvatar(
     backgroundStyle: Int = 0,
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
+    /** A2 — real depth map (grayscale, bright = near) for the live person. */
+    livePersonDepth: android.graphics.Bitmap? = null,
     autoRotate: Boolean = true,
     effectsEnabled: Boolean = true,
     onSingleTap: (() -> Unit)? = null,
@@ -81,6 +83,7 @@ fun HologramAvatar(
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
             view.setLivePerson(livePerson, livePersonAspect)
+            view.setLivePersonDepth(livePersonDepth)
             if (view.currentUrl != modelUrl) {
                 view.setModelUrl(modelUrl)
             }

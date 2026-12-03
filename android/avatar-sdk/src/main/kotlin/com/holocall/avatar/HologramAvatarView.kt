@@ -198,6 +198,17 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.setLivePerson(bitmap, sourceAspect)
     }
 
+    /**
+     * A2 — real depth map of the live person (MiDaS Small, on-device).
+     * Grayscale, bright = near; null clears the depth mesh.
+     */
+    fun setLivePersonDepth(depth: android.graphics.Bitmap?) {
+        renderer.setPersonDepth(depth)
+    }
+
+    /** "mesh" | "parallax" | "off" — what the GPU is actually doing with depth. */
+    val depthRenderMode: String get() = renderer.depthRenderMode
+
     /** Live mouth amplitude 0..1 — drives the hologram's lip-sync. */
     fun setSpeakingLevel(level: Float) {
         renderer.setSpeakingLevel(level)

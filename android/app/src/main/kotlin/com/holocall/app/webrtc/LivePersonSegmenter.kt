@@ -50,8 +50,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class LivePersonSegmenter(
     context: Context,
-    private val onPerson: (cutout: Bitmap, sourceAspect: Float) -> Unit,
+    private val onPerson: (cutout: Bitmap, sourceAspect: Float, depth: Bitmap?) -> Unit,
+    /**
+     * A2 — real depth: called (throttled) with the latest cut-out; returns a
+     * grayscale depth map produced on-device by MiDaS, or null when the model
+     * is not available yet. Runs on the segmentation thread, never on the
+     * WebRTC capture thread.
+     */
+    private val depthProvider: ((Bitmap) -> Bitmap?)? = null,
 ) {
+    /** Depth is far heavier than segmentation, so it runs at ~2 fps. */
+    private var lastDepthAtMs = 0L
+
+    @Volatile
+    private var lastDepth: Bitmap? = null
     private var segmenter: ImageSegmenter? = null
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "holocall-personseg").apply { isDaemon = true }
@@ -166,7 +178,21 @@ class LivePersonSegmenter(
                             val cut = segmentToCutout(scaled, tsMs, srcAspect) ?: return@execute
                             val cutout = cut.first
                             try {
-                                if (!closed) onPerson(cutout, cut.second) else cutout.recycle()
+                                // A2: refresh the real depth map at ~2 fps and
+                                // hand it to the hologram stage together with
+                                // the cut-out it belongs to.
+                                val provider = depthProvider
+                                if (provider != null && tsMs - lastDepthAtMs >= DEPTH_INTERVAL_MS) {
+                                    lastDepthAtMs = tsMs
+                                    val depth = try {
+                                        provider(cutout)
+                                    } catch (t: Throwable) {
+                                        Timber.w(t, "Depth provider failed")
+                                        null
+                                    }
+                                    if (depth != null) lastDepth = depth
+                                }
+                                if (!closed) onPerson(cutout, cut.second, lastDepth) else cutout.recycle()
                             } catch (t: Throwable) {
                                 cutout.recycle()
                                 throw t
@@ -352,3 +378,6 @@ class LivePersonSegmenter(
         private const val WORK_H = 144
     }
 }
+
+/** A2 — depth inference cadence for the live person (~2 fps). */
+private const val DEPTH_INTERVAL_MS = 500L

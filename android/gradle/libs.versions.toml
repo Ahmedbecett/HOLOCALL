@@ -21,6 +21,7 @@ timber = "5.0.1"
 glide = "4.16.0"
 webrtc = "1.0.0"
 mediapipe = "0.10.14"
+tensorflow = "2.16.1"
 arcore = "1.41.0"
 firebase-bom = "32.7.0"
 junit = "4.13.2"
@@ -91,6 +92,8 @@ mlkit-face = { group = "com.google.mlkit", name = "face-detection", version = "1
 # Stream's identical republishing of the same native WebRTC build.
 webrtc = { group = "io.getstream", name = "stream-webrtc-android", version = "1.1.1" }
 mediapipe-tasks-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
+# A2 real depth: MiDaS Small (TFLite) runs fully on-device
+tensorflow-lite = { module = "org.tensorflow:tensorflow-lite", version.ref = "tensorflow" }
 ar-core = { module = "com.google.ar:core", version.ref = "arcore" }
 
 # Socket.IO client — matches the backend Socket.IO v4 signaling gateway.
