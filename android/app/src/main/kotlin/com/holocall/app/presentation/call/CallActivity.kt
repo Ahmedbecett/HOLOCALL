@@ -63,6 +63,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -176,6 +177,14 @@ class CallActivity : ComponentActivity() {
     private val livePersonState = mutableStateOf<android.graphics.Bitmap?>(null)
     private val livePersonAspectState = mutableStateOf(0.5625f)
     private var personSegmenter: LivePersonSegmenter? = null
+
+    // A2 — REAL DEPTH (SYSTEM B): MiDaS Small runs on-device over the peer's
+    // cut-out and its depth map becomes geometry in the hologram stage.
+    private val livePersonDepthState = mutableStateOf<android.graphics.Bitmap?>(null)
+    private val depthStatusState = mutableStateOf("")
+    private var depthRepository: com.holocall.app.depth.DepthModelRepository? = null
+    private var depthEstimator: com.holocall.app.depth.MidasDepthEstimator? = null
+    private var depthJob: kotlinx.coroutines.Job? = null
 
     // SYSTEM B consent (privacy): the peer's REAL likeness is only projected as
     // a 3D hologram after they explicitly allow it. "idle" | "waiting" |
@@ -364,6 +373,8 @@ class CallActivity : ComponentActivity() {
                             presenceSmile = peerPresenceSmile.value,
                             livePerson = livePersonState.value,
                             livePersonAspect = livePersonAspectState.value,
+                            livePersonDepth = livePersonDepthState.value,
+                            depthStatus = depthStatusState.value,
                             peerDeviceDescribe = DeviceInfoCollector.describe(peerDeviceState.value),
                             peerBattery = DeviceInfoCollector.batteryPercent(peerDeviceState.value),
                             peerCharging = DeviceInfoCollector.isCharging(peerDeviceState.value),
@@ -573,14 +584,67 @@ class CallActivity : ComponentActivity() {
      * track already arrived it is attached immediately; otherwise onTrackAdded
      * attaches it later.
      */
+    /**
+     * A2 — downloads (once, verified) and loads the MiDaS depth model.
+     * Everything happens off the UI thread; if anything fails the call simply
+     * keeps the flat hologram (the feature is additive, never a hard dependency).
+     */
+    private fun prepareDepthEngine() {
+        if (depthEstimator != null || depthJob != null) return
+        depthStatusState.value = "Depth: downloading model…"
+        depthJob = lifecycleScope.launch {
+            val repository = depthRepository ?: com.holocall.app.depth.DepthModelRepository(this@CallActivity)
+                .also { depthRepository = it }
+            // In a call we only spend mobile data when the user is on Wi-Fi;
+            // otherwise the model stays unavailable until Settings > Avatar >
+            // "Depth engine test" downloads it explicitly.
+            val file = repository.ensureModel(allowMetered = false)
+            if (file == null) {
+                depthStatusState.value = "Depth: model unavailable"
+                Timber.w("Depth model unavailable — flat hologram stays")
+                return@launch
+            }
+            val estimator = com.holocall.app.depth.MidasDepthEstimator()
+            val info = withContext(kotlinx.coroutines.Dispatchers.Default) { estimator.load(file) }
+            if (info == null) {
+                depthStatusState.value = "Depth: model rejected"
+                estimator.close()
+                return@launch
+            }
+            depthEstimator = estimator
+            depthStatusState.value = "Depth: real (${info.backend})"
+            Timber.i("Depth engine ready: ${info.inputShape} -> ${info.outputShape} on ${info.backend}")
+        }
+    }
+
+    /** Runs on the segmentation thread — returns a grayscale depth bitmap. */
+    private fun runDepthOnCutout(cutout: android.graphics.Bitmap): android.graphics.Bitmap? {
+        val estimator = depthEstimator ?: return null
+        if (!estimator.isReady) return null
+        // A fresh preview bitmap per depth frame keeps the renderer's identity
+        // check meaningful (same instance = nothing new to upload).
+        val depth = estimator.estimate(cutout, null) ?: return null
+        runOnUiThread {
+            depthStatusState.value = "Depth: real · ${depth.inferenceMs} ms"
+        }
+        return depth.preview
+    }
+
     private fun ensurePersonSegmenter() {
         if (personSegmenter != null) return
-        personSegmenter = LivePersonSegmenter(this@CallActivity) { cutout, aspect ->
-            runOnUiThread {
-                livePersonState.value = cutout
-                livePersonAspectState.value = aspect
-            }
-        }
+        personSegmenter = LivePersonSegmenter(
+            context = this@CallActivity,
+            onPerson = { cutout, aspect, depth ->
+                runOnUiThread {
+                    livePersonState.value = cutout
+                    livePersonAspectState.value = aspect
+                    livePersonDepthState.value = depth
+                }
+            },
+            // ~2 fps MiDaS inference on the segmentation thread.
+            depthProvider = { bitmap -> runDepthOnCutout(bitmap) },
+        )
+        prepareDepthEngine()
         remoteVideoTrackState.value?.let { track ->
             runCatching { track.addSink(personSegmenter!!.videoSink) }
                 .onFailure { Timber.w(it, "Hologram: could not attach the person segmenter") }
@@ -1080,6 +1144,12 @@ class CallActivity : ComponentActivity() {
         faceSink?.close()
         personSegmenter?.close()
         personSegmenter = null
+        // A2: release the depth interpreter and its textures/bitmaps.
+        depthJob?.cancel()
+        depthJob = null
+        depthEstimator?.close()
+        depthEstimator = null
+        livePersonDepthState.value = null
         deviceInfoJob?.cancel()
         statsJob?.cancel()
         faceSink = null

@@ -49,6 +49,10 @@ fun ActiveCallScreen(
     presenceSmile: Float = 0f,
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
+    /** A2 — real depth map (grayscale, bright = near) of the live person. */
+    livePersonDepth: android.graphics.Bitmap? = null,
+    /** Short, honest line about the depth engine ("Mesh 3D · MiDaS" etc). */
+    depthStatus: String = "",
     peerDeviceDescribe: String? = null,
     peerBattery: Int? = null,
     peerCharging: Boolean = false,
@@ -172,6 +176,7 @@ fun ActiveCallScreen(
                 effectsEnabled = effectsEnabled,
                 livePerson = if (consentGranted) livePerson else null,
                 livePersonAspect = livePersonAspect,
+                livePersonDepth = if (consentGranted) livePersonDepth else null,
                 modifier = Modifier.fillMaxSize(),
                 onSingleTap = { showControls = !showControls },
             )
@@ -224,7 +229,12 @@ fun ActiveCallScreen(
                             Box(Modifier.size(7.dp).clip(CircleShape).background(connectionColor))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "$connectionLabel · $callModeLabel · ${formatDuration(callDuration)}",
+                                listOfNotNull(
+                                    connectionLabel,
+                                    callModeLabel,
+                                    depthStatus.takeIf { it.isNotBlank() },
+                                    formatDuration(callDuration),
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.82f),
                             )

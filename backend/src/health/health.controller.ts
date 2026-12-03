@@ -39,6 +39,10 @@ export class HealthController {
         cockroachdb: (await this.cockroachdb.ping()).status,
         // Appwrite central platform (optional; bounded probe)
         appwrite: (await this.appwrite.ping()).status,
+        // Boolean only — never the key itself. Lets ops see instantly whether
+        // the AI features have a credential at runtime.
+        ai: process.env.GEMINI_API_KEY ? 'configured' : 'not_configured',
+        aiModel: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
       },
       version: '1.3.1',
     };

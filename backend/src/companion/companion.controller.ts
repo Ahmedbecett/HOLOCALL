@@ -56,13 +56,23 @@ export class CompanionController {
   @HttpCode(200)
   @ApiOperation({ summary: 'One reply from the AI companion (Gemini, stateless)' })
   async chat(@Body() dto: CompanionChatDto) {
-    const out = await this.companion.reply(dto.personaId, dto.messages, dto.language);
-    if (!out) {
-      // Honest failure: the client shows "AI not configured" instead of a fake answer.
+    // Distinguish "no key on the server" from "the provider refused/failed":
+    // they need completely different fixes, so they get different reasons.
+    if (!this.companion.isConfigured) {
       throw new ServiceUnavailableException({
         ok: false,
         reason: 'ai_not_configured',
         message: 'GEMINI_API_KEY is not set on the server — the AI companion is disabled.',
+      });
+    }
+    const out = await this.companion.reply(dto.personaId, dto.messages, dto.language);
+    if (!out) {
+      // The key exists but Gemini did not answer (invalid key, quota, wrong
+      // model name, upstream outage) — say that instead of blaming the key.
+      throw new ServiceUnavailableException({
+        ok: false,
+        reason: 'ai_upstream_error',
+        message: 'The AI provider did not answer — check GEMINI_API_KEY validity and GEMINI_MODEL.',
       });
     }
     return out;

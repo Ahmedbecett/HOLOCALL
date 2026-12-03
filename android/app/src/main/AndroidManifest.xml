@@ -59,6 +59,14 @@
             android:showWhenLocked="true"
             android:theme="@style/Theme.HOLOCALL" />
 
+        <!-- A2: on-device depth engine self-test (MiDaS / TFLite).
+             Internal only — this screen is the proof that a real depth map is
+             extracted on the device, reachable from Settings > Avatar. -->
+        <activity
+            android:name=".depth.DepthDiagnosticsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HOLOCALL" />
+
         <!-- Call Activity -->
         <activity
             android:name=".presentation.call.CallActivity"

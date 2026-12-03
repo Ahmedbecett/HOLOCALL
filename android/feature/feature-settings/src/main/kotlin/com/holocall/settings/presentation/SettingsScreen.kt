@@ -213,6 +213,20 @@ fun SettingsScreen(
             SettingsSection(title = "Avatar") {
                 SettingsItem(
                     icon = Icons.Default.ViewInAr,
+                    title = "Depth engine test",
+                    subtitle = "MiDaS · on-device · تحقق من خريطة العمق",
+                    onClick = {
+                        // A2: opens the internal proof screen (download, verify,
+                        // run inference and show the real depth map).
+                        val intent = android.content.Intent().setClassName(
+                            context,
+                            "com.holocall.app.depth.DepthDiagnosticsActivity",
+                        )
+                        runCatching { context.startActivity(intent) }
+                    },
+                )
+                SettingsItem(
+                    icon = Icons.Default.ViewInAr,
                     title = "3D Appearance",
                     subtitle = "Customize your hologram",
                     onClick = { /* Navigate */ },

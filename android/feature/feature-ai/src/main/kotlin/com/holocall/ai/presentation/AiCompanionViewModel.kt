@@ -188,7 +188,7 @@ class AiCompanionViewModel @Inject constructor(
                         _state.update {
                             it.copy(
                                 sending = false,
-                                error = failureMessage(result.data.code()),
+                                error = failureMessage(result.data),
                             )
                         }
                     }
@@ -212,11 +212,27 @@ class AiCompanionViewModel @Inject constructor(
         send(lastUser.text)
     }
 
-    private fun failureMessage(code: Int): String = when (code) {
-        503 -> "المساعد الذكي غير مفعّل على الخادم — GEMINI_API_KEY مفقود"
-        401 -> "انتهت الجلسة — سجّل الدخول مجددًا"
-        429 -> "طلبات كثيرة — انتظر لحظة"
-        else -> "تعذّر الحصول على الرد ($code)"
+    /**
+     * Turns the server's structured error into an accurate sentence.
+     * Previously EVERY 503 was reported as "GEMINI_API_KEY missing", which was
+     * wrong whenever the key existed but the provider refused the call.
+     */
+    private fun failureMessage(response: retrofit2.Response<*>): String {
+        val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+        val reason = runCatching {
+            org.json.JSONObject(raw).optString("reason", "")
+        }.getOrDefault("")
+        return when {
+            reason == "ai_not_configured" ->
+                "الخادم لا يملك مفتاح GEMINI_API_KEY — المساعد الذكي معطّل"
+            reason == "ai_upstream_error" ->
+                "الخادم لم يستطع الحصول على رد من مزوّد الذكاء الاصطناعي — تحقق من صلاحية المفتاح أو اسم النموذج"
+            response.code() == 503 -> "خدمة الذكاء الاصطناعي غير متاحة مؤقتًا (503)"
+            response.code() == 502 -> "بوابة الخادم لم تتلقَّ ردًا من مزوّد الذكاء الاصطناعي (502)"
+            response.code() == 401 -> "انتهت الجلسة — سجّل الدخول مجددًا"
+            response.code() == 429 -> "طلبات كثيرة — انتظر لحظة"
+            else -> "تعذّر الحصول على الرد (${response.code()})"
+        }
     }
 
     /** Last 12 turns, oldest first — matches the backend cap. */

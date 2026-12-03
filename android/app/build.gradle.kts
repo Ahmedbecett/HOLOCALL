@@ -154,6 +154,9 @@ dependencies {
     // Direct HTTP for device token registration from the FCM service
     implementation(libs.okhttp)
 
+    // A2 real depth: TensorFlow Lite (MiDaS Small runs on-device, NNAPI -> CPU)
+    implementation(libs.tensorflow.lite)
+
     // WebRTC peer connections (org.webrtc namespace via stream-webrtc-android)
     implementation(libs.webrtc)
 

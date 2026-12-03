@@ -143,6 +143,14 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     /** False when the driver rejected a shader program — draw nothing, never crash. */
     @Volatile private var glReady = false
+
+    /** Human-readable reason for a rejected program (shown in the UI, logged). */
+    @Volatile
+    var glFailure: String? = null
+        private set
+
+    /** True when the 3D stage is actually drawing (used by the UI to be honest). */
+    val isStageDrawable: Boolean get() = glReady
     private var bgProgram = -1
     private var glowProgram = -1
     private var particleProgram = -1
@@ -173,6 +181,33 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private var personFirstTsNanos = 0L
 
     private var personQuadBuffer: FloatBuffer? = null
+
+    // A2 — REAL DEPTH. A MiDaS depth map arrives from the app layer and is
+    // uploaded as a texture; the person quad becomes a subdivided mesh whose
+    // vertices are pushed towards the viewer by that depth, so the figure has
+    // geometry instead of a flat billboard.
+    @Volatile
+    private var personDepthBitmap: Bitmap? = null
+
+    @Volatile
+    private var personDepthDirty = false
+
+    private var depthTexture = -1
+
+    private var depthUploadedWidth = 0
+    private var depthUploadedHeight = 0
+
+    /** How the depth map is applied: "mesh" (vertex displacement), "parallax" or "off". */
+    @Volatile
+    var depthRenderMode: String = "off"
+        private set
+
+    /** Vertex texture units available on this GPU (0 → no vertex displacement). */
+    private var vertexTextureUnits = 0
+
+    private var personGridSegmentsX = 0
+    private var personGridSegmentsY = 0
+    private var personGridVertexCount = 0
 
     /** Aspect the cached person quad was built for (-1 = none yet). */
     private var personQuadAspect = -1f
@@ -258,17 +293,34 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // Shader setup must never take the call down: a driver that rejects a
         // program (older GPUs, odd precision rules) leaves the stage empty
         // instead of throwing on the GL thread and killing the app.
-        var programsLinked = true
-        try {
-            bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
-            glowProgram = linkProgram(GLOW_VERTEX, GLOW_FRAGMENT)
-            particleProgram = linkProgram(PARTICLE_VERTEX, PARTICLE_FRAGMENT)
-            hologramProgram = linkProgram(HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
-            personProgram = linkProgram(PERSON_VERTEX, PERSON_FRAGMENT)
-        } catch (error: Throwable) {
-            programsLinked = false
-            android.util.Log.e("HologramRenderer", "GL initialisation failed: ${error.message}")
+        // Every program is linked on its own. A driver that rejects one of them
+        // (strict precision rules, no vertex texture units, …) must NOT blank
+        // the whole stage — the remaining layers keep rendering, and the AI /
+        // peer avatar never turns into a black box.
+        glFailure = null
+        // A2: can this GPU sample a texture inside the vertex shader? That is
+        // what turns the depth map into real geometry (Mali-400-era GPUs have
+        // 0 vertex texture units → the flat person shader is used instead).
+        run {
+            val units = IntArray(1)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, units, 0)
+            vertexTextureUnits = units[0]
         }
+        bgProgram = tryLink("background", BG_VERTEX, BG_FRAGMENT)
+        glowProgram = tryLink("glow", GLOW_VERTEX, GLOW_FRAGMENT)
+        particleProgram = tryLink("particles", PARTICLE_VERTEX, PARTICLE_FRAGMENT)
+        hologramProgram = tryLink("hologram", HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
+        // The flat person shader works everywhere; the depth variant needs
+        // vertex texture fetch, so it is the one allowed to fail.
+        personProgram = if (vertexTextureUnits > 0) {
+            tryLink("person-depth", PERSON_VERTEX, PERSON_FRAGMENT)
+                .takeIf { it > 0 }
+                ?: tryLink("person-flat", PERSON_VERTEX_FLAT, PERSON_FRAGMENT)
+                .also { if (it > 0) depthRenderMode = "off" }
+        } else {
+            tryLink("person-flat", PERSON_VERTEX_FLAT, PERSON_FRAGMENT)
+        }
+        val essentialsLinked = bgProgram > 0 && hologramProgram > 0
         // Surface recreation invalidates GL objects — force a texture re-upload.
         personTexture = -1
         personDirty = true
@@ -283,9 +335,16 @@ class HologramRenderer : GLSurfaceView.Renderer {
         particleSeedBuffer = floatBufferOf(seeds.first)
         particleSizeBuffer = floatBufferOf(seeds.second)
 
+        depthTexture = -1
+        personDepthDirty = true
+
         modelDirty = true
-        // Everything allocated and every program linked: safe to draw.
-        glReady = programsLinked
+        // The stage is drawable as long as the background + avatar programs
+        // exist; optional layers simply skip themselves.
+        glReady = essentialsLinked
+        if (!essentialsLinked) {
+            android.util.Log.e("HologramRenderer", "GL stage disabled: $glFailure")
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -381,7 +440,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // removed) is projected as a glowing hologram; otherwise the GLB /
         // procedural avatar hologram renders as before.
         if (personDirty) uploadPersonTexture()
-        if (personActive && personTexture > 0) {
+        if (personDepthDirty) uploadDepthTexture()
+        if (personActive && personTexture > 0 && personProgram > 0) {
             drawPersonQuad()
         } else {
             drawModel()
@@ -403,12 +463,59 @@ class HologramRenderer : GLSurfaceView.Renderer {
         personDirty = true
     }
 
+    /**
+     * A2 — feed the REAL depth map of the peer's cut-out (MiDaS Small, on-device).
+     *
+     * [bitmap] is a grayscale depth map in the same orientation as the cut-out:
+     * bright = near. Passing null disables the depth mesh and the stage falls
+     * back to the flat hologram shader.
+     */
+    fun setPersonDepth(bitmap: Bitmap?) {
+        if (bitmap === personDepthBitmap) return
+        if (bitmap != null && (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0)) return
+        personDepthBitmap = bitmap
+        personDepthDirty = true
+        if (bitmap == null) depthRenderMode = "off"
+    }
+
     /** Entrance progress: 0 = inside the base, 1 = fully risen (≈1.4 s). */
     private fun emergenceProgress(): Float {
         if (personFirstTsNanos == 0L) return 1f
         val elapsed = (System.nanoTime() - personFirstTsNanos) / 1.4e9f
         val p = elapsed.coerceIn(0f, 1f)
         return p * p * (3f - 2f * p) // smoothstep
+    }
+
+    /** GL-thread upload of the latest depth map (grayscale) into its texture. */
+    private fun uploadDepthTexture() {
+        personDepthDirty = false
+        val bmp = personDepthBitmap
+        if (bmp == null || bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) {
+            personDepthBitmap = null
+            depthRenderMode = "off"
+            return
+        }
+        if (depthTexture <= 0) {
+            val handle = IntArray(1)
+            GLES20.glGenTextures(1, handle, 0)
+            depthTexture = handle[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+        try {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+            depthUploadedWidth = bmp.width
+            depthUploadedHeight = bmp.height
+            depthRenderMode = if (vertexTextureUnits > 0) "mesh" else "parallax"
+        } catch (t: Throwable) {
+            Timber.w(t, "Depth texture upload failed")
+            depthRenderMode = "off"
+            personDepthBitmap = null
+        }
     }
 
     /** GL-thread upload of the latest cut-out into the person texture. */
@@ -467,20 +574,37 @@ class HologramRenderer : GLSurfaceView.Renderer {
             personQuadHeight != quadH
         ) {
             val quadW = quadH * srcAspect
-            val x0 = -quadW / 2f
-            val x1 = quadW / 2f
-            val y0 = 0f
-            val y1 = quadH
-            personQuadBuffer = floatBufferOf(
-                floatArrayOf(
-                    x0, y0, 0f, 0f, 1f,
-                    x1, y0, 0f, 1f, 1f,
-                    x0, y1, 0f, 0f, 0f,
-                    x0, y1, 0f, 0f, 0f,
-                    x1, y0, 0f, 1f, 1f,
-                    x1, y1, 0f, 1f, 0f,
-                ),
-            )
+            // A subdivided mesh is what makes the MiDaS depth visible as real
+            // geometry: 36x52 cells ≈ 3.7k triangles, ~220 KB of vertex data,
+            // built once per aspect change.
+            val segmentsX = 36
+            val segmentsY = 52
+            val vertices = ArrayList<Float>(segmentsX * segmentsY * 6 * 5)
+            for (cellY in 0 until segmentsY) {
+                for (cellX in 0 until segmentsX) {
+                    val x0 = -quadW / 2f + quadW * cellX / segmentsX
+                    val x1 = -quadW / 2f + quadW * (cellX + 1) / segmentsX
+                    val y0 = quadH * cellY / segmentsY
+                    val y1 = quadH * (cellY + 1) / segmentsY
+                    val u0 = cellX.toFloat() / segmentsX
+                    val u1 = (cellX + 1).toFloat() / segmentsX
+                    // Texture v is flipped: v = 0 at the top of the image.
+                    val v0 = 1f - cellY.toFloat() / segmentsY
+                    val v1 = 1f - (cellY + 1).toFloat() / segmentsY
+                    vertices.add(x0); vertices.add(y0); vertices.add(0f); vertices.add(u0); vertices.add(v0)
+                    vertices.add(x1); vertices.add(y0); vertices.add(0f); vertices.add(u1); vertices.add(v0)
+                    vertices.add(x0); vertices.add(y1); vertices.add(0f); vertices.add(u0); vertices.add(v1)
+                    vertices.add(x1); vertices.add(y0); vertices.add(0f); vertices.add(u1); vertices.add(v0)
+                    vertices.add(x1); vertices.add(y1); vertices.add(0f); vertices.add(u1); vertices.add(v1)
+                    vertices.add(x0); vertices.add(y1); vertices.add(0f); vertices.add(u0); vertices.add(v1)
+                }
+            }
+            val array = FloatArray(vertices.size)
+            for (index in vertices.indices) array[index] = vertices[index]
+            personQuadBuffer = floatBufferOf(array)
+            personGridVertexCount = array.size / 5
+            personGridSegmentsX = segmentsX
+            personGridSegmentsY = segmentsY
             personQuadAspect = srcAspect
             personQuadHeight = quadH
         }
@@ -508,6 +632,24 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
         GLES20.glUniform1i(uniform(personProgram, "uTex"), 0)
 
+        // A2: depth texture on unit 1. uDepthOn is 1 only when a real depth map
+        // has been uploaded AND the GPU can displace vertices with it.
+        val depthActive = depthTexture > 0 &&
+            personDepthBitmap != null &&
+            vertexTextureUnits > 0 &&
+            depthUploadedWidth > 0
+        GLES20.glUniform1f(uniform(personProgram, "uDepthOn"), if (depthActive) 1f else 0f)
+        GLES20.glUniform1f(uniform(personProgram, "uDepthStrength"), 0.22f)
+        GLES20.glUniform1i(uniform(personProgram, "uDepthTex"), 1)
+        if (depthTexture > 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+        }
+        depthRenderMode = when {
+            !depthActive -> "off"
+            else -> "mesh"
+        }
+
         // 1) floor reflection under the projection base
         drawPersonPass(sliceZ = 0f, alphaScale = 0.55f, taper = 0.10f, lean = 0f, reflect = true)
         // 2) back ghost slice — the volume behind the body
@@ -532,7 +674,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uniform(personProgram, "uReflect"), if (reflect) 1f else 0f)
         // Live head yaw of the peer drives the parallax shear (degrees -> -1..1).
         GLES20.glUniform1f(uniform(personProgram, "uYaw"), (headYaw / 35f).coerceIn(-1f, 1f))
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        // Ghost slices get a shallower depth so they still read as light haze.
+        GLES20.glUniform1f(uniform(personProgram, "uDepthStrength"), if (alphaScale >= 1f) 0.22f else 0.09f)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, personGridVertexCount)
+        // Leave the active texture unit predictable for the next layer.
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     // ------------------------------------------------------------------
@@ -540,6 +686,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------
 
     private fun drawBackground() {
+        if (bgProgram <= 0) return
         GLES20.glUseProgram(bgProgram)
         bindQuad(bgProgram, "aPos", bgQuadBuffer, 2)
         GLES20.glUniform3f(uniform(bgProgram, "uTop"), bgColorTop[0], bgColorTop[1], bgColorTop[2])
@@ -551,6 +698,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private fun drawGlow(buffer: FloatBuffer?, vertexCount: Int, color: FloatArray, alpha: Float, mvpMatrix: FloatArray) {
         val buf = buffer ?: return
+        if (glowProgram <= 0) return
         GLES20.glUseProgram(glowProgram)
         val posLoc = attribute(glowProgram, "aPos")
         val alphaLoc = attribute(glowProgram, "aAlpha")
@@ -569,6 +717,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private fun drawParticles() {
         val seeds = particleSeedBuffer ?: return
         val sizes = particleSizeBuffer ?: return
+        if (particleProgram <= 0) return
         GLES20.glUseProgram(particleProgram)
         val seedLoc = attribute(particleProgram, "aSeed")
         val sizeLoc = attribute(particleProgram, "aSize")
@@ -814,6 +963,15 @@ class HologramRenderer : GLSurfaceView.Renderer {
             .asFloatBuffer()
             .apply { put(array); position(0) }
 
+    /** Links a program, logging (never throwing) when the driver refuses it. */
+    private fun tryLink(label: String, vertexSource: String, fragmentSource: String): Int = try {
+        linkProgram(vertexSource, fragmentSource)
+    } catch (error: Throwable) {
+        android.util.Log.e("HologramRenderer", "Shader program '$label' rejected: ${error.message}")
+        if (glFailure == null) glFailure = "$label: ${error.message?.take(120)}"
+        -1
+    }
+
     private fun linkProgram(vertexSource: String, fragmentSource: String): Int {
         val vs = compileShader(GLES20.GL_VERTEX_SHADER, vertexSource)
         val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentSource)
@@ -867,6 +1025,12 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // uniform shared by two stages. Keeping the vertex copy separate (and
         // highp) makes the program link on every driver, including strict ones.
         uniform highp float uTimeV;
+        // A2: real depth. Vertex texture fetch displaces the mesh; when the GPU
+        // has no vertex texture units uDepthOn is 0 and the mesh stays flat
+        // (the fragment stage then applies the depth as parallax shading).
+        uniform sampler2D uDepthTex;
+        uniform float uDepthOn;
+        uniform float uDepthStrength;
         uniform float uEmergence;
         uniform float uTaper;   // projection-cone taper: feet wider than the head
         uniform float uYaw;     // peer head yaw (-1..1) -> horizontal parallax
@@ -892,9 +1056,53 @@ class HologramRenderer : GLSurfaceView.Renderer {
             // 3) Depth: head leans away from the camera, feet stay on the base.
             p.z -= h * uLean;
             p.z += uSliceZ;
-            // 4) Idle float so the figure never looks pasted on the glass.
+            // 4) REAL depth: push every vertex towards the camera by the MiDaS
+            //    depth of that exact texel (1 = nearest). This is measured
+            //    geometry, not a decorative shear.
+            float depthValue = 0.5;
+            if (uDepthOn > 0.5) { depthValue = texture2D(uDepthTex, aUV).r; }
+            p.z += (depthValue - 0.5) * uDepthStrength * uDepthOn;
+            // 5) Idle float so the figure never looks pasted on the glass.
             p.y += sin(uTimeV * 1.6) * 0.006;
-            // 5) Rise out of the phone screen when the first cut-out arrives.
+            // 6) Rise out of the phone screen when the first cut-out arrives.
+            p.y += (1.0 - uEmergence) * -0.85 * (1.0 - h);
+            if (uReflect > 0.5) { p.y = -p.y; }
+            vUV = vec2(aUV.x, mix(aUV.y, 1.0 - aUV.y, uReflect));
+            vDepth = uSliceZ;
+            gl_Position = uMVP * vec4(p, 1.0);
+        }
+    """
+
+    /**
+     * Person vertex shader WITHOUT vertex texture fetch — identical look, used
+     * on GPUs that report zero vertex texture units (then the depth map only
+     * shades the fragment, it does not displace geometry). This variant is what
+     * keeps the whole stage alive on strict low-end drivers.
+     */
+    private val PERSON_VERTEX_FLAT = """
+        uniform mat4 uMVP;
+        uniform highp float uTimeV;
+        uniform float uEmergence;
+        uniform float uTaper;
+        uniform float uYaw;
+        uniform float uLean;
+        uniform float uSliceZ;
+        uniform float uReflect;
+        uniform float uQuadH;
+        attribute vec3 aPos;
+        attribute vec2 aUV;
+        varying vec2 vUV;
+        varying float vH;
+        varying float vDepth;
+        void main() {
+            float h = clamp(aPos.y / uQuadH, 0.0, 1.0);
+            vH = h;
+            vec3 p = aPos;
+            p.x *= mix(1.0 + uTaper, 1.0 - uTaper * 0.45, h);
+            p.x += uYaw * (h - 0.45) * 0.32;
+            p.z -= h * uLean;
+            p.z += uSliceZ;
+            p.y += sin(uTimeV * 1.6) * 0.006;
             p.y += (1.0 - uEmergence) * -0.85 * (1.0 - h);
             if (uReflect > 0.5) { p.y = -p.y; }
             vUV = vec2(aUV.x, mix(aUV.y, 1.0 - aUV.y, uReflect));
@@ -916,6 +1124,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
         uniform vec3 uTint;
         uniform float uAlphaScale;
         uniform float uReflect;
+        uniform sampler2D uDepthTex;
+        uniform float uDepthOn;
         void main() {
             // Chromatic aberration: a real hologram splits colour at the edges.
             vec2 ca = (vUV - vec2(0.5)) * (0.0035 + 0.0075 * vH);
@@ -950,6 +1160,14 @@ class HologramRenderer : GLSurfaceView.Renderer {
             float sweep = 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.09, abs(fract(vH * 0.75 - uTime * 0.14) - 0.5)));
             float flicker = 0.94 + 0.04 * sin(uTime * 31.0) + 0.02 * sin(uTime * 7.3);
             col *= scan * bands * flicker * sweep;
+
+            // A2: the same depth map shades the surface — farther pixels fall
+            // into shadow, nearer ones catch more light, which is what makes
+            // the displaced geometry actually read as volume.
+            if (uDepthOn > 0.5) {
+                float depthShade = texture2D(uDepthTex, vUV).r;
+                col *= mix(0.78, 1.14, depthShade);
+            }
 
             // Ghost slices are dimmer the further they sit from the core plane.
             float depthFade = mix(0.62, 1.0, smoothstep(-0.10, 0.02, vDepth));

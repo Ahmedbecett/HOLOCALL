@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -57,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -184,6 +186,7 @@ fun AiCompanionScreen(
         }
 
         // ---------------- 3D stage (real 3D mesh + audio-driven lips) ----------------
+        var glError by remember { mutableStateOf<String?>(null) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -198,12 +201,42 @@ fun AiCompanionScreen(
                 speakingLevel = state.amplitude,
                 presenceYaw = headYaw,
                 presenceRoll = headRoll,
+                onStageFailure = { reason -> glError = reason },
                 viewMode = ViewMode.FULL_BODY,
                 backgroundStyle = persona?.palette ?: 0,
                 autoRotate = true,
                 effectsEnabled = true,
                 modifier = Modifier.fillMaxSize(),
             )
+            glError?.let { reason ->
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "تعذّر تشغيل محرك العرض 3D على هذا الجهاز",
+                        color = HolocallColors.TextPrimary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        reason,
+                        color = HolocallColors.TextSecondary,
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "الشخصية تعمل بالصوت والنص — أرسل هذه الرسالة للدعم لإصلاح العرض",
+                        color = HolocallColors.TextSecondary,
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -264,7 +297,9 @@ fun AiCompanionScreen(
                             bottomStart = if (fromUser) 16.dp else 4.dp,
                             bottomEnd = if (fromUser) 4.dp else 16.dp,
                         ),
-                        modifier = Modifier.fillMaxWidth(0.86f),
+                        // Bubble hugs its text like a messenger: only long
+                        // messages reach the maximum width.
+                        modifier = Modifier.widthIn(max = 320.dp),
                     ) {
                         Text(
                             line.text,
