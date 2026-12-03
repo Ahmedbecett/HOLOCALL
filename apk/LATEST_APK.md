@@ -1,24 +1,24 @@
 # أحدث نسخة APK — HOLOCALL
 
-## 🧪 أحدث نسخة اختبار — Test build 118 (إصلاح الشاشة السوداء + الرسائل + خطأ الذكاء)
+## 🧪 أحدث نسخة اختبار — Test build 121 (المكالمات + 3D + AI + المظهر)
 
-> نسخة **اختبار** (Pre-release). الإصدار الرسمي يبقى build 114 أدناه حتى يصل تقرير اختبار العمق على جهاز حقيقي.
+> نسخة **اختبار** (Pre-release). الإصدار الرسمي يبقى build 114 أدناه حتى تنجح الاختبارات على جهازين.
 
 **جهازك (arm64-v8a) — الرابط المباشر:**
-https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-e8340aa-build-118/HOLOCALL-arm64.apk
+https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-0ff2402-build-121/HOLOCALL-arm64.apk
 
 | المعمارية | الحجم | SHA-256 |
 |---|---|---|
-| arm64 | 64,982,208 B | `ce3d0dd121fb4aab792f1d7d8ad0d96f34a2c0b56c7e83d80514b65a49d583ef` |
-| arm32 | 51,683,496 B | `3afce47cdc9d3943e9089313deff34a3a15faf0a9c4b3d25a935bb62138bc3e0` |
-| x86_64 | 56,056,181 B | `cd69bf0549fc9aaa4750ff196e9d53953a3330f9b1f1d89075b3f97fc305f964` |
-| universal | 162,406,231 B | `298dacf7086a396a6d52eb6bf15d41f1f6a82544748e5c1b426ad6e46d656bef` |
+| arm64 | 65,002,688 B | `1c09838463434ee46d815c9300e91a69d631d71902f5e52d56d938f293aa7e85` |
+| arm32 | 51,703,976 B | `deed1e9ef7c9d019d3b90d22b2ade7bc3b1c0263fc7513e50f50690c8477e076` |
+| x86_64 | 56,076,661 B | `618258a36416afa2eb1c99ddbdddb474dcfeab94c451921e6663f8e85fcf788b` |
+| universal | 162,426,711 B | `51f43ba84bce0d5b8c6d4b96a939db44bcc22f3cf6318521cb01e093b19234b2` |
 
-**ما أُصلح:** (1) الشاشة السوداء في منصة 3D — ربط كل shader على حدة + بديل بدون قراءة نسيج في الرؤوس + رسالة سبب بدل الصمت؛ (2) فقاعات المحادثة أصبحت تلتصق بالنص (حد 320dp)؛ (3) خطأ الذكاء الاصطناعي صار صادقًا: الخادم يفرّق بين «مفتاح مفقود» و«المزوّد لم يجب»، ويجرّب نموذجًا بديلًا تلقائيًا، و`/api/v1/health` يبلّغ `services.ai` (الحالة الآن: `configured` / `gemini-2.0-flash`).
+**ما أُصلح جذريًا:** (1) أزرار المكالمات — أخطاء البدء كانت تُبتلع، الآن Snackbar عربي + خيار «Voice Call» المفقود + زر فيديو صريح + سماح الخادم بالمكالمة بين من يملكان محادثة؛ (2) `uDepthOn has unmatched precision qualifier` — دقة صريحة لكل uniform/varying مشترك في البرامج الستة + أداة فحص في CI تُعيد إنتاج الخطأ على الشيفرة القديمة؛ (3) الإرسال المكرر في المحادثة (قفل ذرّي + نافذة 2 ثانية) وتحديث الوارد كل 2 ثانية؛ (4) المظهر System/Light/Dark بمصدر ألوان واحد بدل تثبيت الداكن؛ (5) HOLOCALL AI: إعادة محاولة + رسائل صادقة + `/health` يبلّغ `services.ai` (الآن: configured / gemini-2.0-flash).
 
-**ما زال معلّقًا:** إثبات العمق على جهاز حقيقي (Settings ← Avatar ← *Depth engine test*). لذلك هذا البناء ليس رسميًا.
+**ما لم يُثبت:** المكالمات الفعلية بين جهازين، و3D بينهما، وتقرير Depth engine test — راجع `docs/DEVICE_TEST_MATRIX.md`.
 
-صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-e8340aa-build-118
+صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-0ff2402-build-121
 
 ---
 
