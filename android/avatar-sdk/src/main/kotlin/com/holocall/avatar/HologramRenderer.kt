@@ -172,6 +172,16 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private var personQuadBuffer: FloatBuffer? = null
 
+    /** Aspect the cached person quad was built for (-1 = none yet). */
+    private var personQuadAspect = -1f
+
+    /** World height of the cached person quad. */
+    private var personQuadHeight = -1f
+
+    /** Perspective floor grid under the projection base (pos3 + alpha). */
+    private var gridBuffer: FloatBuffer? = null
+    private var gridVertexCount = 0
+
     private var bgQuadBuffer: FloatBuffer? = null
     private var ringBuffer: FloatBuffer? = null
     private var coneBuffer: FloatBuffer? = null
@@ -219,6 +229,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
         private const val DEFAULT_DISTANCE = 2.05f
         private const val MIN_DISTANCE = 1.0f
         private const val MAX_DISTANCE = 5.0f
+
+        /** Widest the live-person hologram may get, so wide crops stay human-sized. */
+        private const val PERSON_MAX_WIDTH = 1.15f
         private const val PARTICLE_COUNT = 90
 
         // Same visual identity as HolocallColors (#397BFF blue / #875BFF purple).
@@ -251,6 +264,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
         bgQuadBuffer = floatBufferOf(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, -1f, 1f, 1f, -1f, 1f, 1f))
         ringBuffer = floatBufferOf(buildRing(64))
+        val grid = buildFloorGrid()
+        gridBuffer = floatBufferOf(grid)
+        gridVertexCount = grid.size / 4
         coneBuffer = floatBufferOf(buildCone(48))
         val seeds = buildParticles(90)
         particleSeedBuffer = floatBufferOf(seeds.first)
@@ -329,7 +345,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
         drawBackground()
         GLES20.glEnable(GLES20.GL_BLEND)
 
-        // ---- 2/3/4) Base ring, light cone, particles ------------------------
+        // ---- 2/3/4) Floor grid, base ring, light cone, particles ------------
+        // The grid gives the projection a real ground plane in perspective, so
+        // the figure appears to stand ON a surface rather than float in a void.
+        drawGlow(gridBuffer, gridVertexCount, ringColor, 0.34f, viewProjection)
         drawGlow(ringBuffer, 384, ringColor, 0.85f, viewProjection)
         Matrix.setIdentityM(modelRotate, 0)
         Matrix.rotateM(modelRotate, 0, timeSeconds * 12f, 0f, 1f, 0f)
@@ -399,51 +418,99 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    /** Aspect-fit world-space quad textured with the person cut-out. */
+    /**
+     * Volumetric live-person stage.
+     *
+     * The cut-out is a flat bitmap, so the depth is built the way a real
+     * hologram projector does it: a sharp core pass plus two dimmed ghost
+     * slices behind/in front of it, a floor reflection and a silhouette rim.
+     * Together with the cone taper and the peer's live head yaw this reads as
+     * a standing 3D person above the projection base — using the peer's REAL
+     * face/body colours, not a stylised avatar.
+     */
     private fun drawPersonQuad() {
-        val tex = personTexture
-        if (tex <= 0 || personProgram <= 0) return
-        val bmpW = personBitmap?.width ?: return
-        val bmpH = personBitmap?.height ?: return
-        // Quad is sized by the bitmap's aspect, clamped to a sane stage size;
-        // personSourceAspect restores the pre-crop proportions of the source.
-        val quadH = TARGET_HEIGHT
-        val quadW = (quadH * personSourceAspect).coerceIn(0.35f, 2.4f)
-        val x0 = -quadW / 2f
-        val x1 = quadW / 2f
-        val y0 = 0.02f
-        val y1 = y0 + quadH
-        val verts = floatArrayOf(
-            x0, y0, 0f, 0f, 1f,
-            x1, y0, 0f, 1f, 1f,
-            x0, y1, 0f, 0f, 0f,
-            x0, y1, 0f, 0f, 0f,
-            x1, y0, 0f, 1f, 1f,
-            x1, y1, 0f, 1f, 0f,
-        )
+        if (personTexture <= 0 || personProgram <= 0) return
+        val bmp = personBitmap ?: return
+        val bmpW = bmp.width
+        val bmpH = bmp.height
         if (bmpW <= 0 || bmpH <= 0) return
-        personQuadBuffer = floatBufferOf(verts)
+
+        // Geometry is cached and rebuilt only when the source aspect changes
+        // (a per-frame FloatBuffer allocation would churn the GL thread).
+        val srcAspect = personSourceAspect.coerceIn(0.30f, 2.40f)
+        // A tightly cropped full body is tall and narrow; a head-and-shoulders
+        // crop is wide. Fit BOTH inside the stage so the figure never becomes a
+        // stretched banner, and keep its feet on the projection base.
+        val quadH = minOf(TARGET_HEIGHT, PERSON_MAX_WIDTH / srcAspect)
+        if (personQuadBuffer == null ||
+            personQuadAspect != srcAspect ||
+            personQuadHeight != quadH
+        ) {
+            val quadW = quadH * srcAspect
+            val x0 = -quadW / 2f
+            val x1 = quadW / 2f
+            val y0 = 0f
+            val y1 = quadH
+            personQuadBuffer = floatBufferOf(
+                floatArrayOf(
+                    x0, y0, 0f, 0f, 1f,
+                    x1, y0, 0f, 1f, 1f,
+                    x0, y1, 0f, 0f, 0f,
+                    x0, y1, 0f, 0f, 0f,
+                    x1, y0, 0f, 1f, 1f,
+                    x1, y1, 0f, 1f, 0f,
+                ),
+            )
+            personQuadAspect = srcAspect
+            personQuadHeight = quadH
+        }
 
         GLES20.glUseProgram(personProgram)
-        val posLoc = attribute(personProgram, "aPos")
         personQuadBuffer?.let { buf ->
+            val posLoc = attribute(personProgram, "aPos")
             buf.position(0)
             GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, buf)
             GLES20.glEnableVertexAttribArray(posLoc)
-            buf.position(3)
             val uvLoc = attribute(personProgram, "aUV")
+            buf.position(3)
             GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 20, buf)
             GLES20.glEnableVertexAttribArray(uvLoc)
         }
-        Matrix.setIdentityM(mvp, 0)
         GLES20.glUniformMatrix4fv(uniform(personProgram, "uMVP"), 1, false, viewProjection, 0)
         GLES20.glUniform1f(uniform(personProgram, "uTime"), timeSeconds)
         GLES20.glUniform1f(uniform(personProgram, "uSpeaking"), speakingLevel)
         GLES20.glUniform1f(uniform(personProgram, "uEmergence"), emergenceProgress())
         GLES20.glUniform3f(uniform(personProgram, "uTint"), glowColor[0], glowColor[1], glowColor[2])
+        GLES20.glUniform2f(uniform(personProgram, "uTexel"), 1f / bmpW, 1f / bmpH)
+        GLES20.glUniform1f(uniform(personProgram, "uQuadH"), quadH)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
         GLES20.glUniform1i(uniform(personProgram, "uTex"), 0)
+
+        // 1) floor reflection under the projection base
+        drawPersonPass(sliceZ = 0f, alphaScale = 0.55f, taper = 0.10f, lean = 0f, reflect = true)
+        // 2) back ghost slice — the volume behind the body
+        drawPersonPass(sliceZ = -0.09f, alphaScale = 0.34f, taper = 0.13f, lean = 0.16f, reflect = false)
+        // 3) front ghost slice — light scattered towards the viewer
+        drawPersonPass(sliceZ = 0.08f, alphaScale = 0.30f, taper = 0.07f, lean = 0.08f, reflect = false)
+        // 4) core pass — the peer's actual frame, sharpest and brightest
+        drawPersonPass(sliceZ = 0f, alphaScale = 1.0f, taper = 0.10f, lean = 0.12f, reflect = false)
+    }
+
+    private fun drawPersonPass(
+        sliceZ: Float,
+        alphaScale: Float,
+        taper: Float,
+        lean: Float,
+        reflect: Boolean,
+    ) {
+        GLES20.glUniform1f(uniform(personProgram, "uSliceZ"), sliceZ)
+        GLES20.glUniform1f(uniform(personProgram, "uAlphaScale"), alphaScale)
+        GLES20.glUniform1f(uniform(personProgram, "uTaper"), taper)
+        GLES20.glUniform1f(uniform(personProgram, "uLean"), lean)
+        GLES20.glUniform1f(uniform(personProgram, "uReflect"), if (reflect) 1f else 0f)
+        // Live head yaw of the peer drives the parallax shear (degrees -> -1..1).
+        GLES20.glUniform1f(uniform(personProgram, "uYaw"), (headYaw / 35f).coerceIn(-1f, 1f))
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
     }
 
@@ -602,6 +669,60 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------
 
     /** Ring layout: interleave [pos(3), alpha(1)] per vertex, 2 triangles per segment. */
+    /**
+     * Perspective floor: 12 radial spokes + 4 concentric rings on the base
+     * plane, alpha fading with radius — the "projection pad" the hologram
+     * stands on. Format matches the glow program: [pos(3), alpha(1)].
+     */
+    private fun buildFloorGrid(): FloatArray {
+        val verts = ArrayList<Float>(1024)
+        val y = 0.002f
+        fun tri(
+            ax: Float, az: Float, aa: Float,
+            bx: Float, bz: Float, ba: Float,
+            cx: Float, cz: Float, ca: Float,
+        ) {
+            verts.add(ax); verts.add(y); verts.add(az); verts.add(aa)
+            verts.add(bx); verts.add(y); verts.add(bz); verts.add(ba)
+            verts.add(cx); verts.add(y); verts.add(cz); verts.add(ca)
+        }
+        // Radial spokes
+        val spokes = 12
+        val rIn = 0.30f
+        val rOut = 1.75f
+        val halfW = 0.009f
+        for (i in 0 until spokes) {
+            val a = (i.toFloat() / spokes) * 2f * Math.PI.toFloat()
+            val cx = cos(a)
+            val cz = sin(a)
+            // perpendicular offset for the spoke width
+            val px = -cz * halfW
+            val pz = cx * halfW
+            val i0x = cx * rIn + px; val i0z = cz * rIn + pz
+            val i1x = cx * rIn - px; val i1z = cz * rIn - pz
+            val o0x = cx * rOut + px; val o0z = cz * rOut + pz
+            val o1x = cx * rOut - px; val o1z = cz * rOut - pz
+            tri(i0x, i0z, 0.42f, o0x, o0z, 0.0f, o1x, o1z, 0.0f)
+            tri(i0x, i0z, 0.42f, o1x, o1z, 0.0f, i1x, i1z, 0.42f)
+        }
+        // Concentric rings
+        val segments = 64
+        val rings = floatArrayOf(0.62f, 0.98f, 1.34f, 1.70f)
+        for (r in rings) {
+            val a = (0.55f * (1f - r / 2.2f)).coerceIn(0f, 1f)
+            val w = 0.010f
+            for (sIdx in 0 until segments) {
+                val a0 = (sIdx.toFloat() / segments) * 2f * Math.PI.toFloat()
+                val a1 = ((sIdx + 1).toFloat() / segments) * 2f * Math.PI.toFloat()
+                val c0 = cos(a0); val s0 = sin(a0)
+                val c1 = cos(a1); val s1 = sin(a1)
+                tri((r - w) * c0, (r - w) * s0, a, (r + w) * c0, (r + w) * s0, a, (r + w) * c1, (r + w) * s1, a)
+                tri((r - w) * c0, (r - w) * s0, a, (r + w) * c1, (r + w) * s1, a, (r - w) * c1, (r - w) * s1, a)
+            }
+        }
+        return verts.toFloatArray()
+    }
+
     private fun buildRing(segments: Int): FloatArray {
         val verts = ArrayList<Float>(segments * 6 * 4)
         val rInner = 0.30f
@@ -720,17 +841,39 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val PERSON_VERTEX = """
         uniform mat4 uMVP;
+        uniform float uTime;
         uniform float uEmergence;
+        uniform float uTaper;   // projection-cone taper: feet wider than the head
+        uniform float uYaw;     // peer head yaw (-1..1) -> horizontal parallax
+        uniform float uLean;    // head pushed away from the lens, feet on the base
+        uniform float uSliceZ;  // per-slice depth offset (volumetric layering)
+        uniform float uReflect; // 1 = mirrored floor reflection
+        uniform float uQuadH;   // world height of the cut-out quad
         attribute vec3 aPos;
         attribute vec2 aUV;
         varying vec2 vUV;
         varying float vH;
+        varying float vDepth;
         void main() {
-            vUV = aUV;
-            vH = clamp(aPos.y / 1.8, 0.0, 1.0);
-            // Holographic emergence: the person rises out of the projection base.
+            float h = clamp(aPos.y / uQuadH, 0.0, 1.0);
+            vH = h;
             vec3 p = aPos;
-            p.y += (1.0 - uEmergence) * -0.85 * (1.0 - vH);
+            // 1) Projection taper: a hologram thrown up by the base is wider at
+            //    the feet and narrows towards the head -> reads as a light cone.
+            p.x *= mix(1.0 + uTaper, 1.0 - uTaper * 0.45, h);
+            // 2) The peer's real head yaw shears the upper body, so the volume
+            //    visibly turns with them instead of staying a flat sticker.
+            p.x += uYaw * (h - 0.45) * 0.32;
+            // 3) Depth: head leans away from the camera, feet stay on the base.
+            p.z -= h * uLean;
+            p.z += uSliceZ;
+            // 4) Idle float so the figure never looks pasted on the glass.
+            p.y += sin(uTime * 1.6) * 0.006;
+            // 5) Rise out of the phone screen when the first cut-out arrives.
+            p.y += (1.0 - uEmergence) * -0.85 * (1.0 - h);
+            if (uReflect > 0.5) { p.y = -p.y; }
+            vUV = vec2(aUV.x, mix(aUV.y, 1.0 - aUV.y, uReflect));
+            vDepth = uSliceZ;
             gl_Position = uMVP * vec4(p, 1.0);
         }
     """
@@ -739,23 +882,58 @@ class HologramRenderer : GLSurfaceView.Renderer {
         precision mediump float;
         varying vec2 vUV;
         varying float vH;
+        varying float vDepth;
         uniform sampler2D uTex;
+        uniform vec2 uTexel;
         uniform float uTime;
         uniform float uSpeaking;
         uniform float uEmergence;
         uniform vec3 uTint;
+        uniform float uAlphaScale;
+        uniform float uReflect;
         void main() {
-            vec4 tex = texture2D(uTex, vUV);
-            if (tex.a < 0.02) discard;
-            float scan = 0.72 + 0.28 * sin(vH * 130.0 - uTime * 6.0);
-            float bands = 0.90 + 0.10 * sin(vH * 46.0 + uTime * 1.2);
-            float flicker = 0.92 + 0.06 * sin(uTime * 37.0) + 0.02 * sin(uTime * 8.3);
-            vec3 col = tex.rgb * (0.55 + 0.45 * uTint) * scan * bands * flicker;
-            float glowBand = smoothstep(0.0, 0.12, vH) * (1.0 - smoothstep(0.86, 1.0, vH));
-            col += uTint * (0.25 + uSpeaking * 0.35) * glowBand;
-            // Brighter while emerging (materialization burst).
-            col += uTint * (1.0 - uEmergence) * 0.9;
-            float alpha = tex.a * (0.62 + 0.38 * flicker) * uEmergence;
+            // Chromatic aberration: a real hologram splits colour at the edges.
+            vec2 ca = (vUV - vec2(0.5)) * (0.0035 + 0.0075 * vH);
+            vec4 cr = texture2D(uTex, vUV + ca);
+            vec4 cg = texture2D(uTex, vUV);
+            vec4 cb = texture2D(uTex, vUV - ca);
+            float a = max(max(cr.a, cg.a), cb.a);
+            if (a < 0.02) discard;
+            vec3 rgb = vec3(cr.r, cg.g, cb.b);
+
+            // Keep the peer's REAL appearance: lift the real luminance and add
+            // only a light hologram wash, instead of tinting the whole body.
+            float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+            rgb = mix(rgb, vec3(lum), 0.12) * (1.0 + 0.18 * smoothstep(0.55, 1.0, lum));
+            vec3 col = rgb * 0.90 + uTint * 0.14;
+
+            // Neighbour alpha -> silhouette rim glow + cylindrical roundness:
+            // the interior of a body is closer to the lens than its outline.
+            float aL = texture2D(uTex, vUV + vec2(-uTexel.x * 2.5, 0.0)).a;
+            float aR = texture2D(uTex, vUV + vec2( uTexel.x * 2.5, 0.0)).a;
+            float aU = texture2D(uTex, vUV + vec2(0.0,  uTexel.y * 2.5)).a;
+            float aD = texture2D(uTex, vUV + vec2(0.0, -uTexel.y * 2.5)).a;
+            float shell = (aL + aR + aU + aD) * 0.25;
+            float rim = clamp((a - shell) * 4.0, 0.0, 1.0);
+            float round3d = smoothstep(0.0, 0.85, shell);
+            col *= mix(0.52, 1.10, round3d);
+            col += uTint * rim * (2.4 + uSpeaking * 1.6);
+
+            // Hologram texture: scanlines + travelling interference + flicker.
+            float scan = 0.80 + 0.20 * sin(vH * 190.0 - uTime * 9.0);
+            float bands = 0.95 + 0.05 * sin(vH * 26.0 + uTime * 0.9);
+            float sweep = 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.09, abs(fract(vH * 0.75 - uTime * 0.14) - 0.5)));
+            float flicker = 0.94 + 0.04 * sin(uTime * 31.0) + 0.02 * sin(uTime * 7.3);
+            col *= scan * bands * flicker * sweep;
+
+            // Ghost slices are dimmer the further they sit from the core plane.
+            float depthFade = mix(0.62, 1.0, smoothstep(-0.10, 0.02, vDepth));
+            float alpha = a * flicker * uEmergence * uAlphaScale * depthFade;
+            if (uReflect > 0.5) {
+                // Floor reflection: brightest at the feet, fading down the base.
+                alpha *= 0.32 * (1.0 - vH * 0.92);
+                col *= 0.85;
+            }
             gl_FragColor = vec4(col, alpha);
         }
     """

@@ -333,6 +333,7 @@ class CallActivity : ComponentActivity() {
                             netRttMs = netRttState.value,
                             netRelay = netRelayState.value,
                             arStatus = arStatusState.value,
+                            onHologramToggle = { enabled -> if (enabled) ensurePersonSegmenter() },
                             arStage = if (callData.callType == "AR" && arSupported) { {
                                 AndroidView(
                                     factory = { ctx ->
@@ -505,6 +506,30 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Start (or reuse) the live-person segmenter for THIS call.
+     *
+     * Hologram/AR/voice calls start it eagerly. Standard video calls start it
+     * only when the user turns "3D Hologram" on, so an ordinary video call never
+     * pays the ~5 fps segmentation cost on low-end phones. If the remote video
+     * track already arrived it is attached immediately; otherwise onTrackAdded
+     * attaches it later.
+     */
+    private fun ensurePersonSegmenter() {
+        if (personSegmenter != null) return
+        personSegmenter = LivePersonSegmenter(this@CallActivity) { cutout, aspect ->
+            runOnUiThread {
+                livePersonState.value = cutout
+                livePersonAspectState.value = aspect
+            }
+        }
+        remoteVideoTrackState.value?.let { track ->
+            runCatching { track.addSink(personSegmenter!!.videoSink) }
+                .onFailure { Timber.w(it, "Hologram: could not attach the person segmenter") }
+        }
+        Timber.i("Hologram: live-person segmenter started on demand")
+    }
+
     private suspend fun setupCallInternal() {
         val id = callId ?: run {
             Timber.w("CallActivity started without callId")
@@ -526,14 +551,7 @@ class CallActivity : ComponentActivity() {
         // into a live cut-out for the hologram stage — hologram/AR modes only
         // (Standard mode keeps the raw P2P video, zero extra cost).
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
-        if (callType !in setOf("STANDARD", "VIDEO", "AUDIO")) {
-            personSegmenter = LivePersonSegmenter(this@CallActivity) { cutout, aspect ->
-                runOnUiThread {
-                    livePersonState.value = cutout
-                    livePersonAspectState.value = aspect
-                }
-            }
-        }
+        if (callType !in setOf("STANDARD", "VIDEO", "AUDIO")) ensurePersonSegmenter()
 
         webrtcManager.initialize(object : WebRtcManager.Listener {
             override fun onIceCandidate(candidate: IceCandidate) {

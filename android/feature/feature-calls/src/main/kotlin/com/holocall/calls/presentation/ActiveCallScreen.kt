@@ -64,6 +64,8 @@ fun ActiveCallScreen(
     onChangeAngle: () -> Unit,
     onChangeBackground: () -> Unit,
     onOpenChat: () -> Unit,
+    /** Fired when the user turns the 3D hologram on/off (starts segmentation lazily). */
+    onHologramToggle: (Boolean) -> Unit = {},
     avatarRenderer: com.holocall.avatar.AvatarEngine? = null,
 ) {
     var showControls by remember { mutableStateOf(true) }
@@ -71,7 +73,11 @@ fun ActiveCallScreen(
     var isMicOn by remember { mutableStateOf(true) }
     var isSpeakerOn by remember { mutableStateOf(true) }
     var isCameraOn by remember { mutableStateOf(true) }
-    var hologramEnabled by remember { mutableStateOf(true) }
+    // Standard video calls open on the raw camera feed; the 3D hologram of the
+    // REAL person is one tap away ("3D" sheet). Hologram/AR/voice calls open
+    // straight into the 3D stage.
+    val standardCall = callData.callType == "STANDARD" || callData.callType == "VIDEO"
+    var hologramEnabled by remember(callData.callId) { mutableStateOf(!standardCall) }
     var callDuration by remember { mutableStateOf(0L) }
     var viewMode by remember { mutableStateOf(ViewMode.HALF_BODY) }
     var backgroundStyle by remember { mutableStateOf(0) }
@@ -129,11 +135,13 @@ fun ActiveCallScreen(
         val standardMode = callData.callType == "STANDARD" || callData.callType == "VIDEO"
         val callModeLabel = when {
             audioOnly -> "Voice call"
-            standardMode -> "Video call"
+            standardMode && !hologramEnabled -> "Video call"
             else -> "3D Call"
         }
         val arMode = callData.callType == "AR" && arStage != null
-        val useMainVideo = !audioOnly && (standardMode || (!hologramEnabled && remoteVideoTrack != null))
+        // The raw feed only wins when the 3D hologram is switched OFF — tapping
+        // "3D Hologram" in a normal video call must actually show the hologram.
+        val useMainVideo = !audioOnly && !hologramEnabled && remoteVideoTrack != null
 
         when {
             useMainVideo && remoteVideoTrack != null && eglContext != null -> {
@@ -308,7 +316,10 @@ fun ActiveCallScreen(
             HoloFeaturesSheet(
                 onDismiss = { showFeatures = false },
                 hologramVisible = hologramEnabled,
-                onToggleHologram = { hologramEnabled = it },
+                onToggleHologram = { enabled ->
+                    hologramEnabled = enabled
+                    onHologramToggle(enabled)
+                },
                 selectedViewMode = viewMode,
                 onChangeAngle = { mode ->
                     viewMode = mode
@@ -469,7 +480,11 @@ private fun HoloFeaturesSheet(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("3D Hologram", color = HolocallColors.TextPrimary)
-                    Text("Show the 3D presence", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                    Text(
+                        "Project the real person as a 3D hologram",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HolocallColors.TextSecondary,
+                    )
                 }
                 Switch(
                     checked = holoOn,
