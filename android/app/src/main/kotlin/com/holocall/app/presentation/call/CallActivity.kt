@@ -654,8 +654,11 @@ class CallActivity : ComponentActivity() {
     }
 
     private suspend fun setupCallInternal() {
-        val id = callId ?: run {
-            Timber.w("CallActivity started without callId")
+        // A blank id would paint a call screen that can never connect — the
+        // "fake call screen" the product rules forbid.
+        val id = callId?.takeIf { it.isNotBlank() } ?: run {
+            Timber.w("CallActivity started without a usable callId")
+            Toast.makeText(this, "تعذّر فتح المكالمة: لا يوجد معرّف مكالمة", Toast.LENGTH_LONG).show()
             finish()
             return
         }
