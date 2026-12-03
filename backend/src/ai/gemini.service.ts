@@ -113,6 +113,11 @@ export class GeminiService {
   /** Last provider failure, exposed so the API can explain a 503 truthfully. */
   private lastFailure: { status: number; hint: string } | null = null;
 
+  /** The model actually in use (the one that answered, else the primary). */
+  get modelName(): string {
+    return this.resolvedModel ?? this.model;
+  }
+
   /** Human-readable reason for the most recent AI failure (no secrets). */
   get lastFailureReason(): { status: number; hint: string } | null {
     return this.lastFailure;
