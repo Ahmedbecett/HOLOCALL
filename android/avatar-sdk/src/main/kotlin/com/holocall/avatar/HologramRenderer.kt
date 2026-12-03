@@ -141,6 +141,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // GL state
     // ------------------------------------------------------------------
 
+    /** False when the driver rejected a shader program — draw nothing, never crash. */
+    @Volatile private var glReady = false
     private var bgProgram = -1
     private var glowProgram = -1
     private var particleProgram = -1
@@ -253,11 +255,20 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
 
-        bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
-        glowProgram = linkProgram(GLOW_VERTEX, GLOW_FRAGMENT)
-        particleProgram = linkProgram(PARTICLE_VERTEX, PARTICLE_FRAGMENT)
-        hologramProgram = linkProgram(HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
-        personProgram = linkProgram(PERSON_VERTEX, PERSON_FRAGMENT)
+        // Shader setup must never take the call down: a driver that rejects a
+        // program (older GPUs, odd precision rules) leaves the stage empty
+        // instead of throwing on the GL thread and killing the app.
+        var programsLinked = true
+        try {
+            bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
+            glowProgram = linkProgram(GLOW_VERTEX, GLOW_FRAGMENT)
+            particleProgram = linkProgram(PARTICLE_VERTEX, PARTICLE_FRAGMENT)
+            hologramProgram = linkProgram(HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
+            personProgram = linkProgram(PERSON_VERTEX, PERSON_FRAGMENT)
+        } catch (error: Throwable) {
+            programsLinked = false
+            android.util.Log.e("HologramRenderer", "GL initialisation failed: ${error.message}")
+        }
         // Surface recreation invalidates GL objects — force a texture re-upload.
         personTexture = -1
         personDirty = true
@@ -273,6 +284,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
         particleSizeBuffer = floatBufferOf(seeds.second)
 
         modelDirty = true
+        // Everything allocated and every program linked: safe to draw.
+        glReady = programsLinked
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -288,6 +301,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // (orbit + shimmer) so 30fps is visually indistinguishable here.
         if (now - lastDrawNanos < 32_000_000L) return
         lastDrawNanos = now
+        // A rejected shader program leaves the stage blank instead of throwing
+        // on the GL thread (which would crash the whole call).
+        if (!glReady) {
+            GLES20.glClearColor(0f, 0f, 0f, 0f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            return
+        }
         val dt = ((now - lastFrameTime) / 1_000_000_000f).coerceIn(0f, 0.1f)
         lastFrameTime = now
         timeSeconds += dt
@@ -478,6 +498,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
         GLES20.glUniformMatrix4fv(uniform(personProgram, "uMVP"), 1, false, viewProjection, 0)
         GLES20.glUniform1f(uniform(personProgram, "uTime"), timeSeconds)
+        GLES20.glUniform1f(uniform(personProgram, "uTimeV"), timeSeconds)
         GLES20.glUniform1f(uniform(personProgram, "uSpeaking"), speakingLevel)
         GLES20.glUniform1f(uniform(personProgram, "uEmergence"), emergenceProgress())
         GLES20.glUniform3f(uniform(personProgram, "uTint"), glowColor[0], glowColor[1], glowColor[2])
@@ -841,7 +862,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val PERSON_VERTEX = """
         uniform mat4 uMVP;
-        uniform float uTime;
+        // NOTE: deliberately NOT named uTime — the fragment stage declares
+        // uTime as mediump, and GLSL ES requires identical precision for a
+        // uniform shared by two stages. Keeping the vertex copy separate (and
+        // highp) makes the program link on every driver, including strict ones.
+        uniform highp float uTimeV;
         uniform float uEmergence;
         uniform float uTaper;   // projection-cone taper: feet wider than the head
         uniform float uYaw;     // peer head yaw (-1..1) -> horizontal parallax
@@ -868,7 +893,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
             p.z -= h * uLean;
             p.z += uSliceZ;
             // 4) Idle float so the figure never looks pasted on the glass.
-            p.y += sin(uTime * 1.6) * 0.006;
+            p.y += sin(uTimeV * 1.6) * 0.006;
             // 5) Rise out of the phone screen when the first cut-out arrives.
             p.y += (1.0 - uEmergence) * -0.85 * (1.0 - h);
             if (uReflect > 0.5) { p.y = -p.y; }
