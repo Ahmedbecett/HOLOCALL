@@ -30,6 +30,14 @@ const UNANSWERED_CALL_STATUSES: CallStatus[] = [CallStatus.INITIATED, CallStatus
 /** How long an unanswered call keeps ringing (seconds). */
 const RING_TTL_SECONDS = 45;
 
+/**
+ * A CONNECTED call with no activity for this long is considered abandoned
+ * (phone died, app killed, network gone). Without this, a single crashed call
+ * blocked BOTH users from ever calling again — the app only said
+ * "you or the person you are calling is already in another call" forever.
+ */
+const CONNECTED_TTL_MINUTES = 20;
+
 @Injectable()
 export class CallsService {
   private readonly logger = new Logger(CallsService.name);
@@ -38,6 +46,37 @@ export class CallsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
   ) {}
+
+  /**
+   * Close calls that were abandoned without an end event.
+   *
+   * Real-world cause of "already in another call": the ringing phone was
+   * killed, the network dropped, or an older build never called /calls/:id/end.
+   * The row stayed RINGING/CONNECTED forever, so every later call between
+   * those two people was rejected by the active-call guard.
+   *
+   * Safe and additive: it only touches rows that are already older than the
+   * ring/connection window, never deletes anything.
+   */
+  async expireStaleCalls(): Promise<{ missed: number; ended: number }> {
+    const now = Date.now();
+    const ringCutoff = new Date(now - RING_TTL_SECONDS * 1000);
+    const connectedCutoff = new Date(now - CONNECTED_TTL_MINUTES * 60 * 1000);
+    const [missed, ended] = await Promise.all([
+      this.prisma.call.updateMany({
+        where: { status: { in: UNANSWERED_CALL_STATUSES }, createdAt: { lt: ringCutoff } },
+        data: { status: 'MISSED', endedAt: new Date(), endReason: 'TIMEOUT' },
+      }),
+      this.prisma.call.updateMany({
+        where: { status: 'CONNECTED', createdAt: { lt: connectedCutoff } },
+        data: { status: 'ENDED', endedAt: new Date(), endReason: 'NETWORK_ERROR' },
+      }),
+    ]);
+    if (missed.count || ended.count) {
+      this.logger.log(`Swept abandoned calls: ${missed.count} missed, ${ended.count} ended`);
+    }
+    return { missed: missed.count, ended: ended.count };
+  }
 
   async createCall(callerId: string, dto: CreateCallDto) {
     if (callerId === dto.receiverId) {
@@ -70,6 +109,12 @@ export class CallsService {
     if (block) {
       throw new ForbiddenException('Cannot call this user');
     }
+
+    // Always release abandoned calls first, otherwise one crashed app blocks
+    // every future call between these two accounts.
+    await this.expireStaleCalls().catch((error: unknown) =>
+      this.logger.warn(`Stale-call sweep failed: ${(error as Error).message}`),
+    );
 
     // Check if they are friends
     const friendship = await this.prisma.friendship.findFirst({
@@ -127,9 +172,11 @@ export class CallsService {
             select: { id: true },
           });
           if (activeCall) {
-            throw new BadRequestException(
-              'You or the person you are calling is already in another call',
-            );
+            throw new BadRequestException({
+              code: 'CALL_ALREADY_ACTIVE',
+              message: 'You or the person you are calling is already in another call',
+              userMessage: 'أحدكما في مكالمة أخرى الآن — أنهِ المكالمة الحالية ثم أعد المحاولة',
+            });
           }
 
           const call = await tx.call.create({
@@ -175,9 +222,11 @@ export class CallsService {
             select: { id: true },
           });
           if (activeCall)
-            throw new BadRequestException(
-              'You or the person you are calling is already in another call',
-            );
+            throw new BadRequestException({
+              code: 'CALL_ALREADY_ACTIVE',
+              message: 'You or the person you are calling is already in another call',
+              userMessage: 'أحدكما في مكالمة أخرى الآن — أنهِ المكالمة الحالية ثم أعد المحاولة',
+            });
         }
         throw error;
       });
