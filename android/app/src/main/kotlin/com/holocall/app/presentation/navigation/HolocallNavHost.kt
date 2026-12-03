@@ -56,9 +56,23 @@ fun HolocallNavHost(
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(Unit) {
         sessionViewModel.sessionExpired.collect {
+            // If the user is already on an authentication screen there is
+            // nothing to sign out of — showing "session expired" there was a
+            // confusing, repeating toast.
+            val current = navController.currentDestination?.route.orEmpty()
+            val authRoutes = setOf(
+                AuthRoutes.Splash.route,
+                AuthRoutes.Welcome.route,
+                AuthRoutes.Login.route,
+                AuthRoutes.Register.route,
+                AuthRoutes.ForgotPassword.route,
+            )
+            val alreadySignedOut = current in authRoutes
+            if (alreadySignedOut) return@collect
+
             android.widget.Toast.makeText(
                 context,
-                "Session expired — please sign in again",
+                "انتهت صلاحية الجلسة (أسبوع كامل) — سجّل الدخول من جديد",
                 android.widget.Toast.LENGTH_LONG,
             ).show()
             navController.navigate(AuthRoutes.Welcome.route) {

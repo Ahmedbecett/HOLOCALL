@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 @Singleton
 class IncomingCallWatcher @Inject constructor(
     private val apiClient: HolocallApiClient,
+    private val tokenManager: com.holocall.network.data.local.TokenManager,
     @ApplicationContext private val context: Context,
 ) {
     /** Calls already surfaced, so a 3-second poll cannot spawn 15 ring screens. */
@@ -54,6 +55,9 @@ class IncomingCallWatcher @Inject constructor(
     }
 
     private suspend fun pollOnce() {
+        // Signed out: a protected poll would answer 401 forever and make the
+        // token chain shout "session expired" on the login screen.
+        if (runCatching { tokenManager.getAccessToken() }.getOrNull() == null) return
         val response = try {
             apiClient.getIncomingCall()
         } catch (error: Throwable) {

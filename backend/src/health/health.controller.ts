@@ -5,6 +5,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { CockroachdbService } from '../common/cockroach/cockroachdb.service';
 import { AppwriteService } from '../appwrite/appwrite.service';
 import { GeminiService } from '../ai/gemini.service';
+import { AuthService } from '../auth/auth.service';
 
 @ApiTags('health')
 @Controller('health')
@@ -14,6 +15,7 @@ export class HealthController {
     private readonly cockroachdb: CockroachdbService,
     private readonly appwrite: AppwriteService,
     private readonly gemini: GeminiService,
+    private readonly auth: AuthService,
   ) {}
 
   @Get('time')
@@ -35,6 +37,19 @@ export class HealthController {
   async aiProbe() {
     const probe = await this.gemini.probe();
     return { timestamp: new Date().toISOString(), ...probe };
+  }
+
+  /**
+   * Session-chain diagnostics (public, no secrets): proves the deployed server
+   * can sign AND verify both token types. If this is green while users still
+   * get "session expired", the cause is a rotated secret invalidating older
+   * refresh tokens — not a broken endpoint.
+   */
+  @Get('auth')
+  @Public()
+  @ApiOperation({ summary: 'JWT sign/verify self-check (booleans only)' })
+  async authProbe() {
+    return { timestamp: new Date().toISOString(), ...(await this.auth.checkTokenSecrets()) };
   }
 
   @Get()
