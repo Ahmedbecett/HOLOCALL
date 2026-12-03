@@ -227,6 +227,7 @@ class ArHologramView(
         private var viewportHeight = 1
         private var bgProgram = -1
         private var modelProgram = -1
+        @Volatile private var programsReady = false
         private var instantPlacementEnabled = false
 
         @Volatile
@@ -450,8 +451,16 @@ class ArHologramView(
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
             GLES20.glDepthMask(false)
 
-            bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
-            modelProgram = linkProgram(MODEL_VERTEX, MODEL_FRAGMENT)
+            // Same rule as the main hologram stage: a driver that rejects a
+            // program must not crash the AR call.
+            programsReady = try {
+                bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
+                modelProgram = linkProgram(MODEL_VERTEX, MODEL_FRAGMENT)
+                true
+            } catch (error: Throwable) {
+                Timber.w(error, "AR shader setup failed")
+                false
+            }
             modelDirty = true
 
             val tex = IntArray(1)
@@ -487,6 +496,11 @@ class ArHologramView(
 
         override fun onDrawFrame(gl: GL10?) {
             if (disposed) return
+            if (!programsReady) {
+                GLES20.glClearColor(0f, 0f, 0f, 0f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                return
+            }
             val s = session
             if (s == null) {
                 drawPlaceholder()

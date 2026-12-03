@@ -1,50 +1,28 @@
-# HOLOCALL — بناء 110 (نظامان للحضور) 🤖 🧊
+# أحدث نسخة APK — HOLOCALL
 
-**الإصدار:** 1.6.1 (versionCode 24) — Android 7.0+
-**الالتزام:** `a0658c8` (دمج PR #93 في `main`)
-**CI:** `android-build` ✓ · `backend-test` ✓ · `crdb` ✓ · `Vercel production` ✓
+**الإصدار:** `holocall-1.6.1-cc54004-build-112`
+**أساس البناء:** `main@cc54004` (دمج PR #94)
+**صفحة الإصدار:** https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-cc54004-build-112
 
----
+## ما الجديد
 
-## ⬇️ التحميل
+1. **موافقة الطرف الآخر قبل الحضور 3D** — لا يُعرض أي شخص حقيقي كمجسّم ثلاثي الأبعاد قبل موافقته داخل المكالمة؛ قبلها تبقى المكالمة فيديو عادي، وعند الرفض رجوع صريح للفيديو.
+2. **حركة رأس طبيعية للشخصية AI** مدفوعة بطاقة الصوت الحقيقية (بدل الوقوف الجامد)، مع مزامنة الشفاه الحقيقية.
+3. تحديث توثيق `docs/DUAL_PRESENCE_SYSTEM.md` ببروتوكول الموافقة.
 
-| الملف | الحجم | لمن | رابط |
+## التحميل
+
+| المعمارية | الملف | الحجم | SHA-256 |
 |---|---|---|---|
-| **HOLOCALL-arm64.apk** ⭐ | 58.7 MB | أغلب الهواتف | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-arm64.apk) |
-| HOLOCALL-arm32.apk | 47 MB | هواتف 32-bit | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-arm32.apk) |
-| HOLOCALL-x86_64.apk | 49 MB | محاكيات | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-x86_64.apk) |
-| HOLOCALL-universal.apk | 141 MB | كل الأجهزة | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-universal.apk) |
+| arm64 | [`HOLOCALL-arm64.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-arm64.apk) | 61,493,248 B | `2a7d1bee91f9572f3605309e86674e7eeb1bd6a3a331cee39e8f288eabe19673` |
+| arm32 | [`HOLOCALL-arm32.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-arm32.apk) | 49,348,654 B | `440e249932909bed85792761e65444182d09beea2da300010c1c6a75e8f2c64a` |
+| x86_64 | [`HOLOCALL-x86_64.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-x86_64.apk) | 51,425,184 B | `61026084934f3619b9e97e79d292a8ecf57ab68876be790f4acf36eadc75b603` |
+| universal | [`HOLOCALL-universal.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-universal.apk) | 147,657,866 B | `0f207716878d642248c747d735813401880fa00d606dc264e5ac8c63bb8be245` |
 
-صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-a0658c8-build-110
+للتحقق: `sha256sum HOLOCALL-arm64.apk` يجب أن يطابق القيمة أعلاه.
 
----
+## ملاحظة صريحة
 
-## 🤖 A — HOLOCALL AI (شخصية 3D رقمية)
-
-**كيف:** الرئيسية ← بطاقة **HOLOCALL AI** ← اختر شخصية ← اكتب أو اضغط الميكروفون.
-
-| | |
-|---|---|
-| العقل | Gemini عبر الخادم (`/api/v1/ai/companion/chat`) |
-| الصوت | TTS على الجهاز + **مزامنة شفاه من طاقة الصوت الحقيقية** (WAV RMS كل 40ms) |
-| الاستماع | `SpeechRecognizer` على الجهاز — الصوت لا يغادر الهاتف |
-| الشخصيات | NOVA (ودود) · ATLAS (تقني) · LUMI (لغات) |
-| التخزين | **لا شيء** — لا صفوف في قاعدة البيانات، لا حفظ صوت |
-
-⚠️ يحتاج `GEMINI_API_KEY` على الخادم (Vercel). بدونه تظهر رسالة «غير مفعّل» بصدق.
-
-## 🧊 B — الحضور البشري الحقيقي (داخل المكالمة)
-
-مكالمة فيديو ← زر **3D** ← «3D Hologram» ← يظهر الطرف الآخر واقفًا كهولوغرام بملامحه الحقيقية.
-
----
-
-## 🔐 SHA-256
-```
-arm64     d41b150bb6fe9e39dd9300049f17118e90ea7f3a2bbeeab0c373e89ff26723ac
-arm32     e13b04223af81265366f7bf901825ce2ba9eb28325fbc95019f4058c33c46c8a
-x86_64    9d104344813524565d9c5d38a2789761c1e7fd3078c556b0aa4dd94119f3088c
-universal 5d3610a805d1f9ac1d6ff4edf1570edb366ea22e0214665331ef46a70179889e
-```
-
-📄 التقرير الكامل (ما ينفَّذ الآن / ما يحتاج أجهزة / الخطة): `docs/DUAL_PRESENCE_SYSTEM.md`
+- SYSTEM B (الشخص الحقيقي) = إسقاط **2.5D** لملامحه الحقيقية فوق الشاشة، وليس إعادة بناء حجمية كاملة.
+- SYSTEM A (الشخصية AI) = كيان رقمي لا يمثل أي إنسان حقيقي ولا يحل محله.
+- الاختبار تم عبر CI (بناء + اختبارات + APK)، ولا يوجد جهاز/محاكي هنا لقياس الأداء الحقيقي؛ أرقام الأداء أهداف لا قياسات.

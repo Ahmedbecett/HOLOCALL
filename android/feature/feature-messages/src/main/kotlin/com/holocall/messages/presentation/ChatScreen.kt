@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -27,7 +29,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -1364,6 +1369,27 @@ private fun MessageMeta(message: ChatMessage, palette: ChatPalette, locale: java
     }
 }
 
+/**
+ * Turn a stored media key into something the image loader can open.
+ *
+ * Previously only "db:" keys were resolved, so any other shape (a full https
+ * URL, a local file kept for an optimistic send, a content:// URI) rendered as
+ * "Photo unavailable". The key formats are kept exactly as the backend stores
+ * them; nothing is re-encoded, so the original file quality is preserved.
+ */
+private fun resolveMediaUrl(key: String?): String? {
+    val raw = key?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        raw.startsWith("db:") -> "${BuildConfig.API_BASE_URL}media/${raw.removePrefix("db:")}"
+        raw.startsWith("http://") || raw.startsWith("https://") -> raw
+        raw.startsWith("content://") || raw.startsWith("file:") -> raw
+        else -> raw
+    }
+}
+
+/** Private media (db:) needs the JWT header; public/local sources must not. */
+private fun needsAuthHeader(key: String?): Boolean = key?.startsWith("db:") == true
+
 @Composable
 private fun ImageMessage(
     message: ChatMessage,
@@ -1375,9 +1401,8 @@ private fun ImageMessage(
     onLongPress: (ChatMessage) -> Unit,
 ) {
     val context = LocalContext.current
-    val mediaUrl = message.mediaStorageKey
-        ?.takeIf { it.startsWith("db:") }
-        ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
+    val mediaUrl = resolveMediaUrl(message.mediaStorageKey)
+    val privateMedia = needsAuthHeader(message.mediaStorageKey)
     var retryIndex by remember(message.id, mediaUrl, authHeader) { mutableIntStateOf(0) }
     var aspectRatio by remember(message.id, mediaUrl) { mutableFloatStateOf(1f) }
     var imageLoaded by remember(message.id, mediaUrl, authHeader) { mutableStateOf(false) }
@@ -1386,7 +1411,10 @@ private fun ImageMessage(
         mediaUrl?.let { url ->
             coil.request.ImageRequest.Builder(context)
                 .data(if (retryIndex == 0) url else "$url?retry=$retryIndex")
-                .addHeader("Authorization", authHeader)
+                .apply { if (privateMedia) addHeader("Authorization", authHeader) }
+                // Keep the exact bytes the sender uploaded (no re-compression
+                // of our own) and decode only to the bubble size, so a long
+                // thread of big photos cannot exhaust RAM on low-end phones.
                 .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
                 .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                 .crossfade(false)
@@ -1413,18 +1441,30 @@ private fun ImageMessage(
                 },
                 maxWidth = maxWidth,
             )
-            else -> Box(
-                modifier = Modifier
-                    .sizeIn(maxWidth = maxWidth, maxHeight = 400.dp)
-                    .aspectRatio(aspectRatio)
-                    .clip(RoundedCornerShape(14.dp))
-                    .combinedClickable(
-                        enabled = imageLoaded,
-                        onClick = { onOpenPhoto(message) },
-                        onLongClick = { onLongPress(message) },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
+            else -> {
+                // WhatsApp/Messenger behaviour: the bubble IS the picture.
+                // Width is capped and the height follows the REAL aspect ratio
+                // of the file (never a forced height), so a portrait photo stays
+                // portrait and a landscape photo stays landscape — with no black
+                // letterbox around it and no stretched pixels.
+                val widthCap = maxWidth.coerceAtMost(320.dp)
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = widthCap)
+                        .sizeIn(maxHeight = 380.dp)
+                        .aspectRatio(
+                            if (aspectRatio.isFinite() && aspectRatio > 0.05f) aspectRatio else 1.333f,
+                            matchHeightConstraintsFirst = aspectRatio < 1f,
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (imageLoaded) Color.Transparent else palette.mediaPlaceholder)
+                        .combinedClickable(
+                            enabled = imageLoaded,
+                            onClick = { onOpenPhoto(message) },
+                            onLongClick = { onLongPress(message) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
                 coil.compose.AsyncImage(
                     model = request,
                     contentDescription = "Shared photo. Tap to view full size.",
@@ -1451,18 +1491,14 @@ private fun ImageMessage(
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (!imageLoaded) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(palette.mediaPlaceholder),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             color = palette.accent,
                             strokeWidth = 2.dp,
                         )
                     }
+                }
                 }
             }
         }
@@ -1706,17 +1742,20 @@ private fun PhotoViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val mediaUrl = message.mediaStorageKey
-        ?.takeIf { it.startsWith("db:") }
-        ?.let { "${BuildConfig.API_BASE_URL}media/${it.removePrefix("db:")}" }
+    val mediaUrl = resolveMediaUrl(message.mediaStorageKey)
+    val privateMedia = needsAuthHeader(message.mediaStorageKey)
     var failed by remember(message.id, mediaUrl) { mutableStateOf(false) }
+    var zoom by remember(mediaUrl) { mutableFloatStateOf(1f) }
+    var pan by remember(mediaUrl) { mutableStateOf(Offset.Zero) }
     val request = remember(mediaUrl, authHeader) {
         mediaUrl?.let { url ->
             coil.request.ImageRequest.Builder(context)
                 .data(url)
-                .addHeader("Authorization", authHeader)
-                .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
-                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                .apply { if (privateMedia) addHeader("Authorization", authHeader) }
+                // Full-screen viewing keeps the decoded bitmap cached so pinch
+                // zoom stays sharp instead of re-downloading on every gesture.
+                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                 .build()
         }
     }
@@ -1727,7 +1766,7 @@ private fun PhotoViewerDialog(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF05070A)),
+                .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             if (request != null && !failed) {
@@ -1739,24 +1778,93 @@ private fun PhotoViewerDialog(
                         if (state is coil.compose.AsyncImagePainter.State.Error) failed = true
                     },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .padding(horizontal = 8.dp, vertical = 24.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = pan.x
+                            translationY = pan.y
+                        }
+                        .pointerInput(mediaUrl) {
+                            // Pinch to zoom (1x..5x) and drag to pan the zoomed
+                            // photo, exactly like the system gallery.
+                            detectTransformGestures { _, panChange, zoomChange, _ ->
+                                val next = (zoom * zoomChange).coerceIn(1f, 5f)
+                                zoom = next
+                                pan = if (next <= 1.01f) Offset.Zero else pan + panChange
+                            }
+                        }
+                        .pointerInput(mediaUrl) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (zoom > 1.2f) {
+                                        zoom = 1f
+                                        pan = Offset.Zero
+                                    } else {
+                                        zoom = 2.5f
+                                    }
+                                },
+                                onTap = { if (zoom <= 1.01f) onDismiss() },
+                            )
+                        },
                 )
             } else {
-                Text(
-                    "Photo couldn't load",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.secondaryText,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.BrokenImage,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Photo couldn't load",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Check your connection and try again",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                }
             }
-            Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.5f),
+
+            // Header: file name + close button, over a soft gradient.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Text(
+                    message.mediaFileName ?: "Photo",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Close photo", tint = Color.White)
+                }
+            }
+            if (zoom > 1.01f) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(14.dp),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                ) {
+                    Text(
+                        "${"%.1f".format(zoom)}× zoom · double tap to reset",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
                 }
             }
         }
