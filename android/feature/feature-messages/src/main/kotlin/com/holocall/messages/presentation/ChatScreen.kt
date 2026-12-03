@@ -1451,11 +1451,14 @@ private fun ImageMessage(
                 // of the file (never a forced height), so a portrait photo stays
                 // portrait and a landscape photo stays landscape — with no black
                 // letterbox around it and no stretched pixels.
-                val widthCap = maxWidth.coerceAtMost(320.dp)
+                // Messenger-sized preview: a photo is part of the thread, not a
+                // full-screen element. The height follows the real aspect ratio,
+                // so nothing is cropped, stretched or letterboxed.
+                val widthCap = maxWidth.coerceAtMost(232.dp)
                 Box(
                     modifier = Modifier
                         .widthIn(max = widthCap)
-                        .sizeIn(maxHeight = 380.dp)
+                        .sizeIn(maxHeight = 280.dp)
                         .aspectRatio(
                             if (aspectRatio.isFinite() && aspectRatio > 0.05f) aspectRatio else 1.333f,
                             matchHeightConstraintsFirst = aspectRatio < 1f,
