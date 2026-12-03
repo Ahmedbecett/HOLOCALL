@@ -244,3 +244,22 @@
 |---|---|---|
 | «استجابة الخادم بدون بيانات مكالمة» | Retrofit يعيد `body=null` لكل رد غير 2xx، فكان السبب الحقيقي مخفيًا | صار يظهر **رمز HTTP + جملة الخادم** (`HomeViewModel.serverMessageOf`)، ويُسجَّل السبب في Logcat. |
 | صور المحادثة | تصل إلى 320×380 وتزحم الشاشة | سقف **232×280** بنسبة الصورة الحقيقية — بلا قصّ ولا تشويه ولا أشرطة سوداء. |
+
+## 14) «Session expired» عند شاشة الدخول — السبب والإصلاح (3 ديسمبر، ليلًا)
+
+**ما ظهر في لقطتك:** رسالة `Session expired — please sign in again` تتكرر وأنت أصلًا على شاشة الدخول.
+
+**السبب الجذري (باليقين من الشيفرة):** المطارد `IncomingCallWatcher` يسأل `GET /calls/incoming` كل 3 ثوانٍ **حتى بعد الخروج**، فيأتي 401، فيدخل `TokenAuthenticator` ويجد «لا يوجد refresh token» فينفّذ `signOut` ويطلق `expireSession()` — أي أنه «ينتهي» جلسة غير موجودة، مرة كل 3 ثوانٍ، ويظهر التوست على شاشة الدخول.
+
+**الإصلاح:**
+| الملف | التغيير |
+|---|---|
+| `TokenAuthenticator.kt` | 401 بلا أي توكن مخزَّن = نداء غير مُصادَق، وليس جلسة منتهية → لا إشعار |
+| `IncomingCallWatcher.kt` | لا استعلام إطلاقًا بلا access token |
+| `HolocallNavHost.kt` | لا توست على شاشات الدخول، والنص عربي: «انتهت صلاحية الجلسة (أسبوع كامل) — سجّل الدخول من جديد» |
+
+**هل سلسلة التجديد سليمة في الإنتاج؟** نعم، بدليلين حقيقيين:
+- `GET /health/auth` على الإنتاج: `accessSecretConfigured:true, refreshSecretConfigured:true, secretsDistinct:true, accessRoundTrip:true, refreshRoundTrip:true, accessTtl:"15m", refreshTtl:"7d"`.
+- اختبار e2e رابع بحسابين حقيقيين على Postgres حقيقي: login/register → `POST /auth/refresh` → التوكن الجديد يُقبل على `/users/me` → تدوير يعمل → توكن تالف أو access token مرفوض. **CI: 4/4 نجحت.**
+
+**ملاحظة صريحة:** لو ظهرت الرسالة مرة واحدة بعد 7 أيام فهذا صحيح ومقصود (صلاحية refresh). لو تكررت بعد التحديث فهذا خلل — أرسل لي سطر `Timber` الذي يبدأ بـ `Session signed out:` من Logcat لمعرفة السبب الحقيقي.
