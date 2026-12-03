@@ -128,7 +128,10 @@ export class GeminiService {
     // (retired/inaccessible models answer 404). Falling back keeps the AI
     // usable instead of reporting a misleading "key missing" error.
     this.fallbackModels = this.configService
-      .get<string>('GEMINI_MODEL_FALLBACKS', 'gemini-2.5-flash,gemini-2.0-flash-001,gemini-1.5-flash')
+      .get<string>(
+        'GEMINI_MODEL_FALLBACKS',
+        'gemini-2.5-flash,gemini-3.8-flash,gemini-2.0-flash-001',
+      )
       .split(',')
       .map((entry) => entry.trim())
       .filter((entry) => entry.length > 0);
@@ -366,8 +369,11 @@ export class GeminiService {
           ok: false,
           text: null,
           status: response.status,
-          // 404 / 400 usually mean "this model is not available to this key".
-          retryWithAnotherModel: response.status === 404 || response.status === 400,
+          // 404/400 → this model is not available to this key.
+          // 503 → this particular model is overloaded; a sibling model can still
+          // answer, so falling through is what turns an outage into a reply.
+          retryWithAnotherModel:
+            response.status === 404 || response.status === 400 || response.status === 503,
         };
       }
 
