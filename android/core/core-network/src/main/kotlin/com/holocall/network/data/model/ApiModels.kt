@@ -676,3 +676,22 @@ data class MuteRequest(
     @SerializedName("muted") val muted: Boolean = true,
     @SerializedName("targetUserId") val targetUserId: String? = null,
 )
+
+/**
+ * Ringing call addressed to me (GET /calls/incoming).
+ *
+ * Primary delivery is FCM push; this endpoint exists so the phone still rings
+ * while the app is open even when the server has no Firebase service account.
+ */
+data class IncomingCallResponse(
+    @SerializedName("call") val call: RingingCall? = null,
+)
+
+data class RingingCall(
+    @SerializedName("callId") val callId: String,
+    @SerializedName("callType") val callType: String,
+    @SerializedName("status") val status: String?,
+    @SerializedName("createdAt") val createdAt: String?,
+    @SerializedName("callerId") val callerId: String,
+    @SerializedName("callerName") val callerName: String?,
+)

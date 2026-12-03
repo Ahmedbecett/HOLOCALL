@@ -53,6 +53,21 @@ export class CallsController {
     return this.callsService.getCallHistory(userId, page || 1, limit || 20);
   }
 
+  /**
+   * The ring the receiver's phone polls for. Push (FCM) is the primary path,
+   * but it needs a Firebase service account in the server env; when that is
+   * absent the call would ring nowhere. This endpoint makes an in-app ring
+   * possible regardless of push configuration.
+   *
+   * MUST stay declared before `@Get(':id')`, otherwise "incoming" is parsed as
+   * a call id.
+   */
+  @Get('incoming')
+  @ApiOperation({ summary: 'Ringing call addressed to the caller, if any' })
+  async incoming(@CurrentUser('id') userId: string) {
+    return this.callsService.getIncomingCall(userId);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get call details' })
   async getCallById(
