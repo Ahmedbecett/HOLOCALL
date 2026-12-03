@@ -119,6 +119,8 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: Audit GLSL precision (3D stage)
+        run: python3 tools/check_shader_precision.py
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
       # ubuntu-latest (24.04) images no longer ship the Android SDK.

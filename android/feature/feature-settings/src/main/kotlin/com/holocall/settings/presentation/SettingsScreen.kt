@@ -36,6 +36,7 @@ fun SettingsScreen(
         mutableStateOf(AccountDeletionState())
     }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
     var deleteDialogError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(accountDeletion.isComplete) {
@@ -104,6 +105,22 @@ fun SettingsScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // ===== Appearance: System / Light / Dark (applies instantly) =====
+            val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+            val currentMode = com.holocall.design.theme.ThemePreference.mode
+            SettingsSection(title = "Appearance / المظهر") {
+                SettingsItem(
+                    icon = Icons.Default.Brightness6,
+                    title = "Theme",
+                    subtitle = when (currentMode) {
+                        com.holocall.design.theme.ThemeMode.SYSTEM -> "System default (follows the phone)"
+                        com.holocall.design.theme.ThemeMode.LIGHT -> "Light mode"
+                        com.holocall.design.theme.ThemeMode.DARK -> "Dark mode"
+                    },
+                    onClick = { showThemeDialog = true },
+                )
+            }
+
             // ===== Stage G: devices/sessions + blocked users =====
             SettingsSection(title = "Privacy & devices") {
                 Row(
@@ -147,6 +164,48 @@ fun SettingsScreen(
                     else com.holocall.common.util.LanguageManager.SUPPORTED
                         .firstOrNull { it.first == selectedLang }?.second ?: selectedLang,
                     onClick = { showLangDialog = true },
+                )
+            }
+
+            if (showThemeDialog) {
+                AlertDialog(
+                    onDismissRequest = { showThemeDialog = false },
+                    title = { Text("Theme") },
+                    text = {
+                        Column {
+                            listOf(
+                                com.holocall.design.theme.ThemeMode.SYSTEM to "System default — follows the phone",
+                                com.holocall.design.theme.ThemeMode.LIGHT to "Light mode",
+                                com.holocall.design.theme.ThemeMode.DARK to "Dark mode",
+                            ).forEach { (mode, label) ->
+                                TextButton(
+                                    onClick = {
+                                        com.holocall.design.theme.ThemePreference.setMode(appContext, mode)
+                                        showThemeDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (currentMode == mode) Icons.Default.RadioButtonChecked
+                                        else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (currentMode == mode) HolocallColors.PrimaryBlue
+                                        else HolocallColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(label, color = HolocallColors.TextPrimary)
+                                }
+                            }
+                            Text(
+                                "Every screen changes immediately — no restart needed.",
+                                fontSize = 11.sp,
+                                color = HolocallColors.TextSecondary,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showThemeDialog = false }) { Text("Done") }
+                    },
                 )
             }
 

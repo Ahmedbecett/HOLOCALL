@@ -117,24 +117,25 @@ fun ChatScreen(
     inCall: Boolean = false,
 ) {
     val context = LocalContext.current
-    val useDarkTheme = isSystemInDarkTheme()
     val layoutDirection = if (
         context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
     ) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    HolocallTheme(useDarkTheme = useDarkTheme) {
-        CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-            ChatScreenContent(
-                conversationId = conversationId,
-                peerId = peerId,
-                peerName = peerName,
-                onBack = onBack,
-                onStartCall = onStartCall,
-                onOpenPeerProfile = onOpenPeerProfile,
-                viewModel = viewModel,
-                inCall = inCall,
-            )
-        }
+    // The chat deliberately does NOT install its own theme any more: it used
+    // to force the system palette while the rest of the app stayed dark, which
+    // is exactly the "white chat inside a black app" bug. It now inherits the
+    // single app theme (System / Light / Dark).
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+        ChatScreenContent(
+            conversationId = conversationId,
+            peerId = peerId,
+            peerName = peerName,
+            onBack = onBack,
+            onStartCall = onStartCall,
+            onOpenPeerProfile = onOpenPeerProfile,
+            viewModel = viewModel,
+            inCall = inCall,
+        )
     }
 }
 
@@ -155,7 +156,7 @@ private fun ChatScreenContent(
     val authHeader by vm.authHeader.collectAsState()
     val callAudioActive = inCall || state.callActive
     val context = LocalContext.current
-    val palette = if (isSystemInDarkTheme()) ChatPalette.Dark else ChatPalette.Light
+    val palette = if (com.holocall.design.theme.HolocallColors.isDark) ChatPalette.Dark else ChatPalette.Light
     var imageViewerMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var videoViewerFile by remember { mutableStateOf<java.io.File?>(null) }
     var videoViewerTitle by remember { mutableStateOf("Video") }
@@ -334,8 +335,11 @@ private fun ChatScreenContent(
                         IconButton(onClick = { onStartCall(vm.peerId, "AUDIO") }) {
                             Icon(Icons.Default.Call, "Voice call", tint = palette.accent)
                         }
-                        IconButton(onClick = { onStartCall(vm.peerId, "HOLOGRAM") }) {
+                        IconButton(onClick = { onStartCall(vm.peerId, "VIDEO") }) {
                             Icon(Icons.Default.Videocam, "Video call", tint = palette.accent)
+                        }
+                        IconButton(onClick = { onStartCall(vm.peerId, "HOLOGRAM") }) {
+                            Icon(Icons.Default.ViewInAr, "3D human call", tint = palette.accent)
                         }
         }
                     Box {
