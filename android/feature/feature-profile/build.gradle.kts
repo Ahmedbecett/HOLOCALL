@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":avatar-sdk"))
     implementation(libs.core.ktx)
     implementation(libs.activity.compose)
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation(libs.lifecycle.runtime.ktx)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(platform(libs.compose.bom))

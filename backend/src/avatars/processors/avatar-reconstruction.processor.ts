@@ -28,6 +28,8 @@ export class AvatarReconstructionProcessor {
   @Process('reconstruct')
   async handleReconstruction(job: Job<AvatarReconstructionData>) {
     const { jobId, userId, inputFileKeys, qualityLevel } = job.data;
+    const normalizedQualityLevel =
+      qualityLevel === 'LOW' ? 'LOW' : qualityLevel === 'HIGH' ? 'HIGH' : 'MEDIUM';
 
     this.logger.log(`Processing avatar reconstruction: ${jobId}`);
 
@@ -57,12 +59,12 @@ export class AvatarReconstructionProcessor {
         data: { processingStatus: 'UPLOADING' },
       });
 
-      const { providerJobId, appearance, photoNotice } =
+      const { providerJobId, appearance, appearanceSource, photoNotice } =
         await this.reconstructionProvider.uploadFiles(inputFileKeys, this.storageService);
 
       if (photoNotice) {
         this.logger.warn(
-          `Photo quality notice for job ${jobId}: ${photoNotice} — continuing with default look`,
+          `Avatar appearance notice for job ${jobId}: ${photoNotice} — continuing with a clearly limited parametric avatar`,
         );
       }
 
@@ -75,7 +77,7 @@ export class AvatarReconstructionProcessor {
         },
       });
 
-      const result = await this.reconstructionProvider.processAvatar(providerJobId);
+      const result = await this.reconstructionProvider.processAvatar(providerJobId, appearance);
 
       // Rigging
       await this.prisma.avatarJob.update({
@@ -117,15 +119,15 @@ export class AvatarReconstructionProcessor {
           modelStorageKey: modelKey,
           previewStorageKey: previewKey,
           modelVersion: `v${Date.now()}`,
-          qualityLevel: qualityLevel as any,
+          qualityLevel: normalizedQualityLevel,
           processingStatus: 'COMPLETED',
         },
       });
 
-      // AI appearance analysis (optional Gemini): merge the photo-derived
-      // profile into the avatar's customization so the digital human
-      // resembles the user. Whitelist-locked upstream; merge keeps any
-      // customization the user already set manually.
+      // Persist the exact appearance profile used to build this geometry.
+      // `photo-analysis` means Gemini selected safe colors/presets; the local
+      // preset is explicitly not represented as biometric reconstruction.
+      // Existing user customization is retained when new fields are merged.
       if (appearance) {
         try {
           const existing = await this.prisma.avatar.findUnique({
@@ -139,7 +141,9 @@ export class AvatarReconstructionProcessor {
             where: { userId },
             data: { customization: merged },
           });
-          this.logger.log(`AI appearance profile applied to avatar of user ${userId}`);
+          this.logger.log(
+            `${appearanceSource} appearance profile applied to avatar of user ${userId}`,
+          );
         } catch (mergeErr) {
           this.logger.warn(
             `Failed to apply AI appearance for job ${jobId}: ${mergeErr instanceof Error ? mergeErr.message : mergeErr}`,

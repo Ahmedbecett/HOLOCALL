@@ -2,14 +2,22 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'crypto';
 import { StorageService } from '../../storage/storage.service';
 import { GeminiService, GeminiAppearanceProfile } from '../../ai/gemini.service';
+import {
+  AvatarAppearanceProfile,
+  createAvatarPreviewPng,
+  createParametricAvatarGlb,
+} from './avatar-glb.factory';
 
 export interface ReconstructionResult {
   modelStorageKey: string;
   previewStorageKey: string;
   modelSize: number;
   previewSize: number;
+  modelBuffer?: Buffer;
+  previewBuffer?: Buffer;
 }
 
 export interface ProviderUploadResult {
@@ -20,20 +28,22 @@ export interface ProviderUploadResult {
    * rejected — in every case the pipeline continues with the default look.
    */
   appearance: GeminiAppearanceProfile | null;
-  /** Non-null when the photos were analyzed but unusable (quality gate). */
+  appearanceSource: 'photo-analysis' | 'local-preset';
+  /** Non-null when the photos could not supply a Gemini appearance profile. */
   photoNotice: string | null;
 }
 
 /**
  * Abstract layer for 3D human reconstruction services.
  *
- * TODAY (free tier): the `placeholder` provider completes every job with the
- * bundled default humanoid (backend/assets/default_avatar.glb) so the whole
- * app works end-to-end at zero cost — calls render a real 3D human.
+ * The built-in `parametric` provider emits a fresh, low-poly humanoid GLB
+ * with a glTF skin, inverse-bind matrices and an idle clip. When Gemini is
+ * configured, safe appearance attributes are derived from the user's own
+ * consented photos; otherwise a deterministic local preset is used.
  *
- * LATER (when AI keys are provided): set AVATAR_RECON_PROVIDER=<real> and
- * implement the three methods below against the chosen API; nothing else in
- * the pipeline changes (queue, statuses, storage, notifications stay as-is).
+ * This is real 3D geometry, not a personalized photorealistic face scan. A
+ * likeness-grade reconstruction still requires a configured specialist
+ * reconstruction provider and its credentials.
  */
 @Injectable()
 export class AvatarReconstructionProvider {
@@ -44,7 +54,12 @@ export class AvatarReconstructionProvider {
     private readonly configService: ConfigService,
     private readonly geminiService: GeminiService,
   ) {
-    this.provider = this.configService.get<string>('AVATAR_RECON_PROVIDER', 'placeholder');
+    const configuredProvider = this.configService.get<string>(
+      'AVATAR_RECON_PROVIDER',
+      'parametric',
+    );
+    // Backward compatibility for deployments still carrying the old env value.
+    this.provider = configuredProvider === 'placeholder' ? 'parametric' : configuredProvider;
   }
 
   /**
@@ -57,18 +72,27 @@ export class AvatarReconstructionProvider {
   ): Promise<ProviderUploadResult> {
     this.logger.log(`Uploading ${inputFileKeys.length} files to ${this.provider}`);
 
-    // Free tier: nothing to upload anywhere — the photos already live in Supabase Storage.
-    // Real provider: send the input file URLs to the reconstruction API.
+    // The photo files remain private in the user's storage namespace. This
+    // local generator does not copy them to another vendor.
     const providerJobId = `local-job-${Date.now()}`;
 
-    // AI appearance analysis (Gemini, optional). The user's own consented
-    // photos are inspected so their digital human resembles them.
-    const appearance = await this.analyzePhotos(inputFileKeys, storageService);
+    // Optional vision analysis only chooses safe, whitelisted appearance
+    // values. It does not create geometry or claim a photorealistic likeness.
+    const analysis = await this.analyzePhotos(inputFileKeys, storageService);
+    const appearance = analysis?.profile ?? this.defaultAppearance(inputFileKeys);
+    const photoNotice =
+      analysis?.reason ??
+      (analysis
+        ? null
+        : this.geminiService.isConfigured
+          ? 'Vision analysis was unavailable; generated avatar uses a local appearance preset.'
+          : 'Vision analysis is not configured; generated avatar uses a local appearance preset.');
 
     return {
       providerJobId,
-      appearance: appearance?.profile ?? null,
-      photoNotice: appearance?.reason ?? null,
+      appearance,
+      appearanceSource: analysis?.profile ? 'photo-analysis' : 'local-preset',
+      photoNotice,
     };
   }
 
@@ -115,24 +139,25 @@ export class AvatarReconstructionProvider {
     }
   }
 
-  /**
-   * Poll the reconstruction service until completion.
-   */
-  async processAvatar(_providerJobId: string): Promise<ReconstructionResult> {
-    // Free tier: the default avatar is applied in downloadResult().
-    // Real provider: poll the API until the reconstructed GLB is ready.
+  /** Generate a rigged parametric avatar and an appearance-matched preview. */
+  async processAvatar(
+    _providerJobId: string,
+    appearance: GeminiAppearanceProfile | null,
+  ): Promise<ReconstructionResult> {
+    const profile: AvatarAppearanceProfile = appearance ?? this.defaultAppearance([]);
+    const modelBuffer = createParametricAvatarGlb(profile);
+    const previewBuffer = await createAvatarPreviewPng(profile);
     return {
       modelStorageKey: '',
       previewStorageKey: '',
-      modelSize: 0,
-      previewSize: 0,
+      modelSize: modelBuffer.byteLength,
+      previewSize: previewBuffer.byteLength,
+      modelBuffer,
+      previewBuffer,
     };
   }
 
-  /**
-   * Free tier: store the bundled default humanoid (GLB + branded preview)
-   * under the user's keys so every user gets a working avatar instantly.
-   */
+  /** Store the generated GLB and preview under the user's private keys. */
   async downloadResult(
     result: ReconstructionResult,
     modelKey: string,
@@ -140,11 +165,9 @@ export class AvatarReconstructionProvider {
     storageService: StorageService,
   ): Promise<void> {
     const assetsDir = path.join(process.cwd(), 'assets');
-    const glbPath = path.join(assetsDir, 'default_avatar.glb');
-    const previewPath = path.join(assetsDir, 'default_avatar_preview.png');
-
-    const glb = fs.readFileSync(glbPath);
-    const preview = fs.readFileSync(previewPath);
+    const glb = result.modelBuffer ?? fs.readFileSync(path.join(assetsDir, 'default_avatar.glb'));
+    const preview =
+      result.previewBuffer ?? fs.readFileSync(path.join(assetsDir, 'default_avatar_preview.png'));
 
     await storageService.putObject(modelKey, glb, 'model/gltf-binary');
     await storageService.putObject(previewKey, preview, 'image/png');
@@ -154,6 +177,34 @@ export class AvatarReconstructionProvider {
     result.modelSize = glb.byteLength;
     result.previewSize = preview.byteLength;
 
-    this.logger.log(`Default avatar stored: ${modelKey} (${glb.byteLength} bytes) — free tier`);
+    this.logger.log(`Personalized parametric avatar stored: ${modelKey} (${glb.byteLength} bytes)`);
+  }
+
+  /** Stable local fallback palette; it is not inferred from the user's photos. */
+  private defaultAppearance(inputFileKeys: string[]): AvatarAppearanceProfile {
+    const seed = createHash('sha256')
+      .update([...inputFileKeys].sort().join('|'))
+      .digest();
+    const outfitColors = ['#397BFF', '#7C4DFF', '#00897B', '#C2185B', '#D97706', '#334155'];
+    const hairColors = ['#33251E', '#1F2937', '#563A28', '#5B3A29'];
+    const skinTone = `TONE_0${(seed[0] % 6) + 1}`;
+    return {
+      outfit: {
+        style: 'CASUAL',
+        primaryColor: outfitColors[seed[1] % outfitColors.length],
+        secondaryColor: '#34445E',
+        shoes: 'SNEAKERS',
+        accessory: 'NONE',
+      },
+      appearance: {
+        hairStyle: ['SHORT', 'MEDIUM', 'CURLY'][seed[2] % 3],
+        hairColor: hairColors[seed[3] % hairColors.length],
+        eyeColor: '#466F9E',
+        skinTone,
+        bodyBuild: ['BUILD_SLIM', 'BUILD_AVERAGE', 'BUILD_ATHLETIC'][seed[4] % 3],
+      },
+      pose: { style: 'FRIENDLY' },
+      background: { scene: 'STUDIO' },
+    };
   }
 }

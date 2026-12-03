@@ -16,8 +16,8 @@ export interface IceServersResult {
 /**
  * WebRTC ICE configuration for HOLOCALL calls.
  *
- * Secrets live ONLY in server environment variables (METERED_TURN_USERNAME /
- * METERED_TURN_PASSWORD) - never in code, Git, or Android build config.
+ * Secrets live ONLY in server environment variables (TURN_USERNAME / TURN_PASSWORD
+ * or METERED_TURN_USERNAME / METERED_TURN_PASSWORD) - never in code, Git, or Android build config.
  * They are delivered over HTTPS exclusively to authenticated callers
  * (global JwtAuthGuard on /ice-servers) because a WebRTC client must hold
  * TURN credentials at runtime to allocate a relay. Nothing here is ever
@@ -39,28 +39,48 @@ export class IceService {
   constructor(private readonly configService: ConfigService) {}
 
   getIceServers(): IceServersResult {
-    const username = this.configService.get<string>('METERED_TURN_USERNAME');
-    const password = this.configService.get<string>('METERED_TURN_PASSWORD');
+    const username =
+      this.configService.get<string>('METERED_TURN_USERNAME') ||
+      this.configService.get<string>('TURN_USERNAME');
+    const password =
+      this.configService.get<string>('METERED_TURN_PASSWORD') ||
+      this.configService.get<string>('TURN_PASSWORD');
     const domain =
       this.configService.get<string>('METERED_TURN_DOMAIN') || 'global.relay.metered.ca';
+    const configuredTurnUrls = (this.configService.get<string>('TURN_SERVER_URL') || '')
+      .split(',')
+      .map((url) => url.trim())
+      .filter((url) => /^turns?:/i.test(url));
+    const configuredStunUrls = (
+      this.configService.get<string>('STUN_SERVER') || 'stun:stun.l.google.com:19302'
+    )
+      .split(',')
+      .map((url) => url.trim())
+      .filter((url) => /^stun:/i.test(url));
 
     const iceServers: IceServerConfig[] = [
-      { urls: ['stun:stun.relay.metered.ca:80', 'stun:stun.l.google.com:19302'] },
+      {
+        urls: [...new Set(['stun:stun.relay.metered.ca:80', ...configuredStunUrls])],
+      },
     ];
 
     if (username && password) {
-      iceServers.push(
-        { urls: [`turn:${domain}:80`], username, credential: password },
-        { urls: [`turn:${domain}:80?transport=tcp`], username, credential: password },
-        { urls: [`turn:${domain}:443`], username, credential: password },
-        { urls: [`turns:${domain}:443?transport=tcp`], username, credential: password },
-      );
-      this.logger.log(`ICE config: TURN attached on ${domain} (udp 80/443, tcp 80, tls 443)`);
+      const turnUrls =
+        configuredTurnUrls.length > 0
+          ? configuredTurnUrls
+          : [
+              `turn:${domain}:80`,
+              `turn:${domain}:80?transport=tcp`,
+              `turn:${domain}:443`,
+              `turns:${domain}:443?transport=tcp`,
+            ];
+      iceServers.push({ urls: turnUrls, username, credential: password });
+      this.logger.log(`ICE config: TURN enabled with ${turnUrls.length} relay URL(s)`);
       return { iceServers, turnAvailable: true, ttlSeconds: 3600 };
     }
 
     this.logger.warn(
-      'ICE config: TURN credentials missing (set METERED_TURN_USERNAME / METERED_TURN_PASSWORD) - serving STUN only',
+      'ICE config: TURN credentials missing (set TURN_USERNAME/TURN_PASSWORD or METERED_TURN_USERNAME/METERED_TURN_PASSWORD) - serving STUN only',
     );
     return { iceServers, turnAvailable: false, ttlSeconds: 300 };
   }

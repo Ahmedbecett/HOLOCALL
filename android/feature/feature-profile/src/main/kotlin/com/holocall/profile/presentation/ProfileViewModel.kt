@@ -8,6 +8,8 @@ import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,43 +45,64 @@ class ProfileViewModel @Inject constructor(
 
     fun loadProfile() {
         viewModelScope.launch {
-            _profileState.value = ProfileState.Loading
+            // Render a saved profile before waiting on a cold production API.
+            if (_profileState.value !is ProfileState.Success) {
+                readCachedUser()?.let { cached ->
+                    _profileState.value = ProfileState.Success(cached.toProfileData(friendCount = 0, fromCache = true))
+                }
+            }
 
-            when (val result = safeApiCall { apiClient.getMe() }) {
-                is Result.Success -> {
-                    val resp = result.data
-                    val user = if (resp.isSuccessful) resp.body() else null
-                    if (user != null) {
-                        try {
-                            userCache.saveUser(com.google.gson.Gson().toJson(user))
-                        } catch (_: Throwable) {
-                        }
-                        // REAL friends count (accepted contacts) — no fake data.
-                        val friends = safeApiCall { apiClient.getContacts() }
-                        val count = (friends as? Result.Success)?.data?.body()?.items?.size ?: 0
-                        _profileState.value = ProfileState.Success(
-                            ProfileData(
-                                userId = user.id,
-                                username = user.username,
-                                displayName = user.displayName,
-                                bio = user.profile?.bio,
-                                friendCount = count,
-                                profileImageKey = user.profile?.profileImageKey,
-                                fromCache = false,
-                            )
-                        )
-                    } else {
-                        // Surface the REAL HTTP status — never mask it.
-                        loadFromCacheOrError("Server error HTTP ${resp.code()}")
-                    }
+            // Profile and friends are independent requests; fetch them together.
+            val (meResult, friendsResult) = coroutineScope {
+                val me = async { safeApiCall { apiClient.getMe() } }
+                val friends = async { safeApiCall { apiClient.getContacts() } }
+                me.await() to friends.await()
+            }
+            val response = when (meResult) {
+                is Result.Success -> meResult.data
+                else -> null
+            }
+            val friendsResponse = when (friendsResult) {
+                is Result.Success -> friendsResult.data
+                else -> null
+            }
+            val user = response?.takeIf { it.isSuccessful }?.body()
+            if (user != null) {
+                runCatching { userCache.saveUser(com.google.gson.Gson().toJson(user)) }
+                val count = friendsResponse
+                    ?.takeIf { it.isSuccessful }
+                    ?.body()?.items?.size ?: 0
+                _profileState.value = ProfileState.Success(user.toProfileData(friendCount = count, fromCache = false))
+            } else if (_profileState.value !is ProfileState.Success) {
+                val message = when {
+                    response != null -> "Server error HTTP ${response.code()}"
+                    meResult is Result.Error -> meResult.message
+                    else -> null
                 }
-                is Result.Error -> {
-                    loadFromCacheOrError(result.message)
-                }
-                is Result.Loading -> {}
+                loadFromCacheOrError(message)
             }
         }
     }
+
+    private suspend fun readCachedUser(): com.holocall.network.data.model.UserResponse? = runCatching {
+        userCache.readUser()?.let {
+            com.google.gson.Gson().fromJson(it, com.holocall.network.data.model.UserResponse::class.java)
+        }
+    }.getOrNull()
+
+    private fun com.holocall.network.data.model.UserResponse.toProfileData(
+        friendCount: Int,
+        fromCache: Boolean,
+    ) = ProfileData(
+        userId = id,
+        username = username,
+        displayName = displayName,
+        bio = profile?.bio,
+        friendCount = friendCount,
+        profileImageKey = profile?.profileImageKey,
+        avatarStatus = avatar?.processingStatus,
+        fromCache = fromCache,
+    )
 
     // =================== EDIT PROFILE (bio + profile photo) ===================
 
@@ -111,8 +134,11 @@ class ProfileViewModel @Inject constructor(
                         val part = MultipartBody.Part.createFormData("file", file.name, body)
                         apiClient.uploadMedia(part)
                     }
-                    val media = (upload as? Result.Success)?.data
-                        ?.takeIf { it.isSuccessful }?.body()
+                    val uploadResponse = when (upload) {
+                        is Result.Success -> upload.data
+                        else -> null
+                    }
+                    val media = uploadResponse?.takeIf { it.isSuccessful }?.body()
                     file.delete()
                     if (media == null) {
                         _editState.value = EditProfileState(error = "Photo upload failed")
@@ -132,7 +158,11 @@ class ProfileViewModel @Inject constructor(
                         ),
                     )
                 }
-                val ok = (patch as? Result.Success)?.data?.isSuccessful == true
+                val patchResponse = when (patch) {
+                    is Result.Success -> patch.data
+                    else -> null
+                }
+                val ok = patchResponse?.isSuccessful == true
                 if (!ok) {
                     _editState.value = EditProfileState(error = "Could not save profile")
                     return@launch
@@ -150,32 +180,11 @@ class ProfileViewModel @Inject constructor(
      * once (flagged) instead of a dead-end error screen.
      */
     private suspend fun loadFromCacheOrError(networkMessage: String? = null) {
-        val cachedJson = try {
-            userCache.readUser()
-        } catch (_: Throwable) {
-            null
-        }
-        val cached = cachedJson?.let {
-            try {
-                com.google.gson.Gson().fromJson(it, com.holocall.network.data.model.UserResponse::class.java)
-            } catch (_: Throwable) {
-                null
-            }
-        }
+        val cached = readCachedUser()
         if (cached != null) {
-            _profileState.value = ProfileState.Success(
-                ProfileData(
-                    userId = cached.id,
-                    username = cached.username,
-                    displayName = cached.displayName,
-                    bio = cached.profile?.bio,
-                    friendCount = 0,
-                    profileImageKey = cached.profile?.profileImageKey,
-                    fromCache = true,
-                )
-            )
+            _profileState.value = ProfileState.Success(cached.toProfileData(friendCount = 0, fromCache = true))
         } else {
-            val hint = "Server may be waking up (free hosting) — tap Retry"
+            val hint = "Server may be waking up — tap Retry"
             _profileState.value = ProfileState.Error(networkMessage?.takeIf { it.isNotBlank() } ?: hint)
         }
     }
@@ -187,9 +196,11 @@ data class ProfileData(
     val displayName: String?,
     val bio: String?,
     val friendCount: Int,
-    /** "db:<uuid>" when the user uploaded a Facebook-style profile photo. */
+    /** "db:<uuid>" when the user uploaded a profile photo. */
     val profileImageKey: String? = null,
-    /** True when shown from the local cache because the network failed. */
+    /** Avatar pipeline status from the real account response, if present. */
+    val avatarStatus: String? = null,
+    /** True when shown from the local cache while refreshing. */
     val fromCache: Boolean = false,
 )
 

@@ -37,6 +37,7 @@ fun HologramAvatar(
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
     autoRotate: Boolean = true,
+    effectsEnabled: Boolean = true,
     onSingleTap: (() -> Unit)? = null,
     onLoadState: ((HologramLoadState) -> Unit)? = null,
 ) {
@@ -60,6 +61,7 @@ fun HologramAvatar(
                     }
                 }
                 setAutoRotate(autoRotate)
+                setEffectsEnabled(effectsEnabled)
                 setSpeaking(speaking)
                 setSpeakingLevel(speakingLevel)
                 setPresence(presenceYaw, presenceRoll, presenceSmile)
@@ -72,6 +74,7 @@ fun HologramAvatar(
         update = { view ->
             view.onSingleTap = { currentOnTap?.invoke() }
             view.setAutoRotate(autoRotate)
+            view.setEffectsEnabled(effectsEnabled)
             view.setSpeaking(speaking)
             view.setSpeakingLevel(speakingLevel)
             view.setPresence(presenceYaw, presenceRoll, presenceSmile)

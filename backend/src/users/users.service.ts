@@ -9,6 +9,25 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 
+function privacyRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function visibility(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : fallback;
+}
+
+function visibleToFriendsOrPublic(
+  access: unknown,
+  isFriend: boolean,
+  fallback = 'public',
+): boolean {
+  const value = visibility(access, fallback);
+  return value === 'public' || (value === 'friends' && isFriend);
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -43,6 +62,111 @@ export class UsersService {
     return {
       ...safe,
       avatar: avatar ? this.stripPrivateAvatarFields(avatar) : null,
+    };
+  }
+
+  /** Viewer-aware user card for the public profile route. Never returns e-mail,
+   * birth date, account flags, password metadata, raw avatar storage keys, or the
+   * full privacy document. */
+  async findPublicById(viewerId: string, targetUserId: string) {
+    if (viewerId === targetUserId) return this.findById(targetUserId);
+
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: {
+        id: true,
+        username: true,
+        displayName: true,
+        accountStatus: true,
+        lastSeenAt: true,
+        profile: {
+          select: {
+            id: true,
+            userId: true,
+            bio: true,
+            profileImageKey: true,
+            countryCode: true,
+            language: true,
+            privacySettings: true,
+          },
+        },
+        avatar: { select: { processingStatus: true } },
+      },
+    });
+    if (!target || target.accountStatus !== 'ACTIVE') {
+      throw new NotFoundException('User not found');
+    }
+
+    const [friendship, block] = await Promise.all([
+      this.prisma.friendship.findFirst({
+        where: {
+          status: 'ACCEPTED',
+          OR: [
+            { requesterId: viewerId, receiverId: targetUserId },
+            { requesterId: targetUserId, receiverId: viewerId },
+          ],
+        },
+        select: { id: true },
+      }),
+      this.prisma.block.findFirst({
+        where: {
+          OR: [
+            { blockerId: viewerId, blockedUserId: targetUserId },
+            { blockerId: targetUserId, blockedUserId: viewerId },
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (block) throw new NotFoundException('User not found');
+
+    const isFriend = Boolean(friendship);
+    const privacy = privacyRecord(target.profile?.privacySettings);
+    const requestedVisibility = visibility(privacy.profileVisibility, 'public');
+    const profileVisibility = ['public', 'friends', 'private'].includes(requestedVisibility)
+      ? requestedVisibility
+      : 'private';
+    const allowStrangers = privacy.allowStrangers !== false;
+    if (
+      profileVisibility === 'private' ||
+      (profileVisibility === 'friends' && !isFriend) ||
+      (!allowStrangers && !isFriend)
+    ) {
+      throw new ForbiddenException('This profile is not visible to you');
+    }
+
+    const profile = target.profile
+      ? {
+          id: target.profile.id,
+          userId: target.profile.userId,
+          bio: visibleToFriendsOrPublic(privacy.bioVisibility, isFriend, profileVisibility)
+            ? target.profile.bio
+            : null,
+          profileImageKey: visibleToFriendsOrPublic(
+            privacy.profileImageVisibility,
+            isFriend,
+            profileVisibility,
+          )
+            ? target.profile.profileImageKey
+            : null,
+          countryCode: null,
+          language: null,
+          privacySettings: null,
+        }
+      : null;
+    const showOnline = privacy.showOnline !== false;
+    const isOnline = Boolean(
+      showOnline && target.lastSeenAt && Date.now() - target.lastSeenAt.getTime() < 120_000,
+    );
+
+    return {
+      id: target.id,
+      username: target.username,
+      displayName: target.displayName,
+      profile,
+      avatar: target.avatar ? { processingStatus: target.avatar.processingStatus } : null,
+      isFriend,
+      isOnline,
     };
   }
 
@@ -189,9 +313,7 @@ export class UsersService {
         })
       : [];
 
-    const statusFor = (
-      otherId: string,
-    ): { status: string; requestId: string | null } => {
+    const statusFor = (otherId: string): { status: string; requestId: string | null } => {
       const f = friendships.find(
         (x) =>
           (x.requesterId === meId && x.receiverId === otherId) ||

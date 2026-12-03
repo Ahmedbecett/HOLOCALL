@@ -1,6 +1,9 @@
 package com.holocall.avatar
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.opengl.GLSurfaceView
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -9,6 +12,8 @@ import timber.log.Timber
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+
+private const val FRAME_INTERVAL_MS = 34L // ~29fps cap for the animated hologram stage.
 
 /** Loading lifecycle reported back to the UI. */
 interface HologramLoadListener {
@@ -35,6 +40,15 @@ interface HologramLoadListener {
 class HologramAvatarView(context: Context) : GLSurfaceView(context) {
 
     private val renderer = HologramRenderer()
+    private val frameHandler = Handler(Looper.getMainLooper())
+    private var frameTickerRunning = false
+    private val frameTicker = object : Runnable {
+        override fun run() {
+            if (!frameTickerRunning || !isAttachedToWindow || windowVisibility != View.VISIBLE) return
+            requestRender()
+            frameHandler.postDelayed(this, FRAME_INTERVAL_MS)
+        }
+    }
 
     /** Currently loaded URL (used by the Compose wrapper to avoid re-fetches). */
     var currentUrl: String? = null
@@ -71,7 +85,45 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
     init {
         setEGLContextClientVersion(2)
         setRenderer(renderer)
-        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        // Render at the target rate instead of waking the GL thread at display refresh (often 60–120 Hz).
+        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        startFrameTicker()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopFrameTicker()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) startFrameTicker() else stopFrameTicker()
+    }
+
+    override fun onPause() {
+        stopFrameTicker()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isAttachedToWindow && windowVisibility == View.VISIBLE) startFrameTicker()
+    }
+
+    private fun startFrameTicker() {
+        if (frameTickerRunning || !isAttachedToWindow || windowVisibility != View.VISIBLE) return
+        frameTickerRunning = true
+        frameHandler.removeCallbacks(frameTicker)
+        frameHandler.post(frameTicker)
+    }
+
+    private fun stopFrameTicker() {
+        frameTickerRunning = false
+        frameHandler.removeCallbacks(frameTicker)
     }
 
     // ------------------------------------------------------------------
@@ -168,7 +220,12 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.autoRotate = enabled
     }
 
+    fun setEffectsEnabled(enabled: Boolean) {
+        renderer.effectsEnabled = enabled
+    }
+
     fun dispose() {
+        stopFrameTicker()
         fetchThread?.interrupt()
         fetchThread = null
     }

@@ -11,11 +11,20 @@ sealed class MainRoutes(val route: String) {
     data object Moments : MainRoutes("moments")
     data object Calls : MainRoutes("calls")
     data object Messages : MainRoutes("messages")
-    data object Chat : MainRoutes("chat/{conversationId}/{peerId}/{peerName}") {
-        fun create(conversationId: String, peerId: String, peerName: String): String =
-            "chat/$conversationId/$peerId/${android.net.Uri.encode(peerName)}"
+    data object Chat : MainRoutes("chat/{conversationId}?peerId={peerId}&peerName={peerName}") {
+        /** Optional peer fields live in query params so empty names/IDs never create blank path segments. */
+        fun create(conversationId: String, peerId: String, peerName: String): String {
+            val query = buildList {
+                if (peerId.isNotBlank()) add("peerId=${android.net.Uri.encode(peerId)}")
+                if (peerName.isNotBlank()) add("peerName=${android.net.Uri.encode(peerName)}")
+            }.joinToString("&")
+            return "chat/${android.net.Uri.encode(conversationId)}" + if (query.isEmpty()) "" else "?$query"
+        }
     }
     data object Profile : MainRoutes("profile")
+    data object PublicProfile : MainRoutes("public_profile/{userId}") {
+        fun create(userId: String): String = "public_profile/${android.net.Uri.encode(userId)}"
+    }
     data object Settings : MainRoutes("settings")
     data object Devices : MainRoutes("devices")
     data object Blocked : MainRoutes("blocked")
