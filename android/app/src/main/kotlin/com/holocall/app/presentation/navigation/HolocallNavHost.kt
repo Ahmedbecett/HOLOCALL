@@ -19,6 +19,7 @@ import com.holocall.auth.presentation.register.RegisterScreen
 import com.holocall.auth.presentation.register.RegisterViewModel
 import com.holocall.calls.presentation.CallsScreen
 import com.holocall.calls.presentation.CallsViewModel
+import com.holocall.ai.presentation.AiCompanionScreen
 import com.holocall.contacts.presentation.ContactsScreen
 import com.holocall.contacts.presentation.ContactsViewModel
 import com.holocall.home.presentation.HomeScreen
@@ -171,6 +172,9 @@ fun navigateToTab(
                 onOpenMoments = {
                     navController.navigate(MainRoutes.Moments.route)
                 },
+                onOpenAiCompanion = {
+                    navController.navigate(MainRoutes.AiCompanion.route)
+                },
                 onOpenPublicProfile = { userId ->
                     navController.navigate(MainRoutes.PublicProfile.create(userId))
                 },
@@ -250,6 +254,11 @@ fun navigateToTab(
                     navController.navigate(MainRoutes.Contacts.route)
                 },
             )
+        }
+
+        composable(MainRoutes.AiCompanion.route) {
+            // SYSTEM A — AI 3D companion. Its own space: no contacts, no calls.
+            AiCompanionScreen(onBack = { navController.popBackStack() })
         }
 
         composable(MainRoutes.Messages.route) {

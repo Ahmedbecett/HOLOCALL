@@ -100,6 +100,7 @@ dependencies {
     implementation(project(":feature:feature-messages"))
     implementation(project(":feature:feature-profile"))
     implementation(project(":feature:feature-settings"))
+    implementation(project(":feature:feature-ai"))
     implementation(project(":avatar-sdk"))
 
     // MediaPipe Tasks Vision (Apache-2.0) — SelfieSegmenter for Holographic Presence (Phase C).

@@ -2,6 +2,7 @@
 
 package com.holocall.home.presentation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
@@ -80,6 +83,7 @@ fun HomeScreen(
     onNavigateTab: (String) -> Unit = {},
     onNavigateToContacts: () -> Unit,
     onOpenMoments: () -> Unit = {},
+    onOpenAiCompanion: () -> Unit = {},
     onOpenPublicProfile: (userId: String) -> Unit = {},
     onNavigateToProfile: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -222,6 +226,54 @@ fun HomeScreen(
                                     ),
                                 )
                             }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    item(key = "ai-companion") {
+                        // SYSTEM A entry — a digital entity, visually distinct from
+                        // the real contacts below (SYSTEM B lives inside calls).
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(HolocallColors.SecondaryBackground)
+                                .clickable(onClick = onOpenAiCompanion)
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(HolocallColors.PrimaryPurple.copy(alpha = 0.20f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Default.Face,
+                                    contentDescription = null,
+                                    tint = HolocallColors.PrimaryPurple,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "HOLOCALL AI",
+                                    color = HolocallColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "مساعد رقمي بشخصية 3D — ليس جهة اتصال حقيقية",
+                                    color = HolocallColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            Icon(
+                                Icons.Default.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = HolocallColors.TextSecondary,
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                     }

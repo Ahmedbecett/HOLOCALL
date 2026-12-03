@@ -89,6 +89,13 @@ interface HolocallApiClient {
     @POST("ai/summarize")
     suspend fun aiSummarize(@Body body: AiSummarizeRequest): Response<AiResultResponse>
 
+    // ---- SYSTEM A: AI 3D companion (digital human, Gemini via backend) ----
+    @GET("ai/companion/personas")
+    suspend fun getCompanionPersonas(): Response<AiCompanionPersonasResponse>
+
+    @POST("ai/companion/chat")
+    suspend fun companionChat(@Body body: AiCompanionChatRequest): Response<AiCompanionChatResponse>
+
     @GET("contacts")
     suspend fun getContacts(
         @Query("page") page: Int = 1,
