@@ -1,5 +1,6 @@
 package com.holocall.app.presentation.navigation
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
@@ -35,6 +36,7 @@ import com.holocall.profile.presentation.PublicProfileScreen
 import com.holocall.profile.presentation.PublicProfileViewModel
 import com.holocall.settings.presentation.SettingsScreen
 import com.holocall.settings.presentation.SettingsViewModel
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /**
@@ -64,6 +66,16 @@ fun HolocallNavHost(
         }
     }
 
+    // Outgoing-call failures (not friends yet, peer busy, offline) are shown
+    // here, above every screen: previously the buttons just did nothing.
+    val callSnackbarHost = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.holocall.design.components.CallStartBus.messages.collect { message ->
+            callSnackbarHost.showSnackbar(message)
+        }
+    }
+
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = AuthRoutes.Splash.route,
@@ -497,5 +509,12 @@ fun navigateToTab(
                 onCustomizeAvatar = { navController.navigate(MainRoutes.AvatarCustomization.route) },
             )
         }
+    }
+    androidx.compose.material3.SnackbarHost(
+        hostState = callSnackbarHost,
+        modifier = androidx.compose.ui.Modifier
+            .align(androidx.compose.ui.Alignment.BottomCenter)
+            .padding(bottom = 88.dp),
+    )
     }
 }

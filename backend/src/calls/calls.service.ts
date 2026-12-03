@@ -79,8 +79,24 @@ export class CallsService {
       },
     });
 
+    // Calling is allowed for accepted friends OR for people who already share
+    // a DIRECT conversation. Before, a user who could chat with someone but
+    // had not completed the friend request got a 400 the app never displayed,
+    // so the voice/video buttons looked broken.
     if (!friendship) {
-      throw new BadRequestException('Users must be friends to call each other');
+      const sharedDm = await this.prisma.conversation.findFirst({
+        where: {
+          conversationType: 'DIRECT',
+          AND: [
+            { members: { some: { userId: callerId } } },
+            { members: { some: { userId: dto.receiverId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (!sharedDm) {
+        throw new BadRequestException('Users must be friends to call each other');
+      }
     }
 
     const callerName = caller.displayName || caller.username;

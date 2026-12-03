@@ -6,6 +6,7 @@ import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
 import com.holocall.home.data.ContactItem
 import com.holocall.network.data.model.CallResponse
+import com.holocall.design.components.CallStartBus
 import com.holocall.network.data.model.CreateCallRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,6 +39,9 @@ class HomeViewModel @Inject constructor(
     /** Call-start failures surface as a Toast — never a silent dead button. */
     private val _callError = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val callError: SharedFlow<String> = _callError.asSharedFlow()
+
+    /** Guards against a double tap creating two call rows. */
+    private val callStartInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     init {
         viewModelScope.launch {
@@ -199,25 +203,62 @@ class HomeViewModel @Inject constructor(
      * to the UI which launches CallActivity as the calling side.
      */
     fun startCall(contactId: String, callType: String = "HOLOGRAM", onCallReady: (CallResponse) -> Unit) {
+        if (contactId.isBlank()) {
+            CallStartBus.fail("لا يمكن بدء المكالمة: معرّف الطرف الآخر فارغ")
+            return
+        }
+        // One tap = one call. A second tap while the request is in flight is
+        // ignored instead of creating a duplicate ringing call.
+        if (!callStartInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            when (val result = safeApiCall {
-                apiClient.createCall(CreateCallRequest(receiverId = contactId, callType = callType))
-            }) {
-                is Result.Success -> {
-                    val call = result.data.body()
-                    if (call != null) {
-                        onCallReady(call)
-                    } else {
-                        Timber.w("createCall returned empty body")
+            try {
+                when (val result = safeApiCall {
+                    apiClient.createCall(CreateCallRequest(receiverId = contactId, callType = callType))
+                }) {
+                    is Result.Success -> {
+                        val call = result.data.body()
+                        if (call != null && call.callId.isNotBlank()) {
+                            onCallReady(call)
+                        } else {
+                            Timber.w("createCall returned empty body")
+                            reportCallFailure("استجاب الخادم بدون بيانات مكالمة — أعد المحاولة")
+                        }
                     }
+                    is Result.Error -> {
+                        Timber.w("createCall failed: ${result.message}")
+                        reportCallFailure(startCallErrorMessage(result.message, result.exception))
+                    }
+                    is Result.Loading -> {}
                 }
-                is Result.Error -> {
-                    Timber.w("createCall failed: ${result.message}")
-                    _callError.tryEmit("Couldn't start call: ${result.message ?: "network error"}")
-                }
-                is Result.Loading -> {}
+            } finally {
+                callStartInFlight.set(false)
             }
         }
+    }
+
+    /** Turns the API/transport failure into a sentence the user can act on. */
+    private fun startCallErrorMessage(message: String?, error: Throwable?): String {
+        val raw = (message ?: error?.message ?: "").lowercase()
+        return when {
+            raw.contains("must be friends") ->
+                "لا يمكن إجراء المكالمة: يجب أن تكونا صديقين في HOLOCALL — أرسل طلب صداقة وانتظر القبول"
+            raw.contains("already in another call") || raw.contains("already in a call") ->
+                "أحد الطرفين في مكالمة أخرى الآن — أنهِ المكالمة الحالية ثم أعد المحاولة"
+            raw.contains("cannot call yourself") ->
+                "لا يمكنك الاتصال بنفسك"
+            raw.contains("not found or inactive") || raw.contains("blocked") || raw.contains("cannot call this user") ->
+                "لا يمكن الاتصال بهذا المستخدم (محظور أو غير متاح)"
+            raw.contains("401") || raw.contains("unauthorized") || raw.contains("session") ->
+                "انتهت الجلسة — سجّل الدخول من جديد"
+            raw.contains("timeout") || raw.contains("failed to connect") || raw.contains("unable to resolve") ->
+                "لا يوجد اتصال بالخادم — تحقّق من الإنترنت"
+            else -> "تعذّر بدء المكالمة: ${message ?: "خطأ غير معروف"}"
+        }
+    }
+
+    private fun reportCallFailure(text: String) {
+        _callError.tryEmit(text)
+        CallStartBus.fail(text)
     }
 }
 

@@ -176,7 +176,7 @@ class AiCompanionViewModel @Inject constructor(
                 messages = history(),
                 language = persona?.language ?: Locale.getDefault().language,
             )
-            when (val result = safeApiCall { apiClient.companionChat(request) }) {
+            when (val result = chatWithRetry(request)) {
                 is Result.Success -> {
                     val body = result.data.body()
                     val ok = result.data.isSuccessful && body != null && body.reply.isNotBlank()
@@ -210,6 +210,30 @@ class AiCompanionViewModel @Inject constructor(
         val lastUser = _state.value.lines.lastOrNull { it.role == "user" } ?: return
         _state.update { it.copy(lines = it.lines.filterNot { line -> line.id == lastUser.id }) }
         send(lastUser.text)
+    }
+
+    /**
+     * One chat turn with bounded retries. The 503s this screen used to show
+     * were often a cold or throttled serverless function: retrying twice with
+     * a short backoff recovers without the user tapping again.
+     */
+    private suspend fun chatWithRetry(
+        request: AiCompanionChatRequest,
+    ): com.holocall.common.util.Result<retrofit2.Response<com.holocall.network.data.model.AiCompanionChatResponse>> {
+        var attempt = 0
+        while (true) {
+            val result = safeApiCall { apiClient.companionChat(request) }
+            val retriable = when (result) {
+                is com.holocall.common.util.Result.Success ->
+                    result.data.code() in setOf(502, 503, 504)
+                is com.holocall.common.util.Result.Error -> true
+                else -> false
+            }
+            if (!retriable || attempt >= 2) return result
+            attempt++
+            Timber.w("AI companion: attempt %d failed, retrying", attempt)
+            kotlinx.coroutines.delay(700L * attempt)
+        }
     }
 
     /**

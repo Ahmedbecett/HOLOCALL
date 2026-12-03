@@ -271,7 +271,7 @@ class ChatViewModel @Inject constructor(
         val pollingConversationId = conversationId
         messagePollJob = viewModelScope.launch {
             while (isActive && chatVisible && conversationId == pollingConversationId) {
-                delay(5000)
+                delay(2_000)
                 if (chatVisible && conversationId == pollingConversationId) {
                     loadMessages(showSpinner = false)
                 }
@@ -551,11 +551,39 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Guards one-tap-one-message. A double tap used to fire two POSTs because
+     * the `sending` flag is only set inside the coroutine, so the second tap
+     * saw the old state and sent the same text again.
+     */
+    private val sendInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastSentText: String? = null
+    private var lastSentAtMs: Long = 0L
+
     fun sendText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || conversationId.isEmpty()) return
+        if (!sendInFlight.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis()
+        if (trimmed == lastSentText && now - lastSentAtMs < 2_000L) {
+            // Same text twice within 2s = double tap, not a real repeat.
+            sendInFlight.set(false)
+            return
+        }
+        lastSentText = trimmed
+        lastSentAtMs = now
         val replyTo = _state.value.replyTo
         viewModelScope.launch {
+            try {
+                sendTextInternal(trimmed, replyTo)
+            } finally {
+                sendInFlight.set(false)
+            }
+        }
+    }
+
+    private suspend fun sendTextInternal(trimmed: String, replyTo: ChatMessage?) {
+        run {
             _state.value = _state.value.copy(sending = true)
             val result = safeApiCall {
                 apiClient.sendMessage(

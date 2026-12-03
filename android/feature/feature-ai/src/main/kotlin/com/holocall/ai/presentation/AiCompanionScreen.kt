@@ -241,9 +241,19 @@ fun AiCompanionScreen(
                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                // Never advertise "ready" while the GL stage is down: the chip
+                // used to say جاهز over a black rectangle.
                 StageChip(
-                    text = if (state.speaking && state.lipSyncActive) "صوت + مزامنة شفاه" else "جاهز",
-                    color = if (state.speaking) HolocallColors.PrimaryBlue else HolocallColors.Success,
+                    text = when {
+                        glError != null -> "محرك العرض متوقف"
+                        state.speaking && state.lipSyncActive -> "صوت + مزامنة شفاه"
+                        else -> "جاهز"
+                    },
+                    color = when {
+                        glError != null -> HolocallColors.Error
+                        state.speaking -> HolocallColors.PrimaryBlue
+                        else -> HolocallColors.Success
+                    },
                 )
                 if (state.listening) {
                     StageChip(text = state.partialText.ifBlank { "يستمع…" }, color = HolocallColors.Warning)
@@ -324,6 +334,9 @@ fun AiCompanionScreen(
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { viewModel.retryLast() }) {
+                    Text("إعادة المحاولة", color = HolocallColors.PrimaryBlue, fontSize = 12.sp)
+                }
                 TextButton(onClick = { viewModel.dismissError() }) {
                     Text("إغلاق", color = HolocallColors.TextSecondary, fontSize = 12.sp)
                 }

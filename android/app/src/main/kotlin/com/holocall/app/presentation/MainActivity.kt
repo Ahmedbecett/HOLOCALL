@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
         }
         CrashCatcher.markUiReached(this)
         enableEdgeToEdge()
+        // Appearance (System / Light / Dark) is read before the first frame so
+        // no screen can paint the wrong palette at startup.
+        com.holocall.design.theme.ThemePreference.init(this)
 
         setContent {
             HolocallTheme {

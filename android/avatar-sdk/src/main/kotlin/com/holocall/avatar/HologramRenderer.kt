@@ -1028,21 +1028,26 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // A2: real depth. Vertex texture fetch displaces the mesh; when the GPU
         // has no vertex texture units uDepthOn is 0 and the mesh stays flat
         // (the fragment stage then applies the depth as parallax shading).
-        uniform sampler2D uDepthTex;
-        uniform float uDepthOn;
+        // PRECISION RULE (the bug behind "Variable uDepthOn has unmatched
+        // precision qualifier in different shaders"): a uniform/varying that
+        // appears in BOTH stages must carry the SAME precision in both. Vertex
+        // stage defaults to highp, fragment to mediump, so every shared symbol
+        // is spelled out here and in PERSON_FRAGMENT.
+        uniform highp sampler2D uDepthTex;
+        uniform highp float uDepthOn;
         uniform float uDepthStrength;
-        uniform float uEmergence;
+        uniform highp float uEmergence;
         uniform float uTaper;   // projection-cone taper: feet wider than the head
         uniform float uYaw;     // peer head yaw (-1..1) -> horizontal parallax
         uniform float uLean;    // head pushed away from the lens, feet on the base
         uniform float uSliceZ;  // per-slice depth offset (volumetric layering)
-        uniform float uReflect; // 1 = mirrored floor reflection
+        uniform highp float uReflect; // 1 = mirrored floor reflection
         uniform float uQuadH;   // world height of the cut-out quad
         attribute vec3 aPos;
         attribute vec2 aUV;
-        varying vec2 vUV;
-        varying float vH;
-        varying float vDepth;
+        varying highp vec2 vUV;
+        varying highp float vH;
+        varying highp float vDepth;
         void main() {
             float h = clamp(aPos.y / uQuadH, 0.0, 1.0);
             vH = h;
@@ -1082,18 +1087,18 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private val PERSON_VERTEX_FLAT = """
         uniform mat4 uMVP;
         uniform highp float uTimeV;
-        uniform float uEmergence;
+        uniform highp float uEmergence;
         uniform float uTaper;
         uniform float uYaw;
         uniform float uLean;
         uniform float uSliceZ;
-        uniform float uReflect;
+        uniform highp float uReflect;
         uniform float uQuadH;
         attribute vec3 aPos;
         attribute vec2 aUV;
-        varying vec2 vUV;
-        varying float vH;
-        varying float vDepth;
+        varying highp vec2 vUV;
+        varying highp float vH;
+        varying highp float vDepth;
         void main() {
             float h = clamp(aPos.y / uQuadH, 0.0, 1.0);
             vH = h;
@@ -1113,19 +1118,20 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val PERSON_FRAGMENT = """
         precision mediump float;
-        varying vec2 vUV;
-        varying float vH;
-        varying float vDepth;
+        // Shared with the vertex stage -> must match its precision exactly.
+        varying highp vec2 vUV;
+        varying highp float vH;
+        varying highp float vDepth;
         uniform sampler2D uTex;
         uniform vec2 uTexel;
         uniform float uTime;
         uniform float uSpeaking;
-        uniform float uEmergence;
+        uniform highp float uEmergence;
         uniform vec3 uTint;
         uniform float uAlphaScale;
-        uniform float uReflect;
-        uniform sampler2D uDepthTex;
-        uniform float uDepthOn;
+        uniform highp float uReflect;
+        uniform highp sampler2D uDepthTex;
+        uniform highp float uDepthOn;
         void main() {
             // Chromatic aberration: a real hologram splits colour at the edges.
             vec2 ca = (vUV - vec2(0.5)) * (0.0035 + 0.0075 * vH);
@@ -1183,7 +1189,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val BG_VERTEX = """
         attribute vec2 aPos;
-        varying vec2 vUv;
+        varying highp vec2 vUv;
         void main() {
             vUv = aPos * 0.5 + vec2(0.5);
             gl_Position = vec4(aPos, 0.0, 1.0);
@@ -1192,7 +1198,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val BG_FRAGMENT = """
         precision mediump float;
-        varying vec2 vUv;
+        varying highp vec2 vUv;
         uniform vec3 uTop;
         uniform vec3 uBottom;
         uniform vec3 uGlow;
@@ -1213,7 +1219,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         attribute vec3 aPos;
         attribute float aAlpha;
         uniform mat4 uMVP;
-        varying float vAlpha;
+        varying highp float vAlpha;
         void main() {
             vAlpha = aAlpha;
             gl_Position = uMVP * vec4(aPos, 1.0);
@@ -1222,7 +1228,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val GLOW_FRAGMENT = """
         precision mediump float;
-        varying float vAlpha;
+        varying highp float vAlpha;
         uniform vec3 uColor;
         uniform float uAlpha;
         void main() {
@@ -1237,7 +1243,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         uniform float uTime;
         uniform float uHeight;
         uniform float uTopRadius;
-        varying float vFade;
+        varying highp float vFade;
         void main() {
             float t = fract(aSeed.w + uTime * aSeed.z);
             float shrink = mix(1.0, uTopRadius, t);
@@ -1254,7 +1260,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val PARTICLE_FRAGMENT = """
         precision mediump float;
-        varying float vFade;
+        varying highp float vFade;
         uniform vec3 uColor;
         void main() {
             float d = length(gl_PointCoord - vec2(0.5));
@@ -1272,10 +1278,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
         uniform mat3 uNormalMat;
         uniform float uMinY;
         uniform float uInvHeight;
-        varying vec3 vNormal;
-        varying vec3 vViewPos;
-        varying float vH;
-        varying vec4 vColor;
+        varying highp vec3 vNormal;
+        varying highp vec3 vViewPos;
+        varying highp float vH;
+        varying highp vec4 vColor;
         void main() {
             vec4 viewPos = uMV * vec4(aPos, 1.0);
             vViewPos = viewPos.xyz;
@@ -1288,10 +1294,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private val HOLOGRAM_FRAGMENT = """
         precision mediump float;
-        varying vec3 vNormal;
-        varying vec3 vViewPos;
-        varying float vH;
-        varying vec4 vColor;
+        varying highp vec3 vNormal;
+        varying highp vec3 vViewPos;
+        varying highp float vH;
+        varying highp vec4 vColor;
         uniform vec3 uColorLow;
         uniform vec3 uColorHigh;
         uniform vec3 uRimColor;
