@@ -51,6 +51,12 @@ class SignalingClient(
         /** Peer's facial presence: head yaw/roll in degrees (-35..35) + smile 0..1. */
         fun onPresence(yaw: Float, roll: Float, smile: Float) {}
 
+        /** SYSTEM B consent: the peer asks to project MY likeness in 3D. */
+        fun onPresenceRequest(from: String) {}
+
+        /** SYSTEM B consent answer from the peer (allowed = I may show them in 3D). */
+        fun onPresenceConsent(from: String, allowed: Boolean) {}
+
         /**
          * Peer's device mirror (battery/manufacturer/model) — delivered
          * only when the PEER enabled the share consent in their Settings.
@@ -153,6 +159,17 @@ class SignalingClient(
                 data.optDouble("s", 0.0).toFloat(),
             )
         }
+        on("presence-request") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            listener.onPresenceRequest(data.optString("from", ""))
+        }
+        on("presence-consent") { args ->
+            val data = args?.firstOrNull() as? JSONObject ?: return@on
+            listener.onPresenceConsent(
+                data.optString("from", ""),
+                data.optBoolean("allowed", false),
+            )
+        }
         on("device-info") { args ->
             val data = args?.firstOrNull() as? JSONObject ?: return@on
             val device = data.optJSONObject("device") ?: return@on
@@ -226,6 +243,16 @@ class SignalingClient(
             "r" to roll.toDouble(),
             "s" to smile.toDouble(),
         )
+    }
+
+    /** SYSTEM B: ask the peer to allow their real likeness as a 3D hologram. */
+    fun sendPresenceRequest(roomId: String) {
+        emit("presence-request", roomId)
+    }
+
+    /** SYSTEM B: answer a peer's 3D presence request (allow / refuse). */
+    fun sendPresenceConsent(roomId: String, allowed: Boolean) {
+        emit("presence-consent", roomId, "allowed" to allowed)
     }
 
     /** Device mirror payload (consent-gated on the SENDER side in Settings). */
