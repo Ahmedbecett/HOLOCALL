@@ -72,7 +72,7 @@ export class HealthController {
         // Boolean only — never the key itself. Lets ops see instantly whether
         // the AI features have a credential at runtime.
         ai: process.env.GEMINI_API_KEY ? 'configured' : 'not_configured',
-        aiModel: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+        aiModel: this.gemini.modelName,
       },
       version: '1.3.1',
     };
