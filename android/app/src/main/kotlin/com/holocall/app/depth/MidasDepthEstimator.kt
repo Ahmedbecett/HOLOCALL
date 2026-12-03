@@ -3,7 +3,6 @@ package com.holocall.app.depth
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
-import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.nnapi.NnApiDelegate
 import timber.log.Timber
@@ -139,7 +138,10 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
         val elements = inShape.fold(1) { acc, value -> acc * maxOf(value, 1) }
         // One direct buffer reused for every frame — no per-frame allocation.
         inputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
-        outputBuffer = if (outTensor.dataType() == DataType.FLOAT16) {
+        // Some LiteRT builds do not expose a FLOAT16 enum constant, so the
+        // tensor type is compared by name — same result, no compile coupling.
+        val outputIsFp16 = outTensor.dataType().name.equals("FLOAT16", ignoreCase = true)
+        outputBuffer = if (outputIsFp16) {
             ByteBuffer.allocateDirect(outShape.fold(1) { acc, v -> acc * maxOf(v, 1) } * 2)
                 .order(ByteOrder.nativeOrder())
         } else {
