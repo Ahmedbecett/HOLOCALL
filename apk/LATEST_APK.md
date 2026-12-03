@@ -1,5 +1,27 @@
 # أحدث نسخة APK — HOLOCALL
 
+## 🧪 نسخة اختبار محرك العمق (MiDaS) — Test build 116
+
+> نسخة **اختبار** (Pre-release) لإثبات استخراج خريطة العمق على جهاز حقيقي.
+> ليست الإصدار الرسمي؛ الإصدار الرسمي يبقى build 114 أدناه حتى يصل تقرير الاختبار الناجح.
+
+**جهازك (arm64-v8a) — الرابط المباشر:**
+https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-2150966-build-116/HOLOCALL-arm64.apk
+
+| المعمارية | الحجم | SHA-256 |
+|---|---|---|
+| arm64 | 64,978,112 B | `ee5be67d84f58805eabb0baa4833d3c6a66865b82054a7e324c0bed237f131fb` |
+| arm32 | 51,679,400 B | `ecfac09d7ebfbd6b871d6e0298421300283bbc5841d3c116ac0c6457d11530d2` |
+| x86_64 | 56,052,085 B | `9b1f0e14baf6a0f2b96f7f1680003f7d33805b74f3f3a822c602af790d88738a` |
+| universal | 162,402,135 B | `efa6c2bd30e178dd72fedec047cade1af3320ec054af5741828ca09e6b17416c` |
+
+**الخطوات:** ثبّت ← Settings ← Avatar ← *Depth engine test* ← «تحميل + تحقق» (Wi-Fi) ← «اختبار سريع» ← «صورة من المعرض» ← «مشاركة التقرير».
+صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-2150966-build-116
+
+---
+
+## ✅ آخر إصدار رسمي
+
 **الإصدار:** `holocall-1.6.1-2943148-build-114`
 **أساس البناء:** `main@2943148` (دمج PR #95)
 **صفحة الإصدار:** https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-2943148-build-114
