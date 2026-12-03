@@ -1,8 +1,28 @@
-# أحدث نسخة APK — HOLOCALL
-
-## 🧪 أحدث نسخة اختبار — Test build 125 (المكالمات ترن فعلاً + 3D + AI + المظهر)
+## 🧪 أحدث نسخة اختبار — Test build 130 (جسم 3D حقيقي + سبب عطل AI + مكالمات أوضح)
 
 > نسخة **اختبار** (Pre-release). الإصدار الرسمي يبقى build 114 أدناه حتى نجاح اختبار جهازين.
+
+**جهازك (arm64-v8a) — الرابط المباشر:**
+https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-c1302ed-build-130/HOLOCALL-arm64.apk
+
+| المعمارية | الحجم | SHA-256 |
+|---|---|---|
+| arm64 | 65,023,168 B | `d699109ca3d1af86a0fa18e9c3c686513cc0a73ae9da6beffd730952fb2ae1ff` |
+| arm32 | 51,724,456 B | `9ed2f4739b122fda382b78a81a9273ff73becb4cba3e581f6dae78d7b58bc10a` |
+| x86_64 | 56,097,141 B | `10e2f5922aa68c5b2c48bbe399710a3f1a9a6b8c8d4dda98d3c5a49d74f7b40e` |
+| universal | 162,447,191 B | `89773a7f1aec5e851c19651484bcb11d012dc8f06dc874acb7dc98cb0b60cd57` |
+
+**الجديد في 130:** جسم بشري ثلاثي الأبعاد مُهيكل يُبنى داخل التطبيق لكل شخصية (NOVA / ATLAS / LUMI ثلاث شخصيات مختلفة فعلًا: بشرة، شعر، ملابس، بنيان) مع تحريك الرأس وفتح الفك مع الصوت — لم يبقَ «شعاع أزرق». + رسالة المكالمة الفاشلة صارت تعرض رمز HTTP وسبب الخادم. + صور المحادثة 232×280 بنسبتها الحقيقية.
+**سبب عطل AI كما أثبته المزوّد:** `gemini-2.0-flash` مُتقاعد (404) ثم `429` حصة مستهلكة؛ الافتراضي صار `gemini-flash-latest` مع بديل ونقطة `GET /health/ai` تعيد السبب الحقيقي.
+**ما لم يُثبت:** مكالمة فعلية بين جهازين، الشكل البصري النهائي للشخصية على شاشة حقيقية، وتقرير Depth engine test.
+
+صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-c1302ed-build-130
+
+---
+
+## 🧪 نسخة اختبار سابقة — build 125 (المكالمات ترن فعلاً + 3D + AI + المظهر)
+
+> أُبقيت للمقارنة: بناء 130 يشملها ويزيد.
 
 **جهازك (arm64-v8a) — الرابط المباشر:**
 https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-b823c65-build-125/HOLOCALL-arm64.apk
