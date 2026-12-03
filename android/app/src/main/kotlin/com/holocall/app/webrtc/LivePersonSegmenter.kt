@@ -37,8 +37,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *     -> person confidence mask -> RGBA cut-out (background alpha = 0)
  *     -> onPerson(cutout, sourceAspect)  // fed into the hologram stage
  *
- * The [sourceAspect] is the rotated frame's true W/H — the renderer sizes
- * the hologram quad with it so a portrait video is never squashed.
+ * The callback receives the person's cut-out ALREADY CROPPED to its bounding
+ * box plus that box's aspect ratio in the original (un-stretched) frame, so
+ * the renderer can stand the figure exactly on the projection base with the
+ * real body proportions.
  *
  * Robustness: GPU delegate falls back to CPU, init failure disables the
  * feature silently (the 3D avatar keeps rendering), empty masks keep the
@@ -161,9 +163,10 @@ class LivePersonSegmenter(
                         val srcAspect = rotated.width.toFloat() / rotated.height.toFloat()
                         val scaled = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
                         try {
-                            val cutout = segmentToCutout(scaled, tsMs) ?: return@execute
+                            val cut = segmentToCutout(scaled, tsMs, srcAspect) ?: return@execute
+                            val cutout = cut.first
                             try {
-                                if (!closed) onPerson(cutout, srcAspect) else cutout.recycle()
+                                if (!closed) onPerson(cutout, cut.second) else cutout.recycle()
                             } catch (t: Throwable) {
                                 cutout.recycle()
                                 throw t
@@ -234,8 +237,24 @@ class LivePersonSegmenter(
         return out
     }
 
-    /** Run the segmenter and compose the person cut-out (alpha = confidence). */
-    private fun segmentToCutout(scaled: Bitmap, tsMs: Long): Bitmap? {
+    /**
+     * Run the segmenter and compose the person cut-out (alpha = confidence).
+     *
+     * Returns the cut-out CROPPED to the person's bounding box, plus the
+     * aspect ratio that box has in the ORIGINAL (un-stretched) frame, because
+     * the work buffer is a 256x144 stretch of the video frame:
+     *
+     *   trueAspect = (cropW / cropH) * srcAspect / (WORK_W / WORK_H)
+     *
+     * Cropping is what makes the hologram read as a standing person: the feet
+     * of the figure land exactly on the quad's bottom edge (the projection
+     * base) instead of floating in the middle of a full 16:9 frame.
+     */
+    private fun segmentToCutout(
+        scaled: Bitmap,
+        tsMs: Long,
+        srcAspect: Float,
+    ): Pair<Bitmap, Float>? {
         val seg = segmenter ?: return null
         val mpImage = BitmapImageBuilder(scaled).build()
         val result = try {
@@ -260,18 +279,60 @@ class LivePersonSegmenter(
         frame.getPixels(pixels, 0, mw, 0, 0, mw, mh)
 
         var personPixels = 0
-        for (i in pixels.indices) {
-            val conf: Float = floats.get(i).coerceIn(0f, 1f)
-            val alpha = (conf * 255f).toInt()
-            if (alpha > 60) personPixels++
-            pixels[i] = (alpha shl 24) or (pixels[i] and 0x00FFFFFF)
+        var minX = mw
+        var minY = mh
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until mh) {
+            val row = y * mw
+            for (x in 0 until mw) {
+                val i = row + x
+                val conf: Float = floats.get(i).coerceIn(0f, 1f)
+                val alpha = (conf * 255f).toInt()
+                if (alpha > 60) {
+                    personPixels++
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+                pixels[i] = (alpha shl 24) or (pixels[i] and 0x00FFFFFF)
+            }
         }
         // Nobody in frame — keep the previous cut-out on the stage.
         if (personPixels < (mw * mh) * 0.005f) return null
 
-        val out = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
-        out.setPixels(pixels, 0, mw, 0, 0, mw, mh)
-        return out
+        if (maxX < minX || maxY < minY) return null
+
+        // Pad by 2px so the silhouette's rim glow is not clipped by the crop.
+        val pad = 2
+        val left = (minX - pad).coerceAtLeast(0)
+        val top = (minY - pad).coerceAtLeast(0)
+        val right = (maxX + pad).coerceAtMost(mw - 1)
+        val bottom = (maxY + pad).coerceAtMost(mh - 1)
+        val cw = right - left + 1
+        val ch = bottom - top + 1
+
+        // Built straight from the pixel array: no intermediate full-frame bitmap
+        // (a shared-pixel crop would be invalidated by recycling the source).
+        val cutout = try {
+            if (cw < 8 || ch < 8 || (cw >= mw - 2 && ch >= mh - 2)) {
+                // Full-frame person, or a degenerate box: keep the whole frame.
+                Bitmap.createBitmap(pixels, 0, mw, mw, mh, Bitmap.Config.ARGB_8888)
+            } else {
+                Bitmap.createBitmap(pixels, top * mw + left, mw, cw, ch, Bitmap.Config.ARGB_8888)
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "LivePerson: cut-out bitmap failed")
+            return null
+        }
+        if (cutout.width >= mw - 2 && cutout.height >= mh - 2) return Pair(cutout, srcAspect)
+
+        // Undo the 256x144 stretch that the work buffer applied to the source.
+        val stretchAspect = WORK_W.toFloat() / WORK_H.toFloat()
+        val trueAspect =
+            (cutout.width.toFloat() / cutout.height.toFloat()) * srcAspect / stretchAspect
+        return Pair(cutout, trueAspect.coerceIn(0.30f, 2.40f))
     }
 
     fun close() {
