@@ -390,7 +390,9 @@ describe('Friend request system (e2e, two real accounts)', () => {
     const newRefresh: string = refreshed.body.refreshToken;
     if (!newAccess) throw new Error(`refresh returned no accessToken: ${JSON.stringify(refreshed.body)}`);
     if (!newRefresh) throw new Error('refresh returned no refreshToken (rotation)');
-    if (newAccess === G.token) throw new Error('refresh returned the same access token');
+    // NOTE: JWTs signed with an identical payload inside the same second are
+    // byte-identical (iat has 1s resolution), so "different string" is NOT a
+    // valid expectation — what must hold is that the token is accepted.
 
     // 2. The refreshed access token is accepted by a protected route.
     const me = await call('users/me with refreshed token', 'get', '/api/v1/users/me', {
