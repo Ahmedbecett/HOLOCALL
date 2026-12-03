@@ -212,7 +212,7 @@ fun SettingsScreen(
             // Avatar section
             SettingsSection(title = "Avatar") {
                 SettingsItem(
-                    icon = Icons.Default.ThreeDRotation,
+                    icon = Icons.Default.ViewInAr,
                     title = "Depth engine test",
                     subtitle = "MiDaS · on-device · تحقق من خريطة العمق",
                     onClick = {
