@@ -6,6 +6,8 @@ import {
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
+
+import { GeminiService } from '../ai/gemini.service';
 import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CompanionService, CompanionTurn } from './companion.service';
 
