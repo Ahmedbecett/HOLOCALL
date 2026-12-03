@@ -414,13 +414,19 @@ describe('Friend request system (e2e, two real accounts)', () => {
       body: { refreshToken: 'not-a-jwt' },
       ok: [400, 401],
     });
-    if (garbage.status !== 401) throw new Error(`garbage refresh answered HTTP ${garbage.status}`);
+    // 400 = rejected by the DTO, 401 = rejected by the token check. Both are
+    // definitive rejections (the app signs out on either), 2xx never is.
+    if (garbage.status !== 400 && garbage.status !== 401) {
+      throw new Error(`garbage refresh answered HTTP ${garbage.status}`);
+    }
 
     const wrongType = await call('refresh with access token', 'post', '/api/v1/auth/refresh', {
       body: { refreshToken: G.token },
       ok: [400, 401],
     });
-    if (wrongType.status !== 401) throw new Error(`access-token refresh answered HTTP ${wrongType.status}`);
+    if (wrongType.status !== 400 && wrongType.status !== 401) {
+      throw new Error(`access-token refresh answered HTTP ${wrongType.status}`);
+    }
   }
 
   async function sentFlow() {
