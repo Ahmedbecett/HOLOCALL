@@ -177,7 +177,7 @@ jobs:
             # 3) failing unit tests, with the assertion message
             for f in $(find . -path '*test-results*' -name 'TEST-*.xml' 2>/dev/null | head -5); do
               echo "::error::=== results: $f ==="
-              grep -oE '<testcase name="[^"]*"|<failure message="[^"]{0,300}' "$f" | head -12 | while IFS= read -r line; do echo "::error::$line"; done
+              head -c 1800 "$f" | tr '\n' ' ' | fold -w 900 | while IFS= read -r line; do echo "::error::$line"; done
             done
             # 2) Kotlin daemon logs (hold real compiler output when workers hide it)
             for f in $(find "$HOME/.kotlin" /tmp -type f \( -iname "*daemon*.log" -o -iname "kotlin-daemon*" \) 2>/dev/null | sort -u | head -2); do
