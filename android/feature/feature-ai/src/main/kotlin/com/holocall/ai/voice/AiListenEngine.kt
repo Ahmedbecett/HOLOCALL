@@ -42,11 +42,15 @@ class AiListenEngine(private val context: Context) {
         }
         created.setRecognitionListener(
             object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = onListeningChanged?.invoke(true)
+                override fun onReadyForSpeech(params: Bundle?) {
+                    onListeningChanged?.invoke(true)
+                }
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = onListeningChanged?.invoke(false)
+                override fun onEndOfSpeech() {
+                    onListeningChanged?.invoke(false)
+                }
 
                 override fun onError(error: Int) {
                     onListeningChanged?.invoke(false)
