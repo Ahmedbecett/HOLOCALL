@@ -224,15 +224,17 @@ class DepthModelRepository(private val context: Context) {
     }
 
     /** True when the active network is unmetered (Wi-Fi / Ethernet / unlimited). */
-    fun isUnmetered(): Boolean = try {
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
-            as? android.net.ConnectivityManager
-        val network = manager?.activeNetwork ?: return false
-        val caps = manager.getNetworkCapabilities(network) ?: return false
-        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    } catch (error: Throwable) {
-        Timber.w(error, "Could not read the network metered state")
-        false
+    fun isUnmetered(): Boolean {
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            val network = manager?.activeNetwork
+            val caps = network?.let { manager.getNetworkCapabilities(it) }
+            caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+        } catch (error: Throwable) {
+            Timber.w(error, "Could not read the network metered state")
+            false
+        }
     }
 
     private fun sha256(file: File): String? = try {
