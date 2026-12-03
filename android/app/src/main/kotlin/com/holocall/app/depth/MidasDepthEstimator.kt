@@ -57,6 +57,17 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
     )
 
     private var interpreter: Interpreter? = null
+
+    // Quantized models (uint8/int8) are supported as well as float ones: the
+    // tensor type + quantization params are read from the interpreter, so an
+    // int8 export of the same network still produces a depth map.
+    private var inputQuantized = false
+    private var inputBytesPerElement = 4
+    private var inputScale = 0f
+    private var inputZeroPoint = 0
+    private var outputQuantized = false
+    private var outputScale = 0f
+    private var outputZeroPoint = 0
     private var nnApi: NnApiDelegate? = null
     private var inputBuffer: ByteBuffer? = null
     private var outputBuffer: ByteBuffer? = null
@@ -136,24 +147,38 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
         }
 
         val elements = inShape.fold(1) { acc, value -> acc * maxOf(value, 1) }
-        // One direct buffer reused for every frame — no per-frame allocation.
-        inputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
-        // Some LiteRT builds do not expose a FLOAT16 enum constant, so the
-        // tensor type is compared by name — same result, no compile coupling.
-        val outputIsFp16 = outTensor.dataType().name.equals("FLOAT16", ignoreCase = true)
-        outputBuffer = if (outputIsFp16) {
-            ByteBuffer.allocateDirect(outShape.fold(1) { acc, v -> acc * maxOf(v, 1) } * 2)
-                .order(ByteOrder.nativeOrder())
-        } else {
-            ByteBuffer.allocateDirect(outShape.fold(1) { acc, v -> acc * maxOf(v, 1) } * 4)
-                .order(ByteOrder.nativeOrder())
+        val inType = inTensor.dataType().name.uppercase()
+        val outType = outTensor.dataType().name.uppercase()
+        inputQuantized = inType == "UINT8" || inType == "INT8"
+        inputBytesPerElement = when {
+            inputQuantized -> 1
+            inType == "FLOAT16" -> 2
+            else -> 4
         }
+        val inParams = inTensor.quantizationParams()
+        inputScale = inParams?.scale?.firstOrNull() ?: 0f
+        inputZeroPoint = inParams?.zeroPoint?.firstOrNull() ?: 0
+        val outParams = outTensor.quantizationParams()
+        outputScale = outParams?.scale?.firstOrNull() ?: 0f
+        outputZeroPoint = outParams?.zeroPoint?.firstOrNull() ?: 0
+        outputQuantized = outType == "UINT8" || outType == "INT8"
+        val outputElementBytes = when {
+            outputQuantized -> 1
+            outType == "FLOAT16" -> 2
+            else -> 4
+        }
+        // One direct buffer reused for every frame — no per-frame allocation.
+        inputBuffer = ByteBuffer.allocateDirect(elements * inputBytesPerElement)
+            .order(ByteOrder.nativeOrder())
+        outputBuffer = ByteBuffer
+            .allocateDirect(outShape.fold(1) { acc, v -> acc * maxOf(v, 1) } * outputElementBytes)
+            .order(ByteOrder.nativeOrder())
         interpreter = loaded
         info = ModelInfo(
             inputShape = inShape,
             outputShape = outShape,
-            inputType = inTensor.dataType().name,
-            outputType = outTensor.dataType().name,
+            inputType = inType,
+            outputType = outType,
             backend = backend,
             threads = threads,
             inputWidth = width,
@@ -194,24 +219,55 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
             val pixels = IntArray(info.inputWidth * info.inputHeight)
             scaled.getPixels(pixels, 0, info.inputWidth, 0, 0, info.inputWidth, info.inputHeight)
             input.clear()
-            val floats = input.asFloatBuffer()
-            floats.clear()
             // MiDaS preprocessing: RGB in 0..1, ImageNet mean/std normalisation.
-            if (info.channelsFirst) {
+            // The same normalised values are encoded as bytes when the model is
+            // quantized (scale/zero-point come from the tensor itself).
+            if (inputQuantized) {
                 val plane = info.inputWidth * info.inputHeight
-                for (index in pixels.indices) {
-                    val pixel = pixels[index]
-                    floats.put(index, ((pixel shr 16 and 0xFF) / 255f - 0.485f) / 0.229f)
-                    floats.put(plane + index, ((pixel shr 8 and 0xFF) / 255f - 0.456f) / 0.224f)
-                    floats.put(2 * plane + index, ((pixel and 0xFF) / 255f - 0.406f) / 0.225f)
+                val quantize: (Float) -> Byte = { normalised ->
+                    val q = if (inputScale > 0f) {
+                        Math.round(normalised / inputScale) + inputZeroPoint
+                    } else {
+                        Math.round(normalised * 255f)
+                    }
+                    val clamped = q.coerceIn(if (inputZeroPoint < 0) -128 else 0, if (inputZeroPoint < 0) 127 else 255)
+                    clamped.toByte()
+                }
+                if (info.channelsFirst) {
+                    for (index in pixels.indices) {
+                        val pixel = pixels[index]
+                        input.put(index, quantize(((pixel shr 16 and 0xFF) / 255f - 0.485f) / 0.229f))
+                        input.put(plane + index, quantize(((pixel shr 8 and 0xFF) / 255f - 0.456f) / 0.224f))
+                        input.put(2 * plane + index, quantize(((pixel and 0xFF) / 255f - 0.406f) / 0.225f))
+                    }
+                } else {
+                    var offset = 0
+                    for (index in pixels.indices) {
+                        val pixel = pixels[index]
+                        input.put(offset++, quantize(((pixel shr 16 and 0xFF) / 255f - 0.485f) / 0.229f))
+                        input.put(offset++, quantize(((pixel shr 8 and 0xFF) / 255f - 0.456f) / 0.224f))
+                        input.put(offset++, quantize(((pixel and 0xFF) / 255f - 0.406f) / 0.225f))
+                    }
                 }
             } else {
-                var offset = 0
-                for (index in pixels.indices) {
-                    val pixel = pixels[index]
-                    floats.put(offset++, ((pixel shr 16 and 0xFF) / 255f - 0.485f) / 0.229f)
-                    floats.put(offset++, ((pixel shr 8 and 0xFF) / 255f - 0.456f) / 0.224f)
-                    floats.put(offset++, ((pixel and 0xFF) / 255f - 0.406f) / 0.225f)
+                val floats = input.asFloatBuffer()
+                floats.clear()
+                if (info.channelsFirst) {
+                    val plane = info.inputWidth * info.inputHeight
+                    for (index in pixels.indices) {
+                        val pixel = pixels[index]
+                        floats.put(index, ((pixel shr 16 and 0xFF) / 255f - 0.485f) / 0.229f)
+                        floats.put(plane + index, ((pixel shr 8 and 0xFF) / 255f - 0.456f) / 0.224f)
+                        floats.put(2 * plane + index, ((pixel and 0xFF) / 255f - 0.406f) / 0.225f)
+                    }
+                } else {
+                    var offset = 0
+                    for (index in pixels.indices) {
+                        val pixel = pixels[index]
+                        floats.put(offset++, ((pixel shr 16 and 0xFF) / 255f - 0.485f) / 0.229f)
+                        floats.put(offset++, ((pixel shr 8 and 0xFF) / 255f - 0.456f) / 0.224f)
+                        floats.put(offset++, ((pixel and 0xFF) / 255f - 0.406f) / 0.225f)
+                    }
                 }
             }
             input.rewind()
@@ -234,6 +290,15 @@ class MidasDepthEstimator(private val maxThreads: Int = 4) {
         val count = info.outputShape.fold(1) { acc, v -> acc * maxOf(v, 1) }
         val values = FloatArray(count)
         buffer.rewind()
+        if (outputQuantized) {
+            val raw = ByteArray(count)
+            buffer.get(raw)
+            val scale = if (outputScale > 0f) outputScale else 1f
+            for (index in raw.indices) {
+                values[index] = ((raw[index].toInt() and 0xFF) - outputZeroPoint) * scale
+            }
+            return values
+        }
         if (info.outputType == "FLOAT16") {
             val shorts = ShortArray(count)
             buffer.asShortBuffer().get(shorts)
