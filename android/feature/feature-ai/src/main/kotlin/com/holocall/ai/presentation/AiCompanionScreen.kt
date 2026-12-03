@@ -200,6 +200,10 @@ fun AiCompanionScreen(
                 // arms, legs) built by PersonaHumanoid — no GLB needed, no beam.
                 modelUrl = null,
                 personaId = (persona?.id ?: state.personaId).ifBlank { "NOVA" },
+                // Real scanned person (man-in-t-shirt.glb, decimated + textured
+                // for Android). The procedural persona body stays as the
+                // fallback if this asset ever fails to load.
+                scanAsset = "models/man-in-t-shirt-lite.glb",
                 speaking = false, // amplitude drives the mouth below, not a fake toggle
                 speakingLevel = state.amplitude,
                 presenceYaw = headYaw,

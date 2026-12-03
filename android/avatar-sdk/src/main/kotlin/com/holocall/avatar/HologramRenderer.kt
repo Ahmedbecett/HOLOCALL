@@ -8,6 +8,7 @@ import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.nio.ShortBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
@@ -79,6 +80,52 @@ class HologramRenderer : GLSurfaceView.Renderer {
     @Volatile private var pendingModel: GlbParser.Model? = null
     @Volatile private var modelDirty = false
     @Volatile var hasRealModel: Boolean = false
+
+    /** Opaque, lit rendering (persona body or a real scanned person). */
+    @Volatile
+    var realisticMode: Boolean = false
+        private set
+
+    private var solidProgram = 0
+
+    // ---- photogrammetry scan (indexed + textured) --------------------------
+    private var scanProgram = 0
+    private var scanPending: GlbParser.ScanMesh? = null
+    private var scanDirty = false
+    private var scanMesh: GlbParser.ScanMesh? = null
+    private var scanVertexBuffer: FloatBuffer? = null
+    private var scanIndexBuffer: ShortBuffer? = null
+    private var scanIndexCount = 0
+    private var scanTexture = 0
+    private val scanFix = FloatArray(16)
+    private var scanHeadStart = 1.50f
+    private var scanJawPivotY = 1.61f
+    private var scanJawZ = 0.05f
+    private var scanJawFrontZ = 0.03f
+
+    private val HOLOGRAM_VERTEX = """
+        attribute vec3 aPos;
+        attribute vec3 aNormal;
+        attribute vec4 aColor;
+        uniform mat4 uMVP;
+        uniform mat4 uMV;
+        uniform mat3 uNormalMat;
+        uniform float uMinY;
+        uniform float uInvHeight;
+        varying highp vec3 vNormal;
+        varying highp vec3 vViewPos;
+        varying highp float vH;
+        varying highp vec4 vColor;
+        void main() {
+            vec4 viewPos = uMV * vec4(aPos, 1.0);
+            vViewPos = viewPos.xyz;
+            vNormal = uNormalMat * aNormal;
+            vColor = aColor;
+            vH = clamp((aPos.y - uMinY) * uInvHeight, 0.0, 1.0);
+            gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
         private set
 
     @Volatile private var lastTouchTime = System.currentTimeMillis()
@@ -152,6 +199,19 @@ class HologramRenderer : GLSurfaceView.Renderer {
     /** Which companion body is on the stage (null = generic model/GLB). */
     var personaIdActive: String? = null
         private set
+
+    /**
+     * Put a real scanned person (textured, indexed) on the stage.
+     * Null removes it and returns to the procedural body / GLB avatar.
+     */
+    fun setScan(scan: GlbParser.ScanMesh?) {
+        scanPending = scan
+        scanDirty = true
+        realisticMode = scan != null
+    }
+
+    /** True when a scan is currently uploaded and drawable. */
+    val hasScan: Boolean get() = scanMesh != null
 
     fun setModel(model: GlbParser.Model?) {
         // A raw GLB keeps the hologram look; only personas switch to solid.
@@ -335,6 +395,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         particleProgram = tryLink("particles", PARTICLE_VERTEX, PARTICLE_FRAGMENT)
         hologramProgram = tryLink("hologram", HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
         solidProgram = tryLink("solid", SOLID_VERTEX, SOLID_FRAGMENT)
+        scanProgram = tryLink("scan", SCAN_VERTEX, SCAN_FRAGMENT)
         // The flat person shader works everywhere; the depth variant needs
         // vertex texture fetch, so it is the one allowed to fail.
         personProgram = if (vertexTextureUnits > 0) {
@@ -400,6 +461,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
         if (modelDirty) {
             pendingModel?.let { applyModel(it) }
             modelDirty = false
+        }
+        if (scanDirty) {
+            applyScan(scanPending)
+            scanDirty = false
         }
 
         // Idle auto-rotation (only after a few seconds without touch).
@@ -472,6 +537,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
         if (personDepthDirty) uploadDepthTexture()
         if (personActive && personTexture > 0 && personProgram > 0) {
             drawPersonQuad()
+        } else if (scanMesh != null && scanProgram > 0) {
+            drawScan()
         } else {
             drawModel()
         }
@@ -877,6 +944,178 @@ class HologramRenderer : GLSurfaceView.Renderer {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
         }
         GLES20.glDisable(GLES20.GL_CULL_FACE)
+    }
+
+    /**
+     * Upload the scanned mesh, its indices and its base-colour texture.
+     * Everything that can fail (bitmap decode, GL upload) is contained: on
+     * failure the stage keeps drawing the procedural body instead of going
+     * blank, and the reason is logged.
+     */
+    private fun applyScan(scan: GlbParser.ScanMesh?) {
+        scanMesh = null
+        if (scanIndexCount > 0) {
+            scanIndexCount = 0
+        }
+        if (scan == null) return
+        try {
+            val vertexCount = scan.vertexCount
+            val data = FloatArray(vertexCount * 8)
+            var i = 0
+            while (i < vertexCount) {
+                data[i * 8] = scan.positions[i * 3]
+                data[i * 8 + 1] = scan.positions[i * 3 + 1]
+                data[i * 8 + 2] = scan.positions[i * 3 + 2]
+                data[i * 8 + 3] = scan.normals[i * 3]
+                data[i * 8 + 4] = scan.normals[i * 3 + 1]
+                data[i * 8 + 5] = scan.normals[i * 3 + 2]
+                data[i * 8 + 6] = scan.uvs[i * 2]
+                data[i * 8 + 7] = scan.uvs[i * 2 + 1]
+                i++
+            }
+            scanVertexBuffer = floatBufferOf(data)
+            // GLES2 only guarantees 16-bit indices; the lite scan is emitted
+            // below 65 535 vertices on purpose.
+            val indices = ShortArray(scan.indices.size) { scan.indices[it].toShort() }
+            val shortBuffer = ByteBuffer
+                .allocateDirect(indices.size * 2)
+                .order(ByteOrder.nativeOrder())
+                .asShortBuffer()
+            shortBuffer.put(indices)
+            shortBuffer.position(0)
+            scanIndexBuffer = shortBuffer
+            scanIndexCount = indices.size
+
+            val height = scan.height
+            val scale = if (height > 1e-4f) TARGET_HEIGHT / height else 1f
+            val translate = FloatArray(16)
+            Matrix.setIdentityM(translate, 0)
+            translate[12] = -(scan.bounds.maxX + scan.bounds.minX) * 0.5f
+            translate[13] = -scan.minY
+            translate[14] = -(scan.bounds.maxZ + scan.bounds.minZ) * 0.5f
+            val scaleMat = FloatArray(16)
+            Matrix.setIdentityM(scaleMat, 0)
+            scaleMat[0] = scale; scaleMat[5] = scale; scaleMat[10] = scale
+            Matrix.multiplyMM(scanFix, 0, scaleMat, 0, translate, 0)
+
+            // Head/jaw landmarks in the scan's own (metre) units.
+            scanHeadStart = scan.minY + height * 0.845f   // neck line
+            scanJawPivotY = scan.minY + height * 0.905f   // chin hinge
+            scanJawZ = 0.05f
+            scanJawFrontZ = 0.03f
+
+            scanTexture = uploadScanTexture(scan.baseColorImage)
+            scanMesh = scan
+            Timber.i(
+                "Scan on stage: %d vertices, %d triangles, texture=%s",
+                vertexCount, scan.triangleCount, scanTexture != 0,
+            )
+        } catch (error: Throwable) {
+            Timber.e(error, "Scan upload failed — keeping the procedural body")
+            scanMesh = null
+            realisticMode = false
+        }
+    }
+
+    /** Decode the base-colour JPEG/PNG (bounded) and upload it as a texture. */
+    private fun uploadScanTexture(bytes: ByteArray?): Int {
+        if (bytes == null || bytes.isEmpty()) return 0
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            var largest = maxOf(bounds.outWidth, bounds.outHeight)
+            while (largest / sample > 1024) sample *= 2
+            val options = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+            }
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                ?: return 0
+            val ids = IntArray(1)
+            GLES20.glGenTextures(1, ids, 0)
+            if (ids[0] == 0) return 0
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+            android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+            val error = GLES20.glGetError()
+            bitmap.recycle()
+            if (error != GLES20.GL_NO_ERROR) {
+                Timber.w("Texture upload GL error 0x%x", error)
+            }
+            ids[0]
+        } catch (error: Throwable) {
+            Timber.e(error, "Scan texture decode failed")
+            0
+        }
+    }
+
+    /** Draw the scanned person: textured, lit, with head/jaw motion. */
+    private fun drawScan() {
+        if (scanMesh == null) return
+        val vb = scanVertexBuffer ?: return
+        val ib = scanIndexBuffer ?: return
+        if (scanIndexCount <= 0) return
+
+        GLES20.glUseProgram(scanProgram)
+        Matrix.setIdentityM(modelRotate, 0)
+        Matrix.rotateM(modelRotate, 0, Math.toDegrees(yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+        Matrix.multiplyMM(model, 0, modelRotate, 0, scanFix, 0)
+        Matrix.multiplyMM(modelView, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, projection, 0, modelView, 0)
+        normalMat[0] = modelView[0]; normalMat[1] = modelView[1]; normalMat[2] = modelView[2]
+        normalMat[3] = modelView[4]; normalMat[4] = modelView[5]; normalMat[5] = modelView[6]
+        normalMat[6] = modelView[8]; normalMat[7] = modelView[9]; normalMat[8] = modelView[10]
+
+        val posLoc = attribute(scanProgram, "aPos")
+        val norLoc = attribute(scanProgram, "aNormal")
+        val uvLoc = attribute(scanProgram, "aUV")
+        vb.position(0)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 32, vb)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        vb.position(3)
+        GLES20.glVertexAttribPointer(norLoc, 3, GLES20.GL_FLOAT, false, 32, vb)
+        GLES20.glEnableVertexAttribArray(norLoc)
+        vb.position(6)
+        GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 32, vb)
+        GLES20.glEnableVertexAttribArray(uvLoc)
+
+        GLES20.glUniformMatrix4fv(uniform(scanProgram, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniformMatrix3fv(uniform(scanProgram, "uNormalMat"), 1, false, normalMat, 0)
+        // Head turns toward the peer, jaw opens with the speech amplitude.
+        val headYawRad = Math.toRadians(headYaw.toDouble()).toFloat()
+        val jawRad = (speakingLevel.coerceIn(0f, 1f)) * 0.22f
+        GLES20.glUniform1f(uniform(scanProgram, "uHeadStart"), scanHeadStart)
+        GLES20.glUniform1f(uniform(scanProgram, "uHeadYaw"), headYawRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uJawY"), scanJawPivotY)
+        GLES20.glUniform1f(uniform(scanProgram, "uJawZ"), scanJawZ)
+        GLES20.glUniform1f(uniform(scanProgram, "uJawOpen"), jawRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uJawFront"), scanJawFrontZ)
+        GLES20.glUniform3f(uniform(scanProgram, "uKeyDir"), 0.35f, 0.62f, 0.70f)
+        GLES20.glUniform1f(uniform(scanProgram, "uAmbient"), 0.42f)
+
+        if (scanTexture != 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, scanTexture)
+            GLES20.glUniform1i(uniform(scanProgram, "uTex"), 0)
+        }
+        GLES20.glUniform1f(uniform(scanProgram, "uHasTex"), if (scanTexture != 0) 1f else 0f)
+
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        ib.position(0)
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, scanIndexCount, GLES20.GL_UNSIGNED_SHORT, ib)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(false)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glUseProgram(hologramProgram)
     }
 
     /** Upload the parsed/fallback mesh (GL thread only) and precompute the fit matrix. */
@@ -1338,33 +1577,71 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-    /** True while a companion body is on stage (opaque, lit rendering). */
-    @Volatile
-    var realisticMode: Boolean = false
-        private set
-
-    private var solidProgram = 0
-
-    private val HOLOGRAM_VERTEX = """
+    private val SCAN_VERTEX = """
         attribute vec3 aPos;
         attribute vec3 aNormal;
-        attribute vec4 aColor;
+        attribute vec2 aUV;
         uniform mat4 uMVP;
-        uniform mat4 uMV;
         uniform mat3 uNormalMat;
-        uniform float uMinY;
-        uniform float uInvHeight;
+        uniform float uHeadStart;
+        uniform float uHeadYaw;
+        uniform float uJawY;
+        uniform float uJawZ;
+        uniform float uJawOpen;
+        uniform float uJawFront;
+        varying highp vec2 vUV;
         varying highp vec3 vNormal;
-        varying highp vec3 vViewPos;
-        varying highp float vH;
-        varying highp vec4 vColor;
         void main() {
-            vec4 viewPos = uMV * vec4(aPos, 1.0);
-            vViewPos = viewPos.xyz;
-            vNormal = uNormalMat * aNormal;
-            vColor = aColor;
-            vH = clamp((aPos.y - uMinY) * uInvHeight, 0.0, 1.0);
-            gl_Position = uMVP * vec4(aPos, 1.0);
+            // The scan is a real person in object space (metres, feet at y=0):
+            // the head is everything above the neck, and the jaw is the lower
+            // front of the head, so both can move without a skeleton.
+            vec3 p = aPos;
+            vec3 n = aNormal;
+            float headMask = smoothstep(uHeadStart - 0.02, uHeadStart + 0.04, p.y);
+            if (headMask > 0.001) {
+                float a = uHeadYaw * headMask;
+                float c = cos(a);
+                float s = sin(a);
+                float x = p.x;
+                float z = p.z;
+                p.x = x * c - z * s;
+                p.z = x * s + z * c;
+                float nx = n.x;
+                float nz = n.z;
+                n.x = nx * c - nz * s;
+                n.z = nx * s + nz * c;
+            }
+            float jawMask = smoothstep(uJawY + 0.010, uJawY - 0.035, p.y) * step(uJawFront, p.z);
+            if (jawMask > 0.001 && uJawOpen > 0.0005) {
+                float a2 = uJawOpen * jawMask;
+                float c2 = cos(a2);
+                float s2 = sin(a2);
+                float y = p.y - uJawY;
+                float z = p.z - uJawZ;
+                p.y = uJawY + y * c2 - z * s2;
+                p.z = uJawZ + y * s2 + z * c2;
+            }
+            vUV = aUV;
+            vNormal = uNormalMat * n;
+            gl_Position = uMVP * vec4(p, 1.0);
+        }
+    """
+
+    private val SCAN_FRAGMENT = """
+        precision mediump float;
+        varying highp vec2 vUV;
+        varying highp vec3 vNormal;
+        uniform sampler2D uTex;
+        uniform float uHasTex;
+        uniform vec3 uKeyDir;
+        uniform float uAmbient;
+        void main() {
+            vec3 n = normalize(vNormal);
+            float lambert = abs(dot(n, normalize(uKeyDir)));
+            float fill = abs(dot(n, normalize(vec3(-0.35, 0.25, 0.90)))) * 0.22;
+            vec4 texel = (uHasTex > 0.5) ? texture2D(uTex, vUV) : vec4(0.78, 0.66, 0.56, 1.0);
+            vec3 col = texel.rgb * (uAmbient + 0.72 * lambert + fill);
+            gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
         }
     """
 

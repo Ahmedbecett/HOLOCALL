@@ -37,6 +37,9 @@ object GlbParser {
     private const val MAX_VERTICES = 120_000
     private const val MAX_TRIANGLES = 40_000
     private const val MAX_ACCESSOR_ELEMENTS = 250_000
+    /** A photogrammetry scan is bigger than an avatar: allow it, but bounded. */
+    private const val MAX_SCAN_VERTICES = 90_000
+    private const val MAX_SCAN_TRIANGLES = 150_000
 
     private const val GLB_MAGIC = 0x46546C67 // 'glTF'
     private const val CHUNK_JSON = 0x4E4F534A // 'JSON'
@@ -313,6 +316,228 @@ object GlbParser {
         Timber.d("GlbParser: %d primitives, %d triangles, height=%.2f", out.size, triangles, height)
         val activeRig = rig?.takeIf { out.any { primitive -> primitive.skin != null } }
         return Model(out, Bounds(minX, minY, minZ, maxX, maxY, maxZ), activeRig)
+    }
+
+    /**
+     * A photogrammetry scan: one indexed, TEXTURED mesh (no skeleton).
+     *
+     * The avatars above are expanded to triangle soup with baked vertex
+     * colours because they are tiny. A real scanned person is 40k+ vertices,
+     * so it is kept INDEXED and drawn with its own base-colour texture: the
+     * original face, shirt and jeans are preserved instead of being replaced by
+     * flat colours.
+     */
+    class ScanMesh(
+        val positions: FloatArray,
+        val normals: FloatArray,
+        val uvs: FloatArray,
+        val indices: IntArray,
+        val baseColorImage: ByteArray?,
+        val bounds: Bounds,
+    ) {
+        val height: Float get() = bounds.maxY - bounds.minY
+        val vertexCount: Int get() = positions.size / 3
+        val triangleCount: Int get() = indices.size / 3
+    }
+
+    /**
+     * Parse the first textured primitive of a GLB as a [ScanMesh].
+     *
+     * Throws [IllegalArgumentException] for anything unusable so the caller can
+     * fall back to the procedural body and log the real reason.
+     */
+    fun parseScan(glb: ByteArray): ScanMesh {
+        if (glb.size < 20) throw IllegalArgumentException("GLB too small (${glb.size} bytes)")
+        val header = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        if (header.int != GLB_MAGIC) throw IllegalArgumentException("Not a GLB file")
+        if (header.int != 2) throw IllegalArgumentException("Unsupported glTF version")
+        val totalLength = header.int
+        if (totalLength <= 0 || totalLength > glb.size) throw IllegalArgumentException("Bad GLB length")
+
+        var jsonBytes: ByteArray? = null
+        var binBytes = ByteArray(0)
+        var offset = 12
+        while (offset + 8 <= totalLength) {
+            val chunkLength = readU32(glb, offset)
+            val chunkType = readU32(glb, offset + 4)
+            val start = offset + 8
+            val end = start + chunkLength
+            if (chunkLength < 0 || end > totalLength) throw IllegalArgumentException("GLB chunk out of bounds")
+            when (chunkType) {
+                CHUNK_JSON -> jsonBytes = glb.copyOfRange(start, end)
+                CHUNK_BIN -> binBytes = glb.copyOfRange(start, end)
+            }
+            offset = end
+        }
+        val json = jsonBytes ?: throw IllegalArgumentException("GLB has no JSON chunk")
+        val gltf = JSONObject(String(json, StandardCharsets.UTF_8))
+        val bin = ByteBuffer.wrap(binBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val meshes = gltf.optJSONArray("meshes") ?: throw IllegalArgumentException("glTF has no meshes")
+
+        var chosen: JSONObject? = null
+        for (m in 0 until meshes.length()) {
+            val primitives = meshes.getJSONObject(m).optJSONArray("primitives") ?: continue
+            for (p in 0 until primitives.length()) {
+                val primitive = primitives.getJSONObject(p)
+                if (primitive.optInt("mode", 4) == 4) {
+                    chosen = primitive
+                    break
+                }
+            }
+            if (chosen != null) break
+        }
+        val primitive = chosen ?: throw IllegalArgumentException("GLB has no triangle primitive")
+        val attributes = primitive.optJSONObject("attributes")
+            ?: throw IllegalArgumentException("primitive has no attributes")
+        val positionIndex = attributes.optInt("POSITION", -1)
+        if (positionIndex < 0) throw IllegalArgumentException("primitive has no POSITION")
+        val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+        val positions = readVec3(gltf, bin, positionIndex, identity)
+            ?: throw IllegalArgumentException("unsupported POSITION accessor")
+
+        val vertexCount = positions.size / 3
+        if (vertexCount > MAX_SCAN_VERTICES) {
+            throw IllegalArgumentException("scan too dense ($vertexCount vertices)")
+        }
+
+        val indexList = primitive.optInt("indices", -1).takeIf { it >= 0 }
+            ?.let { readIndices(gltf, bin, it) }
+            ?: (0 until vertexCount).toList()
+        if (indexList.size < 3 || indexList.size % 3 != 0) throw IllegalArgumentException("bad indices")
+        if (indexList.any { it < 0 || it >= vertexCount }) throw IllegalArgumentException("index out of range")
+        if (indexList.size / 3 > MAX_SCAN_TRIANGLES) {
+            throw IllegalArgumentException("scan too complex (${indexList.size / 3} triangles)")
+        }
+
+        val uvs = readUv(gltf, bin, attributes.optInt("TEXCOORD_0", -1), vertexCount)
+            ?: FloatArray(vertexCount * 2)
+
+        // Smooth normals (the exported scan carries none): area-weighted
+        // accumulation, then normalisation, then a degenerate fallback.
+        val normals = FloatArray(vertexCount * 3)
+        var t = 0
+        while (t < indexList.size) {
+            val a = indexList[t] * 3
+            val b = indexList[t + 1] * 3
+            val c = indexList[t + 2] * 3
+            val ax = positions[a]; val ay = positions[a + 1]; val az = positions[a + 2]
+            val e1x = positions[b] - ax; val e1y = positions[b + 1] - ay; val e1z = positions[b + 2] - az
+            val e2x = positions[c] - ax; val e2y = positions[c + 1] - ay; val e2z = positions[c + 2] - az
+            val nx = e1y * e2z - e1z * e2y
+            val ny = e1z * e2x - e1x * e2z
+            val nz = e1x * e2y - e1y * e2x
+            for (vertex in intArrayOf(indexList[t], indexList[t + 1], indexList[t + 2])) {
+                normals[vertex * 3] += nx
+                normals[vertex * 3 + 1] += ny
+                normals[vertex * 3 + 2] += nz
+            }
+            t += 3
+        }
+        var v = 0
+        while (v < vertexCount) {
+            val nx = normals[v * 3]; val ny = normals[v * 3 + 1]; val nz = normals[v * 3 + 2]
+            val len = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+            if (len > 1e-8f) {
+                normals[v * 3] = nx / len; normals[v * 3 + 1] = ny / len; normals[v * 3 + 2] = nz / len
+            } else {
+                normals[v * 3] = 0f; normals[v * 3 + 1] = 1f; normals[v * 3 + 2] = 0f
+            }
+            v++
+        }
+
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        v = 0
+        while (v < vertexCount) {
+            val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
+            if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z
+            if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z
+            v++
+        }
+        val height = maxY - minY
+        if (height <= 0f || height > 50f) throw IllegalArgumentException("degenerate scan bounds ($height m)")
+
+        val image = readBaseColorImage(gltf, bin, primitive.optInt("material", -1))
+        Timber.d(
+            "GlbParser.scan: %d vertices, %d triangles, texture=%s, height=%.2f",
+            vertexCount, indexList.size / 3, image != null, height,
+        )
+        return ScanMesh(
+            positions = positions,
+            normals = normals,
+            uvs = uvs,
+            indices = indexList.toIntArray(),
+            baseColorImage = image,
+            bounds = Bounds(minX, minY, minZ, maxX, maxY, maxZ),
+        )
+    }
+
+    /** TEXCOORD_0 as float pairs (normalised ubyte/ushort are respected). */
+    private fun readUv(
+        gltf: JSONObject,
+        bin: ByteBuffer,
+        accessorIndex: Int,
+        expectedCount: Int,
+    ): FloatArray? {
+        if (accessorIndex < 0) return null
+        val info = readAccessorInfo(gltf, accessorIndex)
+        if (info.components != 2) return null
+        if (info.count != expectedCount) return null
+        if (info.viewEnd > bin.capacity()) return null
+        val out = FloatArray(info.count * 2)
+        val maxValue = when (info.componentType) {
+            5121 -> 255f
+            5123 -> 65535f
+            else -> 1f
+        }
+        for (i in 0 until info.count) {
+            val base = info.baseOffset + i * info.byteStride
+            for (c in 0..1) {
+                val offset = base + c * info.bytesPerComponent
+                val raw = when (info.componentType) {
+                    5126 -> bin.getFloat(offset)
+                    5123 -> (bin.getShort(offset).toInt() and 0xFFFF).toFloat() / maxValue
+                    5121 -> (bin.get(offset).toInt() and 0xFF).toFloat() / maxValue
+                    else -> 0f
+                }
+                out[i * 2 + c] = if (info.normalized || info.componentType != 5126) raw else raw
+            }
+        }
+        return out
+    }
+
+    /** baseColorTexture of the primitive's material → raw JPEG/PNG bytes. */
+    private fun readBaseColorImage(
+        gltf: JSONObject,
+        bin: ByteBuffer,
+        materialIndex: Int,
+    ): ByteArray? {
+        if (materialIndex < 0) return null
+        runCatching {
+            val materials = gltf.optJSONArray("materials") ?: return null
+            if (materialIndex >= materials.length()) return null
+            val pbr = materials.getJSONObject(materialIndex).optJSONObject("pbrMetallicRoughness")
+                ?: return null
+            val textureRef = pbr.optJSONObject("baseColorTexture") ?: return null
+            val textures = gltf.optJSONArray("textures") ?: return null
+            val images = gltf.optJSONArray("images") ?: return null
+            val textureIndex = textureRef.optInt("index", -1)
+            if (textureIndex < 0 || textureIndex >= textures.length()) return null
+            val imageIndex = textures.getJSONObject(textureIndex).optInt("source", -1)
+            if (imageIndex < 0 || imageIndex >= images.length()) return null
+            val image = images.getJSONObject(imageIndex)
+            if (image.has("uri")) return null // external images are not bundled
+            val viewIndex = image.optInt("bufferView", -1)
+            val views = gltf.optJSONArray("bufferViews") ?: return null
+            if (viewIndex < 0 || viewIndex >= views.length()) return null
+            val view = views.getJSONObject(viewIndex)
+            val start = view.optInt("byteOffset", 0)
+            val length = view.optInt("byteLength", 0)
+            if (length <= 0 || start + length > bin.capacity()) return null
+            val bytes = ByteArray(length)
+            for (i in 0 until length) bytes[i] = bin.get(start + i)
+            bytes
+        }.getOrNull()
     }
 
     /**

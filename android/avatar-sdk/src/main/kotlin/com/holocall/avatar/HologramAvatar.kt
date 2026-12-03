@@ -31,6 +31,11 @@ fun HologramAvatar(
     modelUrl: String?,
     /** When set, the stage shows this AI companion's human body instead of a GLB. */
     personaId: String? = null,
+    /**
+     * Bundled photogrammetry scan to render instead (APK asset path, e.g.
+     * "models/man-in-t-shirt-lite.glb"). Takes precedence over [personaId].
+     */
+    scanAsset: String? = null,
     modifier: Modifier = Modifier,
     speaking: Boolean = false,
     speakingLevel: Float = 0f,
@@ -91,7 +96,11 @@ fun HologramAvatar(
                 setPresence(presenceYaw, presenceRoll, presenceSmile)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
-                if (personaId != null) setPersona(personaId) else setModelUrl(modelUrl)
+                when {
+                    scanAsset != null -> setScanAsset(scanAsset)
+                    personaId != null -> setPersona(personaId)
+                    else -> setModelUrl(modelUrl)
+                }
             }
         },
         onRelease = { it.dispose() },
@@ -106,7 +115,9 @@ fun HologramAvatar(
             view.setBackgroundStyle(backgroundStyle)
             view.setLivePerson(livePerson, livePersonAspect)
             view.setLivePersonDepth(livePersonDepth)
-            if (personaId != null) {
+            if (scanAsset != null) {
+                view.setScanAsset(scanAsset)
+            } else if (personaId != null) {
                 view.setPersona(personaId)
             } else if (view.currentUrl != modelUrl) {
                 view.setModelUrl(modelUrl)
