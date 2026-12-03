@@ -12,6 +12,21 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateCallDto } from './dto/create-call.dto';
 
+/**
+ * Statuses during which a call is still "live" (can be ended / timed out).
+ * Typed explicitly: a bare `[CallStatus.A, CallStatus.B].includes(status)` infers a
+ * literal tuple, and `.includes` then rejects the wider `CallStatus` union at compile
+ * time (TS2345) — which broke `nest build`, the jest suite and the Vercel deploy.
+ */
+const ACTIVE_CALL_STATUSES: CallStatus[] = [
+  CallStatus.INITIATED,
+  CallStatus.RINGING,
+  CallStatus.CONNECTED,
+];
+
+/** Statuses that mean "not answered yet" (ring timeout / missed handling). */
+const UNANSWERED_CALL_STATUSES: CallStatus[] = [CallStatus.INITIATED, CallStatus.RINGING];
+
 @Injectable()
 export class CallsService {
   private readonly logger = new Logger(CallsService.name);
@@ -80,7 +95,7 @@ export class CallsService {
     const participants = [callerId, dto.receiverId];
     const activeCallWhere = {
       OR: [{ callerId: { in: participants } }, { receiverId: { in: participants } }],
-      status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+      status: { in: ACTIVE_CALL_STATUSES },
     };
     const sessionToken = uuidv4();
     const sessionTokenHash = crypto.createHash('sha256').update(sessionToken).digest('hex');
@@ -191,7 +206,7 @@ export class CallsService {
             where: {
               id: { not: callId },
               OR: [{ callerId: userId }, { receiverId: userId }],
-              status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+              status: { in: ACTIVE_CALL_STATUSES },
             },
             select: { id: true },
           });
@@ -202,7 +217,7 @@ export class CallsService {
             where: {
               id: callId,
               receiverId: userId,
-              status: { in: [CallStatus.INITIATED, CallStatus.RINGING] },
+              status: { in: UNANSWERED_CALL_STATUSES },
             },
             data: { status: CallStatus.CONNECTED, startedAt: now, answeredAt: now },
           });
@@ -275,7 +290,7 @@ export class CallsService {
             where: {
               id: callId,
               receiverId: userId,
-              status: { in: [CallStatus.INITIATED, CallStatus.RINGING] },
+              status: { in: UNANSWERED_CALL_STATUSES },
             },
             data: { status: CallStatus.REJECTED, endedAt: new Date(), endReason: 'USER_ENDED' },
           });
@@ -321,17 +336,16 @@ export class CallsService {
             throw new ForbiddenException('Not authorized to end this call');
           }
           if (
-            ![CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED].includes(call.status)
+            !ACTIVE_CALL_STATUSES.includes(call.status)
           ) {
             return null;
           }
 
-          const wasNeverAnswered =
-            call.status === CallStatus.RINGING || call.status === CallStatus.INITIATED;
+          const wasNeverAnswered = UNANSWERED_CALL_STATUSES.includes(call.status);
           const update = await tx.call.updateMany({
             where: {
               id: callId,
-              status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+              status: { in: ACTIVE_CALL_STATUSES },
             },
             data: {
               status: CallStatus.ENDED,
@@ -360,9 +374,7 @@ export class CallsService {
           });
           if (
             current &&
-            ![CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED].includes(
-              current.status,
-            )
+            !ACTIVE_CALL_STATUSES.includes(current.status)
           ) {
             return null;
           }
