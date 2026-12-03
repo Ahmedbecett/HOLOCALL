@@ -53,7 +53,7 @@ data class AiCompanionUiState(
 /**
  * SYSTEM A — HOLOCALL AI 3D companion.
  *
- * Independent from the messaging/call stack: it talks to `ai/companion/*`
+ * Independent from the messaging/call stack: it talks to `ai/companion/...`
  * (Gemini, stateless, no DB rows) and to the device TTS/STT engines. It never
  * touches contacts, conversations, moments or call state, so the AI persona can
  * never be mistaken for a real person.

@@ -98,7 +98,10 @@ export class CompanionService {
     const cleaned: CompanionTurn[] = [];
     for (const turn of turns.slice(-MAX_TURNS)) {
       if (!turn || typeof turn.text !== 'string') continue;
-      const role = turn.role === 'assistant' ? 'assistant' : 'user';
+      // Only the two roles the prompt understands. Anything else (crafted
+      // "system" turns) is dropped instead of being coerced into "user".
+      if (turn.role !== 'user' && turn.role !== 'assistant') continue;
+      const role = turn.role;
       const text = turn.text.trim().slice(0, MAX_TURN_CHARS);
       if (!text) continue;
       cleaned.push({ role, text });
@@ -112,9 +115,7 @@ export class CompanionService {
     history: CompanionTurn[],
     language?: string,
   ): string {
-    const lines = history.map(
-      (t) => `${t.role === 'user' ? 'User' : persona.name}: ${t.text}`,
-    );
+    const lines = history.map((t) => `${t.role === 'user' ? 'User' : persona.name}: ${t.text}`);
     const languageHint =
       language && /^[a-z]{2}(-[A-Za-z0-9]{2,8})?$/.test(language)
         ? `\nThe user's device language is "${language}". If the user mixes languages, answer in "${language}".`
@@ -138,7 +139,11 @@ Reply as ${persona.name} in the user's language, spoken style, at most three sho
     text = text.replace(/\s{2,}/g, ' ').trim();
     if (text.length > MAX_REPLY_CHARS) {
       const cut = text.slice(0, MAX_REPLY_CHARS);
-      const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('؟ '), cut.lastIndexOf('! '));
+      const lastStop = Math.max(
+        cut.lastIndexOf('. '),
+        cut.lastIndexOf('؟ '),
+        cut.lastIndexOf('! '),
+      );
       text = lastStop > 80 ? cut.slice(0, lastStop + 1) : cut;
     }
     return text.trim();

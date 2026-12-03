@@ -59,7 +59,9 @@ describe('CompanionService (SYSTEM A — AI digital human)', () => {
   });
 
   it('returns a spoken-style reply with metadata', async () => {
-    const service = new CompanionService(fakeGemini({ configured: true, output: '**NOVA**: hey there' }));
+    const service = new CompanionService(
+      fakeGemini({ configured: true, output: '**NOVA**: hey there' }),
+    );
     const out = await service.reply('nova', [{ role: 'user', text: 'hi' }], 'en');
     expect(out?.ok).toBe(true);
     expect(out?.personaId).toBe('nova');
@@ -72,7 +74,8 @@ describe('CompanionService (SYSTEM A — AI digital human)', () => {
     const service = new CompanionService(gemini);
     await service.reply('lumi', [{ role: 'user', text: 'hello' }], 'en');
     const parts = (gemini.generateParts as jest.Mock).mock.calls[0][0] as { text: string }[];
-    const prompt = parts[0].text;
+    // Normalise whitespace: the prompt is wrapped for readability.
+    const prompt = parts[0].text.replace(/\s+/g, ' ');
     expect(prompt).toContain('AI digital human');
     expect(prompt).toContain('Never claim to be a real human');
     expect(prompt).toContain('device language is "en"');
