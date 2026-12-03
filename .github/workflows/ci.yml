@@ -174,6 +174,11 @@ jobs:
             echo "::error::log-lines=$(wc -l < "$LOG") grepP=$(grep -oP "Execution failed for task '\K[^']+" "$LOG" | head -1)"
             # 1) Kotlin compiler error lines (any prefix/anchor)
             grep -nE "e: file|error: " "$LOG" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            # 3) failing unit tests, with the assertion message
+            for f in $(find . -path '*test-results*' -name 'TEST-*.xml' 2>/dev/null | head -5); do
+              echo "::error::=== results: $f ==="
+              grep -oE '<testcase name="[^"]*"|<failure message="[^"]{0,300}' "$f" | head -12 | while IFS= read -r line; do echo "::error::$line"; done
+            done
             # 2) Kotlin daemon logs (hold real compiler output when workers hide it)
             for f in $(find "$HOME/.kotlin" /tmp -type f \( -iname "*daemon*.log" -o -iname "kotlin-daemon*" \) 2>/dev/null | sort -u | head -2); do
               echo "::error::=== kotlin-daemon-log: $f ==="
