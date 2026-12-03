@@ -1,28 +1,29 @@
 # أحدث نسخة APK — HOLOCALL
 
-**الإصدار:** `holocall-1.6.1-cc54004-build-112`
-**أساس البناء:** `main@cc54004` (دمج PR #94)
-**صفحة الإصدار:** https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-cc54004-build-112
+**الإصدار:** `holocall-1.6.1-2943148-build-114`
+**أساس البناء:** `main@2943148` (دمج PR #95)
+**صفحة الإصدار:** https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-2943148-build-114
 
 ## ما الجديد
 
-1. **موافقة الطرف الآخر قبل الحضور 3D** — لا يُعرض أي شخص حقيقي كمجسّم ثلاثي الأبعاد قبل موافقته داخل المكالمة؛ قبلها تبقى المكالمة فيديو عادي، وعند الرفض رجوع صريح للفيديو.
-2. **حركة رأس طبيعية للشخصية AI** مدفوعة بطاقة الصوت الحقيقية (بدل الوقوف الجامد)، مع مزامنة الشفاه الحقيقية.
-3. تحديث توثيق `docs/DUAL_PRESENCE_SYSTEM.md` ببروتوكول الموافقة.
+1. **إصلاح انهيار `uTime has unmatched precision qualifier`** في منصة الـ 3D (كان يُغلق التطبيق في المكالمة على أجهزة مثل itel A665L). الحل: عزل متغيّر الزمن في الـ vertex بدقة `highp` + عدم إسقاط التطبيق عند رفض أي shader.
+2. **صور المحادثة**: فقاعة بنسبة أبعاد حقيقية (بلا ارتفاع مفروض ولا إطار أسود)، خلفية شفافة بعد التحميل، أقصى 320×380dp، ودعم كل مصادر الوسائط (`db:`, `https`, `content://`, ملفات محلية) مع هيدر مصادقة للوسائط الخاصة فقط.
+3. **عارض صور كامل الشاشة**: تكبير بالقرص 1×–5×، سحب، نقر مزدوج، إغلاق بالنقر.
 
 ## التحميل
 
 | المعمارية | الملف | الحجم | SHA-256 |
 |---|---|---|---|
-| arm64 | [`HOLOCALL-arm64.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-arm64.apk) | 61,493,248 B | `2a7d1bee91f9572f3605309e86674e7eeb1bd6a3a331cee39e8f288eabe19673` |
-| arm32 | [`HOLOCALL-arm32.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-arm32.apk) | 49,348,654 B | `440e249932909bed85792761e65444182d09beea2da300010c1c6a75e8f2c64a` |
-| x86_64 | [`HOLOCALL-x86_64.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-x86_64.apk) | 51,425,184 B | `61026084934f3619b9e97e79d292a8ecf57ab68876be790f4acf36eadc75b603` |
-| universal | [`HOLOCALL-universal.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-cc54004-build-112/HOLOCALL-universal.apk) | 147,657,866 B | `0f207716878d642248c747d735813401880fa00d606dc264e5ac8c63bb8be245` |
+| arm64 | [`HOLOCALL-arm64.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-2943148-build-114/HOLOCALL-arm64.apk) | 61,497,344 B | `153f43bb0bdb1cdae530fe2e3ca288520b16c538e2502dde79b7f467fa3dab30` |
+| arm32 | [`HOLOCALL-arm32.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-2943148-build-114/HOLOCALL-arm32.apk) | 49,352,750 B | `62a82884f380862e837f7c7c43a18d64de75bd82449b03f9a59d57c600fa590d` |
+| x86_64 | [`HOLOCALL-x86_64.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-2943148-build-114/HOLOCALL-x86_64.apk) | 51,429,280 B | `b53589211ba9b8df70332e74a6f8048512549a24dc209367bd478ad76adca893` |
+| universal | [`HOLOCALL-universal.apk`](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-2943148-build-114/HOLOCALL-universal.apk) | 147,661,962 B | `08f0d19120a132c05cd66635372424abf1d4b7d22118d66481299bde18f36ba8` |
 
 للتحقق: `sha256sum HOLOCALL-arm64.apk` يجب أن يطابق القيمة أعلاه.
 
-## ملاحظة صريحة
+## ملاحظات صريحة
 
-- SYSTEM B (الشخص الحقيقي) = إسقاط **2.5D** لملامحه الحقيقية فوق الشاشة، وليس إعادة بناء حجمية كاملة.
-- SYSTEM A (الشخصية AI) = كيان رقمي لا يمثل أي إنسان حقيقي ولا يحل محله.
-- الاختبار تم عبر CI (بناء + اختبارات + APK)، ولا يوجد جهاز/محاكي هنا لقياس الأداء الحقيقي؛ أرقام الأداء أهداف لا قياسات.
+- الهوامش السوداء في الصورة المُرسلة موجودة **داخل ملف الصورة نفسه**؛ التطبيق الآن لا يضيف أي إطار.
+- SYSTEM B (الشخص الحقيقي) = إسقاط **2.5D** بموافقة الطرف الآخر، وليس إعادة بناء حجمية.
+- SYSTEM A (الشخصية AI) = كيان رقمي لا يمثل أي إنسان حقيقي.
+- التحقق تم عبر CI (بناء + اختبارات + APK)؛ لا يوجد جهاز هنا لقياس الأداء الحقيقي.
