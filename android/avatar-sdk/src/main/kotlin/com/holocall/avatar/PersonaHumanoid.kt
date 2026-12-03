@@ -531,8 +531,13 @@ object PersonaHumanoid {
             val ny = n[1]
             val nz = n[2]
             val front = nz > 0.45f
-            // Hair: scalp above the hairline, and the whole back of the head.
-            val isHair = ny > hairLine || (nz < -0.30f && ny > hairLine - 0.55f)
+            // The FACE always keeps a clear forehead: long hair (hairStyle 2)
+            // flows past the sides and the back, never over the eyes.
+            val isHair = if (nz > 0.25f) {
+                ny > 0.38f
+            } else {
+                ny > hairLine || (nz < -0.25f && ny > hairLine - 0.62f)
+            }
             when {
                 isHair -> look.hair
                 // Iris before sclera: the iris disc sits inside the eye opening.
