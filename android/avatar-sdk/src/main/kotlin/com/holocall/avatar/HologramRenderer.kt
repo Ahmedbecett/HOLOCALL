@@ -126,8 +126,6 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     """
 
-        private set
-
     @Volatile private var lastTouchTime = System.currentTimeMillis()
 
     // Peer facial presence (Phase B2) — targets written from the UI/reader
@@ -208,6 +206,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         scanPending = scan
         scanDirty = true
         realisticMode = scan != null
+        if (scan != null) personaIdActive = null
     }
 
     /** True when a scan is currently uploaded and drawable. */

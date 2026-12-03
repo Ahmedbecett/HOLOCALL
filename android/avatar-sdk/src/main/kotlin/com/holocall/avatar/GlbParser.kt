@@ -336,6 +336,7 @@ object GlbParser {
         val bounds: Bounds,
     ) {
         val height: Float get() = bounds.maxY - bounds.minY
+        val minY: Float get() = bounds.minY
         val vertexCount: Int get() = positions.size / 3
         val triangleCount: Int get() = indices.size / 3
     }
@@ -513,7 +514,7 @@ object GlbParser {
         materialIndex: Int,
     ): ByteArray? {
         if (materialIndex < 0) return null
-        runCatching {
+        return runCatching {
             val materials = gltf.optJSONArray("materials") ?: return null
             if (materialIndex >= materials.length()) return null
             val pbr = materials.getJSONObject(materialIndex).optJSONObject("pbrMetallicRoughness")
