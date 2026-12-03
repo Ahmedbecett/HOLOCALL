@@ -1,22 +1,24 @@
 # أحدث نسخة APK — HOLOCALL
 
-## 🧪 نسخة اختبار محرك العمق (MiDaS) — Test build 116
+## 🧪 أحدث نسخة اختبار — Test build 118 (إصلاح الشاشة السوداء + الرسائل + خطأ الذكاء)
 
-> نسخة **اختبار** (Pre-release) لإثبات استخراج خريطة العمق على جهاز حقيقي.
-> ليست الإصدار الرسمي؛ الإصدار الرسمي يبقى build 114 أدناه حتى يصل تقرير الاختبار الناجح.
+> نسخة **اختبار** (Pre-release). الإصدار الرسمي يبقى build 114 أدناه حتى يصل تقرير اختبار العمق على جهاز حقيقي.
 
 **جهازك (arm64-v8a) — الرابط المباشر:**
-https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-2150966-build-116/HOLOCALL-arm64.apk
+https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-e8340aa-build-118/HOLOCALL-arm64.apk
 
 | المعمارية | الحجم | SHA-256 |
 |---|---|---|
-| arm64 | 64,978,112 B | `ee5be67d84f58805eabb0baa4833d3c6a66865b82054a7e324c0bed237f131fb` |
-| arm32 | 51,679,400 B | `ecfac09d7ebfbd6b871d6e0298421300283bbc5841d3c116ac0c6457d11530d2` |
-| x86_64 | 56,052,085 B | `9b1f0e14baf6a0f2b96f7f1680003f7d33805b74f3f3a822c602af790d88738a` |
-| universal | 162,402,135 B | `efa6c2bd30e178dd72fedec047cade1af3320ec054af5741828ca09e6b17416c` |
+| arm64 | 64,982,208 B | `ce3d0dd121fb4aab792f1d7d8ad0d96f34a2c0b56c7e83d80514b65a49d583ef` |
+| arm32 | 51,683,496 B | `3afce47cdc9d3943e9089313deff34a3a15faf0a9c4b3d25a935bb62138bc3e0` |
+| x86_64 | 56,056,181 B | `cd69bf0549fc9aaa4750ff196e9d53953a3330f9b1f1d89075b3f97fc305f964` |
+| universal | 162,406,231 B | `298dacf7086a396a6d52eb6bf15d41f1f6a82544748e5c1b426ad6e46d656bef` |
 
-**الخطوات:** ثبّت ← Settings ← Avatar ← *Depth engine test* ← «تحميل + تحقق» (Wi-Fi) ← «اختبار سريع» ← «صورة من المعرض» ← «مشاركة التقرير».
-صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-2150966-build-116
+**ما أُصلح:** (1) الشاشة السوداء في منصة 3D — ربط كل shader على حدة + بديل بدون قراءة نسيج في الرؤوس + رسالة سبب بدل الصمت؛ (2) فقاعات المحادثة أصبحت تلتصق بالنص (حد 320dp)؛ (3) خطأ الذكاء الاصطناعي صار صادقًا: الخادم يفرّق بين «مفتاح مفقود» و«المزوّد لم يجب»، ويجرّب نموذجًا بديلًا تلقائيًا، و`/api/v1/health` يبلّغ `services.ai` (الحالة الآن: `configured` / `gemini-2.0-flash`).
+
+**ما زال معلّقًا:** إثبات العمق على جهاز حقيقي (Settings ← Avatar ← *Depth engine test*). لذلك هذا البناء ليس رسميًا.
+
+صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-e8340aa-build-118
 
 ---
 
