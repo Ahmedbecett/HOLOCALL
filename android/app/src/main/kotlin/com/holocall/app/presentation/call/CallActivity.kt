@@ -225,6 +225,7 @@ class CallActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.holocall.app.service.CallActivityState.inCall = true
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         audioCaptureCoordinator.beginCall()
@@ -1132,6 +1133,7 @@ class CallActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        com.holocall.app.service.CallActivityState.inCall = false
         callChatViewModel.setChatVisible(false)
         super.onDestroy()
         com.holocall.app.util.CallTonePlayer.stopAll()

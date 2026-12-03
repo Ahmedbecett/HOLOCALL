@@ -52,6 +52,11 @@ class IncomingCallActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_CALL_ID = "callId"
+        /** True while the ring screen is on screen (guards the poller). */
+        @Volatile
+        var isVisible: Boolean = false
+            private set
+
         const val EXTRA_CALLER_ID = "callerId"
         const val EXTRA_CALLER_NAME = "callerName"
         const val EXTRA_CALL_TYPE = "callType"
@@ -77,6 +82,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isVisible = true
 
         // Messenger-style incoming ringtone + vibration
         com.holocall.app.util.CallTonePlayer.playIncoming(this)
@@ -228,6 +234,7 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        isVisible = false
         com.holocall.app.util.CallTonePlayer.stopAll()
         super.onDestroy()
     }

@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import com.holocall.app.presentation.navigation.HolocallNavHost
 import com.holocall.app.util.CrashCatcher
 import com.holocall.design.theme.HolocallTheme
+import kotlinx.coroutines.launch
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -19,6 +21,30 @@ import dagger.hilt.android.AndroidEntryPoint
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @javax.inject.Inject
+    lateinit var incomingCallWatcher: com.holocall.app.service.IncomingCallWatcher
+
+    private var incomingCallJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Ring for incoming calls while this screen is alive. Push (FCM) is the
+     * primary path, but the deployed server has no Firebase service account, so
+     * without this the receiver's phone never rang at all.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (incomingCallJob?.isActive == true) return
+        incomingCallJob = lifecycleScope.launch {
+            incomingCallWatcher.loop()
+        }
+    }
+
+    override fun onPause() {
+        incomingCallJob?.cancel()
+        incomingCallJob = null
+        super.onPause()
+    }
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.holocall.common.util.LanguageManager.wrap(newBase))

@@ -27,6 +27,9 @@ const ACTIVE_CALL_STATUSES: CallStatus[] = [
 /** Statuses that mean "not answered yet" (ring timeout / missed handling). */
 const UNANSWERED_CALL_STATUSES: CallStatus[] = [CallStatus.INITIATED, CallStatus.RINGING];
 
+/** How long an unanswered call keeps ringing (seconds). */
+const RING_TTL_SECONDS = 45;
+
 @Injectable()
 export class CallsService {
   private readonly logger = new Logger(CallsService.name);
@@ -351,9 +354,7 @@ export class CallsService {
           if (call.callerId !== userId && call.receiverId !== userId) {
             throw new ForbiddenException('Not authorized to end this call');
           }
-          if (
-            !ACTIVE_CALL_STATUSES.includes(call.status)
-          ) {
+          if (!ACTIVE_CALL_STATUSES.includes(call.status)) {
             return null;
           }
 
@@ -388,10 +389,7 @@ export class CallsService {
             where: { id: callId },
             select: { status: true },
           });
-          if (
-            current &&
-            !ACTIVE_CALL_STATUSES.includes(current.status)
-          ) {
+          if (current && !ACTIVE_CALL_STATUSES.includes(current.status)) {
             return null;
           }
           throw new BadRequestException('Call state changed while ending; please try again');
@@ -422,6 +420,40 @@ export class CallsService {
         );
       }
     }
+  }
+
+  /**
+   * The call currently ringing for this user, if one exists.
+   *
+   * Only unanswered calls created in the last RING_TTL_SECONDS are returned, so
+   * a stale row can never ring a phone minutes later.
+   */
+  async getIncomingCall(userId: string) {
+    const since = new Date(Date.now() - RING_TTL_SECONDS * 1000);
+    const call = await this.prisma.call.findFirst({
+      where: {
+        receiverId: userId,
+        status: { in: UNANSWERED_CALL_STATUSES },
+        createdAt: { gte: since },
+      },
+      include: {
+        caller: { select: { id: true, username: true, displayName: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!call) return { call: null };
+
+    return {
+      call: {
+        callId: call.id,
+        callType: call.callType,
+        status: call.status,
+        createdAt: call.createdAt,
+        callerId: call.callerId,
+        callerName: call.caller.displayName || call.caller.username,
+      },
+    };
   }
 
   async getCallHistory(userId: string, page: number = 1, limit: number = 20) {

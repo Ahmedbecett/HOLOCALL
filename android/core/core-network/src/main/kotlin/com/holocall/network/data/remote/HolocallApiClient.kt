@@ -168,6 +168,9 @@ interface HolocallApiClient {
     @POST("calls/{id}/end")
     suspend fun endCall(@Path("id") id: String): Response<Unit>
 
+    @GET("calls/incoming")
+    suspend fun getIncomingCall(): Response<IncomingCallResponse>
+
     @GET("calls/history")
     suspend fun getCallHistory(
         @Query("page") page: Int = 1,
