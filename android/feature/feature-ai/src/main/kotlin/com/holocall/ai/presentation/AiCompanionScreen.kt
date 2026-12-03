@@ -196,7 +196,10 @@ fun AiCompanionScreen(
                 .background(HolocallColors.SurfaceDark),
         ) {
             HologramAvatar(
-                modelUrl = null, // procedural 3D humanoid — never blank
+                // A REAL rigged human body per companion (head, face, torso,
+                // arms, legs) built by PersonaHumanoid — no GLB needed, no beam.
+                modelUrl = null,
+                personaId = (persona?.id ?: state.personaId).ifBlank { "NOVA" },
                 speaking = false, // amplitude drives the mouth below, not a fake toggle
                 speakingLevel = state.amplitude,
                 presenceYaw = headYaw,

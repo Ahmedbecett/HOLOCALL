@@ -131,6 +131,24 @@ class HologramRenderer : GLSurfaceView.Renderer {
      * Swap the avatar mesh. Pass `null` to (re)load the procedural fallback
      * humanoid — the hologram NEVER shows a broken experience.
      */
+    /**
+     * Shows one of the built-in AI companions as a REAL human body.
+     *
+     * The AI screen used to fall back to box people, which on a phone reads as
+     * "a blue beam with nothing in it". This builds the rigged humanoid for the
+     * chosen persona (NOVA / ATLAS / LUMI) with its own build, skin, hair and
+     * clothes, and the existing rig pass animates head yaw, jaw and breathing.
+     */
+    fun setPersona(personaId: String?) {
+        val look = PersonaHumanoid.look(personaId)
+        setModel(PersonaHumanoid.build(look))
+        personaIdActive = look.id
+    }
+
+    /** Which companion body is on the stage (null = generic model/GLB). */
+    var personaIdActive: String? = null
+        private set
+
     fun setModel(model: GlbParser.Model?) {
         pendingModel = model ?: GlbParser.buildFallbackHumanoid()
         hasRealModel = model != null

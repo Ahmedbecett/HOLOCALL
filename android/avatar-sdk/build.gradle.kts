@@ -29,6 +29,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // The persona-mesh test is pure Kotlin math; the unused android.jar stubs
+    // simply return defaults instead of throwing.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -58,6 +64,8 @@ dependencies {
 
     // Image
     implementation(libs.coil.compose)
+
+    testImplementation(libs.junit)
 
     // Logging
     implementation(libs.timber)
