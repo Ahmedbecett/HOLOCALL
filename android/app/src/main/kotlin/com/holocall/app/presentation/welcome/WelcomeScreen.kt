@@ -2,24 +2,48 @@ package com.holocall.app.presentation.welcome
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.holocall.design.components.HoloBrandMark
 import com.holocall.design.theme.HolocallColors
-import com.holocall.design.theme.HolocallPrimaryButton
-import com.holocall.design.theme.HolocallSecondaryButton
 
-/**
- * Welcome Screen - First screen for new users.
- * Shows app introduction with login and register buttons.
- */
+/** First-run welcome, rebuilt around the dark neon identity in the supplied reference. */
 @Composable
 fun WelcomeScreen(
     onLogin: () -> Unit,
@@ -30,123 +54,159 @@ fun WelcomeScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        HolocallColors.PrimaryBackground,
-                        HolocallColors.SecondaryBackground,
-                        HolocallColors.PrimaryBackground,
-                    ),
+                    listOf(Color(0xFF040817), Color(0xFF0B1230), HolocallColors.PrimaryBackground),
+                ),
+            )
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF153C93).copy(alpha = 0.34f), Color.Transparent),
+                    radius = 620f,
                 ),
             )
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Skip (per design ref, top-end)
         Text(
             text = "Skip",
             color = HolocallColors.TextSecondary,
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 16.dp, end = 24.dp)
-                .clickable { onLogin() },
+                .padding(top = 12.dp, end = 22.dp)
+                .clickable(onClick = onLogin),
         )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 32.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(Modifier.height(30.dp))
+            HoloBrandMark(Modifier.size(126.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "HOLOCALL",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.2.sp,
+                ),
+                color = Color.White,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("Connect in 3D", color = Color(0xFFB7C9FF), style = MaterialTheme.typography.bodyMedium)
 
-            // Glowing app logo (same art as the splash screen)
+            Spacer(Modifier.height(28.dp))
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(220.dp)
+                        .size(104.dp)
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(
-                                    HolocallColors.PrimaryBlue.copy(alpha = 0.25f),
-                                    androidx.compose.ui.graphics.Color.Transparent,
-                                ),
+                                listOf(HolocallColors.PrimaryBlue.copy(alpha = 0.38f), Color.Transparent),
                             ),
-                            shape = androidx.compose.foundation.shape.CircleShape,
+                            CircleShape,
                         ),
                 )
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(
-                        com.holocall.app.R.drawable.splash_logo,
-                    ),
-                    contentDescription = "HOLOCALL logo",
-                    modifier = Modifier.size(150.dp),
+                Surface(
+                    modifier = Modifier.size(84.dp),
+                    shape = CircleShape,
+                    color = Color(0xFF102450),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, HolocallColors.PrimaryBlue.copy(alpha = 0.55f)),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Person, null, tint = HolocallColors.PrimaryBlue, modifier = Modifier.size(48.dp))
+                    }
+                }
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).size(28.dp),
+                    shape = CircleShape,
+                    color = HolocallColors.PrimaryBlue,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.CameraAlt, "Profile photo", tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Your presence, your way", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Meet face to face, even from far away.", color = HolocallColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+
+            Spacer(Modifier.height(24.dp))
+            WelcomeFeatureCard(
+                icon = Icons.Default.ViewInAr,
+                title = "3D Avatar",
+                subtitle = "Create your own digital presence",
+            )
+            Spacer(Modifier.height(10.dp))
+            WelcomeFeatureCard(
+                icon = Icons.Default.People,
+                title = "Friends & Chats",
+                subtitle = "Find friends and stay close",
+            )
+
+            Spacer(Modifier.height(22.dp))
+            Button(
+                onClick = onLogin,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.horizontalGradient(listOf(HolocallColors.PrimaryBlue, HolocallColors.PrimaryPurple))),
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
+            ) {
+                Text("Login", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Don't have an account? ", color = HolocallColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Sign Up",
+                    color = Color(0xFF66BFFF),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onRegister),
                 )
             }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // App name
-            Text(
-                text = "Welcome to HOLOCALL",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = HolocallColors.TextPrimary,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Tagline (per design ref)
-            Text(
-                text = "3D Calls • Real Presence",
-                style = MaterialTheme.typography.titleMedium,
-                color = HolocallColors.PrimaryBlue,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "More than a call... A real hologram connection",
-                style = MaterialTheme.typography.bodyLarge,
-                color = HolocallColors.TextSecondary,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Description
-            Text(
-                text = "Connect with realistic 3D digital humans. Make calls where you see the person's avatar as if they're standing in front of you.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = HolocallColors.TextSecondary,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Action buttons (language follows the phone; default English)
-            HolocallPrimaryButton(
-                text = "Create Account",
-                onClick = onRegister,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            HolocallSecondaryButton(
-                text = "Sign In",
-                onClick = onLogin,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "Don't have an account? Sign Up",
-                color = HolocallColors.TextSecondary,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.clickable { onRegister() },
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
+@Composable
+private fun WelcomeFeatureCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF111A34).copy(alpha = 0.94f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, HolocallColors.PrimaryBlue.copy(alpha = 0.38f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(HolocallColors.PrimaryBlue.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = Color(0xFF5CCBFF), modifier = Modifier.size(23.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = HolocallColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = HolocallColors.TextSecondary)
         }
     }
 }

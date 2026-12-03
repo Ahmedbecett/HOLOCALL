@@ -85,6 +85,16 @@ data class UserResponse(
     @SerializedName("avatar") val avatar: AvatarSummary?,
 )
 
+data class PublicUserResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("username") val username: String,
+    @SerializedName("displayName") val displayName: String?,
+    @SerializedName("profile") val profile: ProfileResponse?,
+    @SerializedName("avatar") val avatar: AvatarSummary?,
+    @SerializedName("isFriend") val isFriend: Boolean = false,
+    @SerializedName("isOnline") val isOnline: Boolean = false,
+)
+
 data class AvatarSummary(
     @SerializedName("previewStorageKey") val previewStorageKey: String?,
     @SerializedName("processingStatus") val processingStatus: String?,
@@ -346,7 +356,7 @@ data class ConversationResponse(
     @SerializedName("otherUser") val otherUser: ContactResponse?,
     @SerializedName("lastMessage") val lastMessage: LastMessage?,
     @SerializedName("unreadCount") val unreadCount: Int = 0,
-    @SerializedName("groupMembers") val groupMembers: List<ContactResponse> = emptyList(),
+    @SerializedName("groupMembers") val groupMembers: List<ContactResponse>? = emptyList(),
     @SerializedName("pinned") val pinned: Boolean = false,
 )
 

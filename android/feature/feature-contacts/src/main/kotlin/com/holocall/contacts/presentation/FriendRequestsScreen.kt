@@ -133,6 +133,8 @@ fun FriendRequestsScreen(
                                             model = coil.request.ImageRequest.Builder(context)
                                                 .data(mediaUrl)
                                                 .addHeader("Authorization", authHeader)
+                                                .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                                .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                                                 .build(),
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
@@ -205,6 +207,8 @@ fun FriendRequestsScreen(
                                                 model = coil.request.ImageRequest.Builder(context)
                                                     .data(mediaUrl)
                                                     .addHeader("Authorization", authHeader)
+                                                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                                    .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                                                     .build(),
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,

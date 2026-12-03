@@ -3,6 +3,7 @@ package com.holocall.settings.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.holocall.network.data.local.CallPreferences
+import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,10 +16,14 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val callPreferences: CallPreferences,
+    private val apiClient: HolocallApiClient,
 ) : ViewModel() {
 
     private val _settingsState = MutableStateFlow(SettingsState())
     val settingsState: StateFlow<SettingsState> = _settingsState.asStateFlow()
+
+    private val _accountDeletionState = MutableStateFlow(AccountDeletionState())
+    val accountDeletionState: StateFlow<AccountDeletionState> = _accountDeletionState.asStateFlow()
 
     /**
      * Holographic Presence device-mirror CONSENT — persisted in DataStore
@@ -33,6 +38,36 @@ class SettingsViewModel @Inject constructor(
             callPreferences.shareDeviceInfo.collect { enabled ->
                 _settingsState.value = _settingsState.value.copy(shareDeviceInfoEnabled = enabled)
             }
+        }
+    }
+
+    fun deleteAccount() {
+        if (_accountDeletionState.value.isDeleting || _accountDeletionState.value.isComplete) return
+        _accountDeletionState.value = AccountDeletionState(isDeleting = true)
+        viewModelScope.launch {
+            try {
+                val response = apiClient.deleteAccount()
+                if (response.isSuccessful) {
+                    _accountDeletionState.value = AccountDeletionState(isComplete = true)
+                } else {
+                    _accountDeletionState.value = AccountDeletionState(
+                        error = "Account deletion failed (HTTP ${response.code()}). Please try again.",
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _accountDeletionState.value = AccountDeletionState(
+                    error = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Could not delete your account. Check your connection and try again.",
+                )
+            }
+        }
+    }
+
+    fun resetAccountDeletionError() {
+        if (!_accountDeletionState.value.isDeleting && !_accountDeletionState.value.isComplete) {
+            _accountDeletionState.value = AccountDeletionState()
         }
     }
 
@@ -60,6 +95,12 @@ class SettingsViewModel @Inject constructor(
         _settingsState.value = _settingsState.value.copy(language = language)
     }
 }
+
+data class AccountDeletionState(
+    val isDeleting: Boolean = false,
+    val isComplete: Boolean = false,
+    val error: String? = null,
+)
 
 data class SettingsState(
     val autoStartHologram: Boolean = true,

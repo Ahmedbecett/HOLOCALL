@@ -12,7 +12,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
@@ -75,6 +74,17 @@
             android:exported="false"
             android:initOrder="100" />
 
+        <!-- Narrowly scoped temporary capture URI used by Avatar creation. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/avatar_capture_paths" />
+        </provider>
+
         <!-- Firebase's init provider forced to run AFTER ours. -->
         <provider
             android:name="com.google.firebase.provider.FirebaseInitProvider"
@@ -92,7 +102,7 @@
         <!-- Call Service (Foreground) -->
         <service
             android:name=".service.CallService"
-            android:foregroundServiceType="camera|microphone|phoneCall"
+            android:foregroundServiceType="camera|microphone"
             android:exported="false" />
 
         <!-- Firebase Messaging -->

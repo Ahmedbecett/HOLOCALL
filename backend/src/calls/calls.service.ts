@@ -6,6 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { CallStatus } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -67,206 +68,332 @@ export class CallsService {
       throw new BadRequestException('Users must be friends to call each other');
     }
 
-    // Guard against multiple parallel ringing calls between the same pair
-    const activeCall = await this.prisma.call.findFirst({
-      where: {
-        callerId,
-        receiverId: dto.receiverId,
-        status: { in: ['INITIATED', 'RINGING', 'CONNECTED'] },
-      },
-    });
+    const callerName = caller.displayName || caller.username;
+    // The database keeps its three stable CallType enum values. Older Android
+    // clients send STANDARD and the AR UI is a presentation mode on top of the
+    // hologram transport, so normalize them before persistence.
+    const storedCallType =
+      dto.callType === 'STANDARD' ? 'VIDEO' : dto.callType === 'AR' ? 'HOLOGRAM' : dto.callType;
 
-    if (activeCall) {
-      throw new BadRequestException('A call between you two is already active');
-    }
-
-    // Create call record (startedAt is set when the call is ANSWERED)
-    const call = await this.prisma.call.create({
-      data: {
-        callerId,
-        receiverId: dto.receiverId,
-        callType: dto.callType,
-        status: 'RINGING',
-      },
-    });
-
-    // Create session token for the caller
+    // Serialize the active-call check and creation. Block overlapping calls
+    // for either participant, not only duplicate calls between this pair.
+    const participants = [callerId, dto.receiverId];
+    const activeCallWhere = {
+      OR: [{ callerId: { in: participants } }, { receiverId: { in: participants } }],
+      status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+    };
     const sessionToken = uuidv4();
     const sessionTokenHash = crypto.createHash('sha256').update(sessionToken).digest('hex');
 
-    const session = await this.prisma.callSession.create({
-      data: {
-        callId: call.id,
-        userId: callerId,
-        sessionTokenHash,
-        connectionState: 'new',
-        expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000), // 4 hours
-      },
-    });
+    const created = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const activeCall = await tx.call.findFirst({
+            where: activeCallWhere,
+            select: { id: true },
+          });
+          if (activeCall) {
+            throw new BadRequestException(
+              'You or the person you are calling is already in another call',
+            );
+          }
 
+          const call = await tx.call.create({
+            data: {
+              callerId,
+              receiverId: dto.receiverId,
+              callType: storedCallType,
+              status: 'RINGING',
+            },
+          });
+          const session = await tx.callSession.create({
+            data: {
+              callId: call.id,
+              userId: callerId,
+              sessionTokenHash,
+              connectionState: 'new',
+              expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000),
+            },
+          });
+          const notification = await tx.notification.create({
+            data: {
+              userId: dto.receiverId,
+              notificationType: 'INCOMING_CALL',
+              title: `Incoming call from ${callerName}`,
+              body: `${callerName} is calling you`,
+              payload: { callId: call.id, callerId, callerName, callType: dto.callType },
+            },
+          });
+          return { call, session, notification };
+        },
+        { isolationLevel: 'Serializable' },
+      )
+      .catch(async (error: unknown) => {
+        // PostgreSQL may abort one serializable transaction in a race. Turn
+        // that conflict into the same actionable response as the normal guard.
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === 'P2034') {
+          const activeCall = await this.prisma.call.findFirst({
+            where: activeCallWhere,
+            select: { id: true },
+          });
+          if (activeCall)
+            throw new BadRequestException(
+              'You or the person you are calling is already in another call',
+            );
+        }
+        throw error;
+      });
+
+    const { call, session, notification } = created;
     this.logger.log(`Call initiated: ${call.id} from ${callerId} to ${dto.receiverId}`);
-
-    // Persist + push an INCOMING_CALL notification to the receiver
-    // (FCM via ADC; data payload carries callId + callType for the call screen).
-    await this.notifications.createIncomingCallNotification(
-      dto.receiverId,
-      callerId,
-      call.id,
-      caller.displayName || caller.username,
-      dto.callType,
-    );
+    // The call, caller session and incoming notification are one DB commit;
+    // push delivery is best-effort and cannot leave a half-created call.
+    this.notifications.deliverPersistedNotification(dto.receiverId, notification);
 
     return {
       callId: call.id,
       sessionId: session.id,
       sessionToken,
-      callType: call.callType,
+      callType: dto.callType,
       status: call.status,
     };
   }
 
   async acceptCall(userId: string, callId: string) {
-    const call = await this.prisma.call.findUnique({
-      where: { id: callId },
-    });
+    const sessionTokenHash = crypto.createHash('sha256').update(uuidv4()).digest('hex');
 
-    if (!call) {
-      throw new NotFoundException('Call not found');
-    }
+    const accepted = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const call = await tx.call.findUnique({ where: { id: callId } });
+          if (!call) throw new NotFoundException('Call not found');
+          if (call.receiverId !== userId) {
+            throw new ForbiddenException('Not authorized to accept this call');
+          }
+          if (call.status === CallStatus.CONNECTED) {
+            const existingSession = await tx.callSession.findFirst({
+              where: {
+                callId,
+                userId,
+                connectionState: { not: 'closed' },
+                expiresAt: { gt: new Date() },
+              },
+            });
+            if (existingSession) return { call, session: existingSession };
+            throw new BadRequestException('Call is connected on another session');
+          }
 
-    if (call.receiverId !== userId) {
-      throw new ForbiddenException('Not authorized to accept this call');
-    }
+          const otherActiveCall = await tx.call.findFirst({
+            where: {
+              id: { not: callId },
+              OR: [{ callerId: userId }, { receiverId: userId }],
+              status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+            },
+            select: { id: true },
+          });
+          if (otherActiveCall) throw new BadRequestException('You are already in another call');
 
-    if (call.status !== 'RINGING' && call.status !== 'INITIATED') {
-      throw new BadRequestException('Call is not in a state that can be accepted');
-    }
+          const now = new Date();
+          const claim = await tx.call.updateMany({
+            where: {
+              id: callId,
+              receiverId: userId,
+              status: { in: [CallStatus.INITIATED, CallStatus.RINGING] },
+            },
+            data: { status: CallStatus.CONNECTED, startedAt: now, answeredAt: now },
+          });
+          if (claim.count !== 1) {
+            throw new BadRequestException('Call is no longer waiting to be accepted');
+          }
 
-    // Create session for receiver
-    const sessionToken = uuidv4();
-    const sessionTokenHash = crypto.createHash('sha256').update(sessionToken).digest('hex');
+          const updatedCall = await tx.call.findUnique({ where: { id: callId } });
+          if (!updatedCall) throw new NotFoundException('Call not found');
+          const session = await tx.callSession.create({
+            data: {
+              callId,
+              userId,
+              sessionTokenHash,
+              connectionState: 'new',
+              expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000),
+            },
+          });
+          return { call: updatedCall, session };
+        },
+        { isolationLevel: 'Serializable' },
+      )
+      .catch(async (error: unknown) => {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === 'P2034') {
+          const current = await this.prisma.call.findUnique({ where: { id: callId } });
+          if (current?.status === CallStatus.CONNECTED) {
+            const existingSession = await this.prisma.callSession.findFirst({
+              where: {
+                callId,
+                userId,
+                connectionState: { not: 'closed' },
+                expiresAt: { gt: new Date() },
+              },
+            });
+            if (existingSession) return { call: current, session: existingSession };
+          }
+          throw new BadRequestException('Call state changed while accepting; please try again');
+        }
+        throw error;
+      });
 
-    await this.prisma.callSession.create({
-      data: {
-        callId: call.id,
-        userId,
-        sessionTokenHash,
-        connectionState: 'new',
-        expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000),
-      },
-    });
-
-    // Update call
-    const updatedCall = await this.prisma.call.update({
-      where: { id: callId },
-      data: {
-        status: 'CONNECTED',
-        startedAt: new Date(),
-        answeredAt: new Date(),
-      },
-    });
-
-    this.logger.log(`Call accepted: ${callId}`);
-
+    this.logger.log(`Call accepted: ${callId} (session=${accepted.session.id})`);
     return {
-      callId: updatedCall.id,
-      status: updatedCall.status,
-      answeredAt: updatedCall.answeredAt,
-      startedAt: updatedCall.startedAt,
+      callId: accepted.call.id,
+      status: accepted.call.status,
+      answeredAt: accepted.call.answeredAt,
+      startedAt: accepted.call.startedAt,
     };
   }
 
   async rejectCall(userId: string, callId: string) {
-    const call = await this.prisma.call.findUnique({
-      where: { id: callId },
-    });
+    const rejected = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const call = await tx.call.findUnique({ where: { id: callId } });
+          if (!call) throw new NotFoundException('Call not found');
+          if (call.receiverId !== userId) {
+            throw new ForbiddenException('Not authorized to reject this call');
+          }
+          if (call.status === CallStatus.REJECTED || call.status === CallStatus.ENDED) return false;
+          if (call.status === CallStatus.CONNECTED) {
+            throw new BadRequestException('Call already connected — use end instead');
+          }
 
-    if (!call) {
-      throw new NotFoundException('Call not found');
-    }
+          const update = await tx.call.updateMany({
+            where: {
+              id: callId,
+              receiverId: userId,
+              status: { in: [CallStatus.INITIATED, CallStatus.RINGING] },
+            },
+            data: { status: CallStatus.REJECTED, endedAt: new Date(), endReason: 'USER_ENDED' },
+          });
+          if (update.count !== 1) return false;
+          await tx.callSession.updateMany({
+            where: { callId },
+            data: { connectionState: 'closed' },
+          });
+          return true;
+        },
+        { isolationLevel: 'Serializable' },
+      )
+      .catch(async (error: unknown) => {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === 'P2034') {
+          const current = await this.prisma.call.findUnique({
+            where: { id: callId },
+            select: { status: true },
+          });
+          if (current?.status === CallStatus.REJECTED || current?.status === CallStatus.ENDED)
+            return false;
+          if (current?.status === CallStatus.CONNECTED) {
+            throw new BadRequestException('Call already connected — use end instead');
+          }
+          throw new BadRequestException('Call state changed while declining; please try again');
+        }
+        throw error;
+      });
 
-    if (call.receiverId !== userId) {
-      throw new ForbiddenException('Not authorized to reject this call');
-    }
-
-    if (call.status === 'CONNECTED') {
-      throw new BadRequestException('Call already connected — use end instead');
-    }
-
-    if (call.status === 'REJECTED' || call.status === 'ENDED') {
-      return; // idempotent
-    }
-
-    await this.prisma.call.update({
-      where: { id: callId },
-      data: {
-        status: 'REJECTED',
-        endedAt: new Date(),
-        endReason: 'USER_ENDED',
-      },
-    });
-
-    this.logger.log(`Call rejected: ${callId}`);
+    if (rejected) this.logger.log(`Call rejected: ${callId}`);
   }
 
   async endCall(userId: string, callId: string) {
-    const call = await this.prisma.call.findUnique({
-      where: { id: callId },
-    });
+    const ended = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const call = await tx.call.findUnique({ where: { id: callId } });
+          if (!call) throw new NotFoundException('Call not found');
+          if (call.callerId !== userId && call.receiverId !== userId) {
+            throw new ForbiddenException('Not authorized to end this call');
+          }
+          if (
+            ![CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED].includes(call.status)
+          ) {
+            return null;
+          }
 
-    if (!call) {
-      throw new NotFoundException('Call not found');
-    }
+          const wasNeverAnswered =
+            call.status === CallStatus.RINGING || call.status === CallStatus.INITIATED;
+          const update = await tx.call.updateMany({
+            where: {
+              id: callId,
+              status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+            },
+            data: {
+              status: CallStatus.ENDED,
+              endedAt: new Date(),
+              endReason: wasNeverAnswered ? 'TIMEOUT' : 'USER_ENDED',
+            },
+          });
+          if (update.count !== 1) return null;
+          await tx.callSession.updateMany({
+            where: { callId },
+            data: { connectionState: 'closed' },
+          });
+          return { call, wasNeverAnswered };
+        },
+        { isolationLevel: 'Serializable' },
+      )
+      .catch(async (error: unknown) => {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === 'P2034') {
+          const current = await this.prisma.call.findUnique({
+            where: { id: callId },
+            select: { status: true },
+          });
+          if (
+            current &&
+            ![CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED].includes(
+              current.status,
+            )
+          ) {
+            return null;
+          }
+          throw new BadRequestException('Call state changed while ending; please try again');
+        }
+        throw error;
+      });
 
-    if (call.callerId !== userId && call.receiverId !== userId) {
-      throw new ForbiddenException('Not authorized to end this call');
-    }
+    if (!ended) return; // Idempotent; concurrent REST/socket hangups notify once.
+    this.logger.log(`Call ended: ${callId}`);
 
-    if (call.status === 'ENDED' || call.status === 'REJECTED') {
-      return; // idempotent
-    }
-
-    // A ringing call ended by the caller = missed call for the receiver.
-    const wasNeverAnswered = call.status === 'RINGING' || call.status === 'INITIATED';
-
-    await this.prisma.call.update({
-      where: { id: callId },
-      data: {
-        status: 'ENDED',
-        endedAt: new Date(),
-        endReason: wasNeverAnswered ? 'TIMEOUT' : 'USER_ENDED',
-      },
-    });
-
-    // Cleanup sessions
-    await this.prisma.callSession.updateMany({
-      where: { callId },
-      data: { connectionState: 'closed' },
-    });
-
-    if (wasNeverAnswered) {
+    if (ended.wasNeverAnswered) {
       const caller = await this.prisma.user.findUnique({
-        where: { id: call.callerId },
+        where: { id: ended.call.callerId },
         select: { displayName: true, username: true },
       });
 
-      if (call.receiverId === userId && call.callerId !== userId) {
-        // receiver cancelled while ringing — notify caller
+      if (ended.call.receiverId === userId && ended.call.callerId !== userId) {
         await this.notifications.createMissedCallNotification(
-          call.callerId,
-          call.receiverId,
-          await this.displayNameOf(call.receiverId),
+          ended.call.callerId,
+          ended.call.receiverId,
+          await this.displayNameOf(ended.call.receiverId),
         );
       } else if (caller) {
         await this.notifications.createMissedCallNotification(
-          call.receiverId,
-          call.callerId,
+          ended.call.receiverId,
+          ended.call.callerId,
           caller.displayName || caller.username,
         );
       }
     }
-
-    this.logger.log(`Call ended: ${callId}`);
   }
 
   async getCallHistory(userId: string, page: number = 1, limit: number = 20) {

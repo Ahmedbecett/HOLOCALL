@@ -91,7 +91,7 @@ class ContactsViewModel @Inject constructor(
                 is Result.Success -> {
                     val contactsData = result.data.body()
                     if (contactsData != null) {
-                        val contacts = contactsData.items.map { c ->
+                        val contacts = contactsData.items.orEmpty().filterNotNull().map { c ->
                             ContactItem(
                                 id = c.id,
                                 username = c.username,

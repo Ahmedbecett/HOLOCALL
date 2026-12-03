@@ -1,5 +1,7 @@
 package com.holocall.common.util
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * Sealed class representing the result of an operation.
  * Used throughout the app for consistent error handling.
@@ -29,6 +31,8 @@ sealed class Result<out T> {
 suspend fun <T> safeApiCall(call: suspend () -> T): Result<T> {
     return try {
         Result.Success(call())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         Result.Error(e, e.message)
     }

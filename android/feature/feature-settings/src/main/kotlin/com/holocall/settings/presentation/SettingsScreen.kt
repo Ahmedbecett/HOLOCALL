@@ -32,6 +32,56 @@ fun SettingsScreen(
     val settingsState by viewModel?.settingsState?.collectAsState() ?: remember {
         mutableStateOf(SettingsState())
     }
+    val accountDeletion by viewModel?.accountDeletionState?.collectAsState() ?: remember {
+        mutableStateOf(AccountDeletionState())
+    }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var deleteDialogError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountDeletion.isComplete) {
+        if (accountDeletion.isComplete) onDeleteAccount()
+    }
+
+    if (showDeleteConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!accountDeletion.isDeleting) showDeleteConfirmation = false },
+            title = { Text("Delete account?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This will deactivate your account and sign you out. Some information may be retained as described in the service's Privacy Policy.")
+                    (accountDeletion.error ?: deleteDialogError)?.let { message ->
+                        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (accountDeletion.isDeleting) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Deleting account…")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !accountDeletion.isDeleting,
+                    onClick = {
+                        if (viewModel == null) {
+                            deleteDialogError = "Account deletion is unavailable right now. Please try again later."
+                        } else {
+                            deleteDialogError = null
+                            viewModel.deleteAccount()
+                        }
+                    },
+                ) { Text("Delete account", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !accountDeletion.isDeleting,
+                    onClick = { showDeleteConfirmation = false },
+                ) { Text("Cancel") }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -263,7 +313,11 @@ fun SettingsScreen(
                     icon = Icons.Default.Delete,
                     title = "Delete Account",
                     titleColor = HolocallColors.Error,
-                    onClick = onDeleteAccount,
+                    onClick = {
+                        viewModel?.resetAccountDeletionError()
+                        deleteDialogError = null
+                        showDeleteConfirmation = true
+                    },
                 )
                 SettingsItem(
                     icon = Icons.Default.Logout,

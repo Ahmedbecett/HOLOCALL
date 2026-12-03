@@ -14,12 +14,12 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
-import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import timber.log.Timber
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Phase C — Holographic Presence: live background removal of the REMOTE
@@ -43,7 +43,8 @@ import java.util.concurrent.Executors
  * Robustness: GPU delegate falls back to CPU, init failure disables the
  * feature silently (the 3D avatar keeps rendering), empty masks keep the
  * previous cut-out, and per-frame errors are logged, never thrown. The
- * credentials/perf cost is bounded by the ~10 fps sampling cap.
+ * CPU/GPU cost is bounded by a ~5 fps cap and one in-flight inference; slow
+ * phones skip stale video frames instead of accumulating work and latency.
  */
 class LivePersonSegmenter(
     context: Context,
@@ -62,6 +63,9 @@ class LivePersonSegmenter(
 
     @Volatile
     private var lastVideoTsMs = 0L
+
+    /** Only one decoded/segmented frame may be queued or running at a time. */
+    private val processing = AtomicBoolean(false)
 
     /** Attach this sink to the remote speaker's [org.webrtc.VideoTrack]. */
     val videoSink: VideoSink = VideoSink { frame -> onFrame(frame) }
@@ -97,20 +101,24 @@ class LivePersonSegmenter(
     private fun onFrame(frame: VideoFrame) {
         if (closed || segmenter == null) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastSampleMs < SAMPLE_INTERVAL_MS) return // ~10 fps cap
+        if (now - lastSampleMs < SAMPLE_INTERVAL_MS) return // ~5 fps cap
         val tsMs = frame.timestampNs / 1_000_000L
         if (tsMs <= lastVideoTsMs) return // VIDEO mode: strictly increasing
+        if (!processing.compareAndSet(false, true)) return // drop frames while segmentation is busy
         val i420 = try {
             frame.buffer.toI420()
         } catch (t: Throwable) {
+            processing.set(false)
             Timber.w(t, "LivePerson: toI420 failed")
             return
-        } ?: return
+        }
+        if (i420 == null) {
+            processing.set(false)
+            return
+        }
         lastSampleMs = now
         lastVideoTsMs = tsMs
 
-        // We own the converted buffer when it came from a texture frame.
-        val owned = frame.buffer !is JavaI420Buffer
         val w = i420.width
         val h = i420.height
         val rotation = frame.rotation
@@ -119,26 +127,62 @@ class LivePersonSegmenter(
         val vStride = i420.strideV
         val chromaW = (w + 1) / 2
         val chromaH = (h + 1) / 2
-        val y = ByteArray(yStride * h)
-        val u = ByteArray(uStride * chromaH)
-        val v = ByteArray(vStride * chromaH)
-        i420.dataY.rewind(); i420.dataY.get(y)
-        i420.dataU.rewind(); i420.dataU.get(u)
-        i420.dataV.rewind(); i420.dataV.get(v)
-        if (owned) i420.release()
+        val planes = try {
+            val y = ByteArray(yStride * h)
+            val u = ByteArray(uStride * chromaH)
+            val v = ByteArray(vStride * chromaH)
+            val yData = i420.dataY.duplicate().apply { rewind() }
+            val uData = i420.dataU.duplicate().apply { rewind() }
+            val vData = i420.dataV.duplicate().apply { rewind() }
+            yData.get(y)
+            uData.get(u)
+            vData.get(v)
+            Triple(y, u, v)
+        } catch (t: Throwable) {
+            processing.set(false)
+            Timber.w(t, "LivePerson: I420 plane copy failed")
+            return
+        } finally {
+            // toI420() returns a reference the caller must release, including direct I420 buffers.
+            i420.release()
+        }
+        val (y, u, v) = planes
 
-        executor.execute {
-            if (closed) return@execute
-            try {
-                val rotated = decodeRotated(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH, rotation)
-                    ?: return@execute
-                val srcAspect = rotated.width.toFloat() / rotated.height.toFloat()
-                val scaled = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
-                val cutout = segmentToCutout(scaled, tsMs) ?: return@execute
-                onPerson(cutout, srcAspect)
-            } catch (t: Throwable) {
-                Timber.w(t, "LivePerson frame failed")
+        try {
+            executor.execute {
+                if (closed) {
+                    processing.set(false)
+                    return@execute
+                }
+                try {
+                    val rotated = decodeRotated(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH, rotation)
+                        ?: return@execute
+                    try {
+                        val srcAspect = rotated.width.toFloat() / rotated.height.toFloat()
+                        val scaled = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
+                        try {
+                            val cutout = segmentToCutout(scaled, tsMs) ?: return@execute
+                            try {
+                                if (!closed) onPerson(cutout, srcAspect) else cutout.recycle()
+                            } catch (t: Throwable) {
+                                cutout.recycle()
+                                throw t
+                            }
+                        } finally {
+                            if (scaled !== rotated && !scaled.isRecycled) scaled.recycle()
+                        }
+                    } finally {
+                        if (!rotated.isRecycled) rotated.recycle()
+                    }
+                } catch (t: Throwable) {
+                    Timber.w(t, "LivePerson frame failed")
+                } finally {
+                    processing.set(false)
+                }
             }
+        } catch (t: Throwable) {
+            processing.set(false)
+            Timber.w(t, "LivePerson segmentation executor unavailable")
         }
     }
 
@@ -153,17 +197,19 @@ class LivePersonSegmenter(
         val nv21 = i420ToNv21(y, u, v, w, h, chromaW, chromaH, yStride, uStride, vStride)
         val jpeg = ByteArrayOutputStream().use { out ->
             YuvImage(nv21, ImageFormat.NV21, w, h, null)
-                .compressToJpeg(Rect(0, 0, w, h), 85, out)
+                .compressToJpeg(Rect(0, 0, w, h), 75, out)
             out.toByteArray()
         }
         val raw = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
         if (rotation == 0) return raw
         val m = Matrix().apply { postRotate(rotation.toFloat()) }
-        return try {
+        val rotated = try {
             Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
         } catch (_: Throwable) {
             raw
         }
+        if (rotated !== raw && !raw.isRecycled) raw.recycle()
+        return rotated
     }
 
     /** I420 (planar) -> NV21 (Y + interleaved VU). */
@@ -174,8 +220,11 @@ class LivePersonSegmenter(
         yStride: Int, uStride: Int, vStride: Int,
     ): ByteArray {
         val out = ByteArray(w * h + chromaW * chromaH * 2)
-        System.arraycopy(y, 0, out, 0, w * h)
-        var pos = w * h
+        var pos = 0
+        for (row in 0 until h) {
+            System.arraycopy(y, row * yStride, out, pos, w)
+            pos += w
+        }
         for (row in 0 until chromaH) {
             for (col in 0 until chromaW) {
                 out[pos++] = v[row * vStride + col]
@@ -237,7 +286,7 @@ class LivePersonSegmenter(
 
     companion object {
         private const val MODEL_ASSET = "models/selfie_segmenter_landscape.tflite"
-        private const val SAMPLE_INTERVAL_MS = 100L // ~10 fps
+        private const val SAMPLE_INTERVAL_MS = 200L // ~5 fps; slow devices drop extra frames
         private const val WORK_W = 256 // SelfieSegmenter Landscape input
         private const val WORK_H = 144
     }

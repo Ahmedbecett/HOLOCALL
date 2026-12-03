@@ -75,12 +75,16 @@ export class NotificationsService {
       },
     });
 
-    // Fire-and-forget push delivery — a failed push never breaks the caller.
-    this.deliverPush(userId, notification).catch((e) =>
-      this.logger.warn(`Push delivery for ${notification.id} failed: ${e?.message || e}`),
-    );
-
+    this.deliverPersistedNotification(userId, notification);
     return notification;
+  }
+
+  /** Dispatch a notification that has already been committed to the database. */
+  deliverPersistedNotification(userId: string, notification: Notification): void {
+    // Fire-and-forget push delivery — a failed push never breaks the caller.
+    this.deliverPush(userId, notification).catch((error) =>
+      this.logger.warn(`Push delivery for ${notification.id} failed: ${error?.message || error}`),
+    );
   }
 
   /**

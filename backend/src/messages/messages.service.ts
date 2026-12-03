@@ -126,19 +126,44 @@ export class MessagesService {
       if (uniqueIds.length === 0) {
         throw new BadRequestException('Group needs at least one other member');
       }
-      for (const friendId of uniqueIds) {
-        const friendship = await this.prisma.friendship.findFirst({
+      const [friendships, activeMembers, blocks] = await Promise.all([
+        this.prisma.friendship.findMany({
           where: {
             status: 'ACCEPTED',
             OR: [
-              { requesterId: userId, receiverId: friendId },
-              { requesterId: friendId, receiverId: userId },
+              { requesterId: userId, receiverId: { in: uniqueIds } },
+              { receiverId: userId, requesterId: { in: uniqueIds } },
             ],
           },
-        });
-        if (!friendship) {
-          throw new BadRequestException('Group members must be accepted friends');
-        }
+          select: { requesterId: true, receiverId: true },
+        }),
+        this.prisma.user.findMany({
+          where: { id: { in: uniqueIds }, accountStatus: 'ACTIVE' },
+          select: { id: true },
+        }),
+        this.prisma.block.findMany({
+          where: {
+            OR: [
+              { blockerId: userId, blockedUserId: { in: uniqueIds } },
+              { blockedUserId: userId, blockerId: { in: uniqueIds } },
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
+      const acceptedIds = new Set(
+        friendships.map((friendship) =>
+          friendship.requesterId === userId ? friendship.receiverId : friendship.requesterId,
+        ),
+      );
+      if (activeMembers.length !== uniqueIds.length) {
+        throw new NotFoundException('One or more group members are not active');
+      }
+      if (uniqueIds.some((id) => !acceptedIds.has(id))) {
+        throw new BadRequestException('Group members must be accepted friends');
+      }
+      if (blocks.length > 0) {
+        throw new ForbiddenException('A blocked user cannot be added to this group');
       }
       const group = await this.prisma.conversation.create({
         data: {
@@ -169,30 +194,19 @@ export class MessagesService {
     if (!dto.otherUserId) {
       throw new BadRequestException('otherUserId (direct) or groupMemberIds (group) is required');
     }
-    const otherUserId: string = dto.otherUserId;
+    const otherUserId = dto.otherUserId;
+    if (otherUserId === userId)
+      throw new BadRequestException('Cannot create a conversation with yourself');
 
-    // Check if conversation already exists between these users
-    const existing = await this.prisma.conversation.findFirst({
-      where: {
-        conversationType: 'DIRECT',
-        members: {
-          every: {
-            userId: { in: [userId, otherUserId] },
-          },
-        },
-        AND: {
-          members: {
-            some: { userId },
-          },
-        },
-      },
+    const otherUser = await this.prisma.user.findUnique({
+      where: { id: otherUserId },
+      select: { id: true, accountStatus: true, profile: { select: { privacySettings: true } } },
     });
-
-    if (existing) {
-      return existing;
+    if (!otherUser || otherUser.accountStatus !== 'ACTIVE') {
+      throw new NotFoundException('User not found');
     }
 
-    // Check block status
+    // A block revokes access even to an old direct conversation.
     const block = await this.prisma.block.findFirst({
       where: {
         OR: [
@@ -200,22 +214,56 @@ export class MessagesService {
           { blockerId: userId, blockedUserId: otherUserId },
         ],
       },
+      select: { id: true },
     });
+    if (block) throw new ForbiddenException('Cannot create conversation with this user');
 
-    if (block) {
-      throw new BadRequestException('Cannot create conversation with this user');
-    }
-
-    const conversation = await this.prisma.conversation.create({
-      data: {
+    const existing = await this.prisma.conversation.findFirst({
+      where: {
         conversationType: 'DIRECT',
-        members: {
-          create: [{ userId }, { userId: otherUserId }],
-        },
+        AND: [
+          { members: { some: { userId } } },
+          { members: { some: { userId: otherUserId } } },
+          { members: { every: { userId: { in: [userId, otherUserId] } } } },
+        ],
       },
     });
+    if (existing) return existing;
 
-    return conversation;
+    const friendship = await this.prisma.friendship.findFirst({
+      where: {
+        status: 'ACCEPTED',
+        OR: [
+          { requesterId: userId, receiverId: otherUserId },
+          { requesterId: otherUserId, receiverId: userId },
+        ],
+      },
+      select: { id: true },
+    });
+    const privacy = otherUser.profile?.privacySettings;
+    const settings =
+      privacy && typeof privacy === 'object' && !Array.isArray(privacy)
+        ? (privacy as Record<string, unknown>)
+        : {};
+    const profileVisibility =
+      typeof settings.profileVisibility === 'string'
+        ? settings.profileVisibility.trim().toLowerCase()
+        : 'public';
+    if (
+      !friendship &&
+      (settings.allowStrangers === false ||
+        profileVisibility === 'friends' ||
+        profileVisibility === 'private')
+    ) {
+      throw new ForbiddenException('This user only accepts messages from friends');
+    }
+
+    return this.prisma.conversation.create({
+      data: {
+        conversationType: 'DIRECT',
+        members: { create: [{ userId }, { userId: otherUserId }] },
+      },
+    });
   }
 
   async getMessages(userId: string, conversationId: string, page: number = 1, limit: number = 50) {
@@ -325,6 +373,76 @@ export class MessagesService {
       throw new ForbiddenException('Not a member of this conversation');
     }
 
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { conversationType: true, members: { select: { userId: true } } },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (conversation.conversationType === 'DIRECT') {
+      const peerId = conversation.members.find((member) => member.userId !== userId)?.userId;
+      if (peerId) {
+        const block = await this.prisma.block.findFirst({
+          where: {
+            OR: [
+              { blockerId: userId, blockedUserId: peerId },
+              { blockerId: peerId, blockedUserId: userId },
+            ],
+          },
+          select: { id: true },
+        });
+        if (block) throw new ForbiddenException('Cannot send messages to this user');
+      }
+    }
+
+    // Uploaded media is private by default. A sender may attach a media row
+    // they own, or forward one they can already view in another conversation;
+    // arbitrary UUIDs must never make another user's object shareable.
+    const mediaKey = dto.mediaStorageKey?.trim() || null;
+    const attachmentTypes = ['IMAGE', 'AUDIO', 'FILE'];
+    if (attachmentTypes.includes(dto.messageType) && !mediaKey) {
+      throw new BadRequestException('An uploaded media key is required for this message type');
+    }
+    if (mediaKey) {
+      if (!attachmentTypes.includes(dto.messageType)) {
+        throw new BadRequestException('This message type cannot contain an attachment');
+      }
+      if (!mediaKey.startsWith('db:')) {
+        throw new BadRequestException('Unsupported media storage key');
+      }
+      const mediaId = mediaKey.slice(3);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mediaId)) {
+        throw new BadRequestException('Invalid media identifier');
+      }
+      const media = await this.prisma.media.findUnique({
+        where: { id: mediaId },
+        select: { id: true, ownerId: true, mime: true },
+      });
+      if (!media) throw new NotFoundException('Uploaded media not found');
+      if (media.ownerId !== userId) {
+        const previouslyShared = await this.prisma.message.findFirst({
+          where: {
+            mediaStorageKey: mediaKey,
+            deletedAt: null,
+            conversation: { members: { some: { userId } } },
+          },
+          select: { id: true },
+        });
+        if (!previouslyShared) throw new ForbiddenException('You cannot share this media');
+      }
+      if (dto.messageType === 'IMAGE' && !media.mime.startsWith('image/')) {
+        throw new BadRequestException('IMAGE messages require an image attachment');
+      }
+      if (dto.messageType === 'AUDIO' && !media.mime.startsWith('audio/')) {
+        throw new BadRequestException('AUDIO messages require an audio attachment');
+      }
+      if (
+        dto.messageType === 'FILE' &&
+        (media.mime.startsWith('image/') || media.mime.startsWith('audio/'))
+      ) {
+        throw new BadRequestException('Use the matching IMAGE or AUDIO message type');
+      }
+    }
+
     // Build message payload (encrypted in production)
     const encryptedPayload = {
       content: dto.content || null,
@@ -342,7 +460,7 @@ export class MessagesService {
           senderId: userId,
           messageType: dto.messageType,
           encryptedPayload,
-          mediaStorageKey: dto.mediaStorageKey || null,
+          mediaStorageKey: mediaKey,
           status: 'scheduled',
           scheduledAt: schedAt,
         },
@@ -359,7 +477,7 @@ export class MessagesService {
         senderId: userId,
         messageType: dto.messageType,
         encryptedPayload,
-        mediaStorageKey: dto.mediaStorageKey || null,
+        mediaStorageKey: mediaKey,
       },
       include: {
         sender: {

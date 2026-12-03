@@ -30,7 +30,7 @@ export class ContactsService {
             id: true,
             username: true,
             displayName: true,
-            profile: { select: { profileImageKey: true } },
+            profile: { select: { profileImageKey: true, privacySettings: true } },
             avatar: { select: { previewStorageKey: true, processingStatus: true } },
             lastSeenAt: true,
           },
@@ -40,7 +40,7 @@ export class ContactsService {
             id: true,
             username: true,
             displayName: true,
-            profile: { select: { profileImageKey: true } },
+            profile: { select: { profileImageKey: true, privacySettings: true } },
             avatar: { select: { previewStorageKey: true, processingStatus: true } },
             lastSeenAt: true,
           },
@@ -54,12 +54,21 @@ export class ContactsService {
     // Map to contact format
     const contacts = friendships.map((f) => {
       const contact = f.requesterId === userId ? f.receiver : f.requester;
-      const isOnline = contact.lastSeenAt
-        ? Date.now() - new Date(contact.lastSeenAt).getTime() < 120_000
-        : false;
+      const privacy = contact.profile?.privacySettings;
+      const settings =
+        privacy && typeof privacy === 'object' && !Array.isArray(privacy)
+          ? (privacy as Record<string, unknown>)
+          : {};
+      const showOnline = settings.showOnline !== false;
+      const isOnline = Boolean(
+        showOnline && contact.lastSeenAt && Date.now() - contact.lastSeenAt.getTime() < 120_000,
+      );
+      const { lastSeenAt, profile, ...safeContact } = contact;
+      void lastSeenAt;
       return {
         friendshipId: f.id,
-        ...contact,
+        ...safeContact,
+        profile: profile ? { profileImageKey: profile.profileImageKey } : null,
         isOnline,
         friendshipCreatedAt: f.createdAt,
       };
@@ -139,69 +148,71 @@ export class ContactsService {
 
     // Serialize the check-then-write so two concurrent sends cannot both
     // create rows for the same pair (server-side truth, not UI state).
-    const friendship = await this.prisma.$transaction(
-      async (tx) => {
-        const existing = await tx.friendship.findFirst({
-          where: {
-            OR: [
-              { requesterId: userId, receiverId },
-              { requesterId: receiverId, receiverId: userId },
-            ],
-          },
-        });
+    const friendship = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const existing = await tx.friendship.findFirst({
+            where: {
+              OR: [
+                { requesterId: userId, receiverId },
+                { requesterId: receiverId, receiverId: userId },
+              ],
+            },
+          });
 
-        if (existing) {
-          if (existing.status === 'ACCEPTED') {
-            throw new ConflictException('Already friends');
+          if (existing) {
+            if (existing.status === 'ACCEPTED') {
+              throw new ConflictException('Already friends');
+            }
+            if (existing.status === 'PENDING') {
+              // Same-direction pending: duplicate. Opposite-direction pending:
+              // the other user already requested me — surface it either way.
+              throw new ConflictException('Friend request already pending');
+            }
+            if (existing.status === 'BLOCKED') {
+              throw new BadRequestException('Cannot send request to this user');
+            }
+            // REJECTED: the receiver declined earlier. Re-sending is allowed —
+            // reset the SAME-direction row back to PENDING (no duplicate row,
+            // no unique-constraint 500).
+            if (
+              existing.status === 'REJECTED' &&
+              existing.requesterId === userId &&
+              existing.receiverId === receiverId
+            ) {
+              return tx.friendship.update({
+                where: { id: existing.id },
+                data: { status: 'PENDING' },
+              });
+            }
+            // REJECTED in the opposite direction: the unique constraint is
+            // directional, so a fresh request from me is a new, valid row.
           }
-          if (existing.status === 'PENDING') {
-            // Same-direction pending: duplicate. Opposite-direction pending:
-            // the other user already requested me — surface it either way.
-            throw new ConflictException('Friend request already pending');
-          }
-          if (existing.status === 'BLOCKED') {
-            throw new BadRequestException('Cannot send request to this user');
-          }
-          // REJECTED: the receiver declined earlier. Re-sending is allowed —
-          // reset the SAME-direction row back to PENDING (no duplicate row,
-          // no unique-constraint 500).
-          if (
-            existing.status === 'REJECTED' &&
-            existing.requesterId === userId &&
-            existing.receiverId === receiverId
-          ) {
-            return tx.friendship.update({
-              where: { id: existing.id },
-              data: { status: 'PENDING' },
-            });
-          }
-          // REJECTED in the opposite direction: the unique constraint is
-          // directional, so a fresh request from me is a new, valid row.
+
+          return tx.friendship.create({
+            data: {
+              requesterId: userId,
+              receiverId,
+              status: 'PENDING',
+            },
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      )
+      .catch((err) => {
+        // Last-resort guard for the directional unique constraint under a
+        // race (two concurrent sends of the same pair+direction). Any other
+        // error is a real failure — rethrow it untouched.
+        if (err instanceof ConflictException || err instanceof BadRequestException) throw err;
+        if (
+          typeof err === 'object' &&
+          err !== null &&
+          (err as { code?: string }).code === 'P2002'
+        ) {
+          throw new ConflictException('Friend request already exists');
         }
-
-        return tx.friendship.create({
-          data: {
-            requesterId: userId,
-            receiverId,
-            status: 'PENDING',
-          },
-        });
-      },
-      { isolationLevel: 'Serializable' },
-    ).catch((err) => {
-      // Last-resort guard for the directional unique constraint under a
-      // race (two concurrent sends of the same pair+direction). Any other
-      // error is a real failure — rethrow it untouched.
-      if (err instanceof ConflictException || err instanceof BadRequestException) throw err;
-      if (
-        typeof err === 'object' &&
-        err !== null &&
-        (err as { code?: string }).code === 'P2002'
-      ) {
-        throw new ConflictException('Friend request already exists');
-      }
-      throw err;
-    });
+        throw err;
+      });
 
     const requester = await this.prisma.user.findUnique({
       where: { id: userId },
