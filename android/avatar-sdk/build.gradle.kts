@@ -66,6 +66,9 @@ dependencies {
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
+    // Real org.json for the unit tests: the android.jar stubs return defaults,
+    // which would make every GLB look empty.
+    testImplementation("org.json:json:20240303")
 
     // Logging
     implementation(libs.timber)

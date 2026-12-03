@@ -392,8 +392,9 @@ object GlbParser {
             ?: throw IllegalArgumentException("primitive has no attributes")
         val positionIndex = attributes.optInt("POSITION", -1)
         if (positionIndex < 0) throw IllegalArgumentException("primitive has no POSITION")
-        val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
-        val positions = readVec3(gltf, bin, positionIndex, identity)
+        // Parse in the mesh's own space: no node transform, and no android.opengl
+        // call, so the same code is verifiable in a plain JVM unit test.
+        val positions = readVec3(gltf, bin, positionIndex, IDENTITY)
             ?: throw IllegalArgumentException("unsupported POSITION accessor")
 
         val vertexCount = positions.size / 3
@@ -1277,6 +1278,13 @@ object GlbParser {
     }
 
     /** Read a VEC3 float accessor and transform every element by [matrix]. */
+    private val IDENTITY = floatArrayOf(
+        1f, 0f, 0f, 0f,
+        0f, 1f, 0f, 0f,
+        0f, 0f, 1f, 0f,
+        0f, 0f, 0f, 1f,
+    )
+
     private fun readVec3(gltf: JSONObject, bin: ByteBuffer, accessorIndex: Int, matrix: FloatArray): FloatArray? {
         val info = readAccessorInfo(gltf, accessorIndex)
         if (info.components != 3 || info.componentType != 5126 || info.count > MAX_VERTICES) return null
