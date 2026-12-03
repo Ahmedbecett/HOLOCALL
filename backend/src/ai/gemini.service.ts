@@ -234,6 +234,68 @@ export class GeminiService {
     return null;
   }
 
+  /**
+   * Live health probe for the AI provider.
+   *
+   * Returns the provider's REAL HTTP status instead of a guess: a 503 shown to
+   * the user can then be traced to an invalid key (400/403), a missing model
+   * (404), a quota (429) or a timeout — never hidden behind "service
+   * unavailable". The API key is never echoed; only status + a short reason.
+   */
+  async probe(): Promise<{
+    configured: boolean;
+    model: string;
+    reachable: boolean;
+    status: number;
+    detail: string;
+  }> {
+    if (!this.apiKey) {
+      return {
+        configured: false,
+        model: this.model,
+        reachable: false,
+        status: 0,
+        detail: 'GEMINI_API_KEY is not set at runtime',
+      };
+    }
+    const url = `${this.baseUrl}/models/${this.model}:generateContent?key=${encodeURIComponent(
+      this.apiKey,
+    )}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+          generationConfig: { maxOutputTokens: 1, temperature: 0 },
+        }),
+        signal: controller.signal,
+      });
+      const body = await response.text().catch(() => '');
+      return {
+        configured: true,
+        model: this.model,
+        reachable: response.ok,
+        status: response.status,
+        // Provider error bodies never contain our key; still, keep it short.
+        detail: response.ok ? 'ok' : body.slice(0, 240).replace(/\s+/g, ' '),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        configured: true,
+        model: this.model,
+        reachable: false,
+        status: 0,
+        detail: `request failed: ${message}`,
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   /** One request against one model; never throws. */
   private async callModel(
     model: string,

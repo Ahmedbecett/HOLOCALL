@@ -29,6 +29,8 @@ enum class HologramLoadState { LOADING, READY, FALLBACK }
 @Composable
 fun HologramAvatar(
     modelUrl: String?,
+    /** When set, the stage shows this AI companion's human body instead of a GLB. */
+    personaId: String? = null,
     modifier: Modifier = Modifier,
     speaking: Boolean = false,
     speakingLevel: Float = 0f,
@@ -89,7 +91,7 @@ fun HologramAvatar(
                 setPresence(presenceYaw, presenceRoll, presenceSmile)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
-                setModelUrl(modelUrl)
+                if (personaId != null) setPersona(personaId) else setModelUrl(modelUrl)
             }
         },
         onRelease = { it.dispose() },
@@ -104,7 +106,9 @@ fun HologramAvatar(
             view.setBackgroundStyle(backgroundStyle)
             view.setLivePerson(livePerson, livePersonAspect)
             view.setLivePersonDepth(livePersonDepth)
-            if (view.currentUrl != modelUrl) {
+            if (personaId != null) {
+                view.setPersona(personaId)
+            } else if (view.currentUrl != modelUrl) {
                 view.setModelUrl(modelUrl)
             }
         },

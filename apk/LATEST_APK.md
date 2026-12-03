@@ -1,24 +1,26 @@
 # أحدث نسخة APK — HOLOCALL
 
-## 🧪 أحدث نسخة اختبار — Test build 121 (المكالمات + 3D + AI + المظهر)
+## 🧪 أحدث نسخة اختبار — Test build 125 (المكالمات ترن فعلاً + 3D + AI + المظهر)
 
-> نسخة **اختبار** (Pre-release). الإصدار الرسمي يبقى build 114 أدناه حتى تنجح الاختبارات على جهازين.
+> نسخة **اختبار** (Pre-release). الإصدار الرسمي يبقى build 114 أدناه حتى نجاح اختبار جهازين.
 
 **جهازك (arm64-v8a) — الرابط المباشر:**
-https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-0ff2402-build-121/HOLOCALL-arm64.apk
+https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-b823c65-build-125/HOLOCALL-arm64.apk
 
 | المعمارية | الحجم | SHA-256 |
 |---|---|---|
-| arm64 | 65,002,688 B | `1c09838463434ee46d815c9300e91a69d631d71902f5e52d56d938f293aa7e85` |
-| arm32 | 51,703,976 B | `deed1e9ef7c9d019d3b90d22b2ade7bc3b1c0263fc7513e50f50690c8477e076` |
-| x86_64 | 56,076,661 B | `618258a36416afa2eb1c99ddbdddb474dcfeab94c451921e6663f8e85fcf788b` |
-| universal | 162,426,711 B | `51f43ba84bce0d5b8c6d4b96a939db44bcc22f3cf6318521cb01e093b19234b2` |
+| arm64 | 65,006,784 B | `7f13075786b211375c720220533c21abbe55f67b30958eb028d7518aff666988` |
+| arm32 | 51,708,072 B | `7db780b4380f634e50df93edbe73cb13ec3c5d061912b9c41b4fe74bd8dea1e8` |
+| x86_64 | 56,080,757 B | `6dc6169fa59b4a2466f5ae1928e0ce7a434e6a9783259b94e67b5e58df8383f3` |
+| universal | 162,430,807 B | `20c2eab2987080db44a3f84cb2e97f54f4c12263b2880bb7280a44915727f5e7` |
 
-**ما أُصلح جذريًا:** (1) أزرار المكالمات — أخطاء البدء كانت تُبتلع، الآن Snackbar عربي + خيار «Voice Call» المفقود + زر فيديو صريح + سماح الخادم بالمكالمة بين من يملكان محادثة؛ (2) `uDepthOn has unmatched precision qualifier` — دقة صريحة لكل uniform/varying مشترك في البرامج الستة + أداة فحص في CI تُعيد إنتاج الخطأ على الشيفرة القديمة؛ (3) الإرسال المكرر في المحادثة (قفل ذرّي + نافذة 2 ثانية) وتحديث الوارد كل 2 ثانية؛ (4) المظهر System/Light/Dark بمصدر ألوان واحد بدل تثبيت الداكن؛ (5) HOLOCALL AI: إعادة محاولة + رسائل صادقة + `/health` يبلّغ `services.ai` (الآن: configured / gemini-2.0-flash).
+**الجديد في 125:** المستقبِل صار يرن فعلاً — `GET /calls/incoming` + `IncomingCallWatcher` كل 3ث (كان الرن معتمدًا على FCM وحده، والخادم بلا حساب خدمة Firebase فلم يصل أي رن). + حارس `callId` يمنع شاشة مكالمة وهمية.
+**المدموج من قبل:** إصلاح `uDepthOn` precision (بأداة فحص في CI)، أزرار المكالمات برسائل عربية + خيار Voice، منع تكرار الرسائل، تحديث الوارد 2ث، مظهر System/Light/Dark، وإعادة محاولة AI.
 
-**ما لم يُثبت:** المكالمات الفعلية بين جهازين، و3D بينهما، وتقرير Depth engine test — راجع `docs/DEVICE_TEST_MATRIX.md`.
+**ما لم يُثبت:** مكالمة فعلية بين جهازين، الرن والتطبيق مغلق (يحتاج سر Firebase)، 3D بين جهازين، وتقرير Depth engine test.
+التقرير الشامل: `docs/FULL_AUDIT_REPORT_AR.md`.
 
-صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-0ff2402-build-121
+صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-b823c65-build-125
 
 ---
 

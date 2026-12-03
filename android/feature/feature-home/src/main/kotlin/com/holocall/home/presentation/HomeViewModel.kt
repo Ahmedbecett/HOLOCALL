@@ -216,12 +216,22 @@ class HomeViewModel @Inject constructor(
                     apiClient.createCall(CreateCallRequest(receiverId = contactId, callType = callType))
                 }) {
                     is Result.Success -> {
-                        val call = result.data.body()
-                        if (call != null && call.callId.isNotBlank()) {
+                        val response = result.data
+                        val call = response.body()
+                        if (response.isSuccessful && call != null && call.callId.isNotBlank()) {
                             onCallReady(call)
                         } else {
-                            Timber.w("createCall returned empty body")
-                            reportCallFailure("استجاب الخادم بدون بيانات مكالمة — أعد المحاولة")
+                            // Retrofit returns a null body for every non-2xx answer, so
+                            // "no call data" hid the real reason (403/404/400). Report
+                            // the HTTP code and the server's own sentence instead.
+                            val serverBody = runCatching { response.errorBody()?.string() }
+                                .getOrNull().orEmpty()
+                            val serverReason = serverMessageOf(serverBody)
+                            Timber.w("createCall failed: HTTP ${response.code()} $serverReason")
+                            reportCallFailure(
+                                "تعذّر بدء المكالمة (HTTP ${response.code()})" +
+                                    if (serverReason.isBlank()) "" else ": $serverReason",
+                            )
                         }
                     }
                     is Result.Error -> {
@@ -234,6 +244,21 @@ class HomeViewModel @Inject constructor(
                 callStartInFlight.set(false)
             }
         }
+    }
+
+    /** Reads `message` out of a NestJS error body (string or array of strings). */
+    private fun serverMessageOf(body: String): String {
+        if (body.isBlank()) return ""
+        return runCatching {
+            val json = org.json.JSONObject(body)
+            when (val message = json.opt("message")) {
+                is String -> message
+                is org.json.JSONArray -> (0 until message.length())
+                    .mapNotNull { index -> message.optString(index).takeIf { it.isNotBlank() } }
+                    .joinToString("، ")
+                else -> json.optString("error", "")
+            }
+        }.getOrDefault("")
     }
 
     /** Turns the API/transport failure into a sentence the user can act on. */

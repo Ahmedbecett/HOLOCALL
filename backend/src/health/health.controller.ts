@@ -4,6 +4,7 @@ import { Public } from '../common/decorators/public.decorator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { CockroachdbService } from '../common/cockroach/cockroachdb.service';
 import { AppwriteService } from '../appwrite/appwrite.service';
+import { GeminiService } from '../ai/gemini.service';
 
 @ApiTags('health')
 @Controller('health')
@@ -12,6 +13,7 @@ export class HealthController {
     private readonly prisma: PrismaService,
     private readonly cockroachdb: CockroachdbService,
     private readonly appwrite: AppwriteService,
+    private readonly gemini: GeminiService,
   ) {}
 
   @Get('time')
@@ -20,6 +22,19 @@ export class HealthController {
   serverTime() {
     const now = new Date();
     return { utc: now.toISOString(), epochMs: now.getTime(), timezone: 'UTC' };
+  }
+
+  /**
+   * AI provider diagnostics (public, no secrets): proves whether the deployed
+   * server can actually reach Gemini, and with which status. This is how a
+   * user-visible 503 gets traced to its real cause.
+   */
+  @Get('ai')
+  @Public()
+  @ApiOperation({ summary: 'Live AI provider probe (status only, never the key)' })
+  async aiProbe() {
+    const probe = await this.gemini.probe();
+    return { timestamp: new Date().toISOString(), ...probe };
   }
 
   @Get()

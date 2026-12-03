@@ -137,12 +137,29 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
      * Load the avatar mesh from a (signed) URL. Pass null to reset to the
      * procedural fallback humanoid. Same-URL calls are ignored (cheap).
      */
+    /** Which companion body is currently built (null = GLB / generic). */
+    @Volatile
+    var currentPersona: String? = null
+        private set
+
+    /** Build and show the AI companion body (NOVA / ATLAS / LUMI). */
+    fun setPersona(personaId: String?) {
+        if (personaId == currentPersona) return
+        fetchThread?.interrupt()
+        fetchThread = null
+        currentUrl = null
+        currentPersona = personaId
+        renderer.setPersona(personaId)
+        listener?.onReady(true)
+    }
+
     fun setModelUrl(url: String?) {
         if (url == currentUrl) return
         currentUrl = url
         fetchThread?.interrupt()
         fetchThread = null
 
+        currentPersona = null
         if (url.isNullOrBlank()) {
             renderer.setModel(null)
             listener?.onFallback("no avatar url")
