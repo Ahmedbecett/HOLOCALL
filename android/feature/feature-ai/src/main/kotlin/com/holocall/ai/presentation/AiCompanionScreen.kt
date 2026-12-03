@@ -46,6 +46,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -161,6 +164,25 @@ fun AiCompanionScreen(
             )
         }
 
+        // ---------------- Natural head motion (SYSTEM A) ----------------
+        // The AI character breathes and moves its head while talking, driven by
+        // the same real audio amplitude that drives the jaw. It is a slow sway,
+        // not a cosmetic trick: the values go into the rig's head bone.
+        val liveAmplitude by rememberUpdatedState(state.amplitude)
+        var headYaw by remember { mutableStateOf(0f) }
+        var headRoll by remember { mutableStateOf(0f) }
+        LaunchedEffect(Unit) {
+            val startedAt = System.nanoTime()
+            while (true) {
+                withFrameNanos { frame ->
+                    val t = (frame - startedAt) / 1_000_000_000f
+                    val energy = 0.3f + 0.7f * liveAmplitude.coerceIn(0f, 1f)
+                    headYaw = (kotlin.math.sin(t * 0.9f) * 12f + kotlin.math.sin(t * 2.1f) * 4f) * energy
+                    headRoll = kotlin.math.sin(t * 0.63f + 1.2f) * 6f * energy
+                }
+            }
+        }
+
         // ---------------- 3D stage (real 3D mesh + audio-driven lips) ----------------
         Box(
             modifier = Modifier
@@ -174,6 +196,8 @@ fun AiCompanionScreen(
                 modelUrl = null, // procedural 3D humanoid — never blank
                 speaking = false, // amplitude drives the mouth below, not a fake toggle
                 speakingLevel = state.amplitude,
+                presenceYaw = headYaw,
+                presenceRoll = headRoll,
                 viewMode = ViewMode.FULL_BODY,
                 backgroundStyle = persona?.palette ?: 0,
                 autoRotate = true,

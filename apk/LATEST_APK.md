@@ -1,7 +1,7 @@
-# 🧊 HOLOCALL — بناء 108: هولوغرام الشخص الحقيقي
+# HOLOCALL — بناء 110 (نظامان للحضور) 🤖 🧊
 
 **الإصدار:** 1.6.1 (versionCode 24) — Android 7.0+
-**الالتزام:** `8e6bfea` (دمج PR #92 في `main`)
+**الالتزام:** `a0658c8` (دمج PR #93 في `main`)
 **CI:** `android-build` ✓ · `backend-test` ✓ · `crdb` ✓ · `Vercel production` ✓
 
 ---
@@ -10,35 +10,41 @@
 
 | الملف | الحجم | لمن | رابط |
 |---|---|---|---|
-| **HOLOCALL-arm64.apk** ⭐ | 58.6 MB | أغلب الهواتف | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-8e6bfea-build-108/HOLOCALL-arm64.apk) |
-| HOLOCALL-arm32.apk | 47 MB | هواتف 32-bit | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-8e6bfea-build-108/HOLOCALL-arm32.apk) |
-| HOLOCALL-x86_64.apk | 49 MB | محاكيات | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-8e6bfea-build-108/HOLOCALL-x86_64.apk) |
-| HOLOCALL-universal.apk | 141 MB | كل الأجهزة | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-8e6bfea-build-108/HOLOCALL-universal.apk) |
+| **HOLOCALL-arm64.apk** ⭐ | 58.7 MB | أغلب الهواتف | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-arm64.apk) |
+| HOLOCALL-arm32.apk | 47 MB | هواتف 32-bit | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-arm32.apk) |
+| HOLOCALL-x86_64.apk | 49 MB | محاكيات | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-x86_64.apk) |
+| HOLOCALL-universal.apk | 141 MB | كل الأجهزة | [تحميل](https://github.com/Ahmedbecett/HOLOCALL/releases/download/holocall-1.6.1-a0658c8-build-110/HOLOCALL-universal.apk) |
 
-صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-8e6bfea-build-108
-
----
-
-## كيف تستخدم الميزة على الهاتف
-
-1. اتصل بالطرف الآخر (فيديو أو مكالمة 3D).
-2. في مكالمة الفيديو: اضغط زر **«3D»** (الزر الأزرق في المنتصف) ← شغّل **3D Hologram**.
-3. سيُعزل جسم الطرف الآخر عن الخلفية ويظهر **واقفًا كهولوغرام** فوق قاعدة الإسقاط،
-   بألوانه الحقيقية، مع انعكاس أرضي وشبكة منظور وتوهّج حواف.
-4. «Avatar View» = نصف/كامل/رأس فقط · «Environment» = تبديل لوحة الألوان · «3D Effects» = الجزيئات.
-
-> على الأجهزة الضعيفة: عزل الشخص يعمل ~5 إطارات/ثانية فقط ويُشغَّل عند الطلب، فلا يؤثر على مكالمة فيديو عادية.
+صفحة الإصدار: https://github.com/Ahmedbecett/HOLOCALL/releases/tag/holocall-1.6.1-a0658c8-build-110
 
 ---
 
-## ما تغيّر تقنيًا
+## 🤖 A — HOLOCALL AI (شخصية 3D رقمية)
 
-| الملف | التغيير |
+**كيف:** الرئيسية ← بطاقة **HOLOCALL AI** ← اختر شخصية ← اكتب أو اضغط الميكروفون.
+
+| | |
 |---|---|
-| `avatar-sdk/.../HologramRenderer.kt` | 4 تمريرات حجمية + rim/استدارة + زيغ لوني + تضييق منظوري + parallax من دوران الرأس + شبكة أرضية + تخزين الهندسة |
-| `app/.../webrtc/LivePersonSegmenter.kt` | قص حول جسم الشخص (bbox) + تصحيح النسبة الحقيقية بعد تمديد 256×144 + بناء من مصفوفة البكسل |
-| `feature-calls/.../ActiveCallScreen.kt` | زر «3D Hologram» أصبح فعّالًا في مكالمات الفيديو + الافتراضي فيديو خام |
-| `app/.../call/CallActivity.kt` | `ensurePersonSegmenter()` — تشغيل العزل عند الطلب فقط |
+| العقل | Gemini عبر الخادم (`/api/v1/ai/companion/chat`) |
+| الصوت | TTS على الجهاز + **مزامنة شفاه من طاقة الصوت الحقيقية** (WAV RMS كل 40ms) |
+| الاستماع | `SpeechRecognizer` على الجهاز — الصوت لا يغادر الهاتف |
+| الشخصيات | NOVA (ودود) · ATLAS (تقني) · LUMI (لغات) |
+| التخزين | **لا شيء** — لا صفوف في قاعدة البيانات، لا حفظ صوت |
 
-### حدود تقنية (بصراحة)
-هذا **إسقاط 2.5D حجمي** مبني على فيديو أحادي العدسة: العمق مُحاكى بشرائح وparallax وتظليل، وليس إعادة بناء ثلاثية الأبعاد بالمعنى الهندسي (يحتاج كاميرا عمق أو شبكة ML للعمق). لكن النتيجة البصرية هي «شخص واقف فوق الشاشة» كما في الصورة المرجعية، بشكله الحقيقي.
+⚠️ يحتاج `GEMINI_API_KEY` على الخادم (Vercel). بدونه تظهر رسالة «غير مفعّل» بصدق.
+
+## 🧊 B — الحضور البشري الحقيقي (داخل المكالمة)
+
+مكالمة فيديو ← زر **3D** ← «3D Hologram» ← يظهر الطرف الآخر واقفًا كهولوغرام بملامحه الحقيقية.
+
+---
+
+## 🔐 SHA-256
+```
+arm64     d41b150bb6fe9e39dd9300049f17118e90ea7f3a2bbeeab0c373e89ff26723ac
+arm32     e13b04223af81265366f7bf901825ce2ba9eb28325fbc95019f4058c33c46c8a
+x86_64    9d104344813524565d9c5d38a2789761c1e7fd3078c556b0aa4dd94119f3088c
+universal 5d3610a805d1f9ac1d6ff4edf1570edb366ea22e0214665331ef46a70179889e
+```
+
+📄 التقرير الكامل (ما ينفَّذ الآن / ما يحتاج أجهزة / الخطة): `docs/DUAL_PRESENCE_SYSTEM.md`

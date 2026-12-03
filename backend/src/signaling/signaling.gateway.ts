@@ -410,4 +410,44 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       from: client.data.userId,
     });
   }
+  /**
+   * REAL HUMAN 3D PRESENCE — consent handshake (SYSTEM B).
+   *
+   * The viewer asks the peer before the peer's real likeness is projected as a
+   * 3D hologram. Nothing is rendered until the peer explicitly answers, and a
+   * refusal falls back to the normal video call. Relayed inside the call room
+   * only; never stored.
+   */
+  @SubscribeMessage('presence-request')
+  handlePresenceRequest(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before requesting 3D presence' },
+      };
+    }
+    client.to(data.roomId).emit('presence-request', { from: client.data.userId });
+  }
+
+  @SubscribeMessage('presence-consent')
+  handlePresenceConsent(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; allowed: boolean },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before answering 3D presence' },
+      };
+    }
+    client.to(data.roomId).emit('presence-consent', {
+      from: client.data.userId,
+      allowed: data?.allowed === true,
+    });
+  }
 }

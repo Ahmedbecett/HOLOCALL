@@ -177,6 +177,12 @@ class CallActivity : ComponentActivity() {
     private val livePersonAspectState = mutableStateOf(0.5625f)
     private var personSegmenter: LivePersonSegmenter? = null
 
+    // SYSTEM B consent (privacy): the peer's REAL likeness is only projected as
+    // a 3D hologram after they explicitly allow it. "idle" | "waiting" |
+    // "granted" | "denied" — anything but "granted" keeps the normal video.
+    private val presenceConsentState = mutableStateOf("idle")
+    private val presenceRequestFromState = mutableStateOf<String?>(null)
+
     // Digital glass mirror + REAL connection stats (getStats) + AR support.
     private val peerDeviceState = mutableStateOf<JSONObject?>(null)
     private val netRttState = mutableStateOf<Int?>(null)
@@ -314,6 +320,37 @@ class CallActivity : ComponentActivity() {
                         }
                     }
 
+                    // SYSTEM B consent prompt: the peer asked to see me in 3D.
+                    presenceRequestFromState.value?.let { _ ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { },
+                            title = { Text("طلب حضور ثلاثي الأبعاد") },
+                            text = {
+                                Text(
+                                    "يريد الطرف الآخر رؤيتك في المكالمة كحضور ثلاثي الأبعاد " +
+                                        "يتجاوز حدود الشاشة. لا يُرسل أي شيء قبل موافقتك، " +
+                                        "ويمكنك الرفض ومتابعة المكالمة بالفيديو العادي.",
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    presenceRequestFromState.value = null
+                                    callId?.takeIf { it.isNotBlank() }?.let { room ->
+                                        signalingClient?.sendPresenceConsent(room, true)
+                                    }
+                                }) { Text("أوافق") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    presenceRequestFromState.value = null
+                                    callId?.takeIf { it.isNotBlank() }?.let { room ->
+                                        signalingClient?.sendPresenceConsent(room, false)
+                                    }
+                                }) { Text("رفض") }
+                            },
+                        )
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         ActiveCallScreen(
                             callData = callData,
@@ -333,7 +370,28 @@ class CallActivity : ComponentActivity() {
                             netRttMs = netRttState.value,
                             netRelay = netRelayState.value,
                             arStatus = arStatusState.value,
-                            onHologramToggle = { enabled -> if (enabled) ensurePersonSegmenter() },
+                            presenceConsent = presenceConsentState.value,
+                            onHologramToggle = { enabled ->
+                                if (enabled) {
+                                    when (presenceConsentState.value) {
+                                        "granted" -> ensurePersonSegmenter()
+                                        "waiting" -> Unit // already asked the peer
+                                        else -> {
+                                            val room = callId
+                                            if (room.isNullOrBlank()) {
+                                                Toast.makeText(
+                                                    this@CallActivity,
+                                                    "لا يمكن طلب الحضور 3D الآن",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                presenceConsentState.value = "waiting"
+                                                signalingClient?.sendPresenceRequest(room)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             arStage = if (callData.callType == "AR" && arSupported) { {
                                 AndroidView(
                                     factory = { ctx ->
@@ -551,7 +609,11 @@ class CallActivity : ComponentActivity() {
         // into a live cut-out for the hologram stage — hologram/AR modes only
         // (Standard mode keeps the raw P2P video, zero extra cost).
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
-        if (callType !in setOf("STANDARD", "VIDEO", "AUDIO")) ensurePersonSegmenter()
+        // SYSTEM B: hologram/AR calls project the REAL person, so they need the
+        // peer's consent before anything is rendered. Until it arrives the call
+        // stays on the normal video path (no silent projection).
+        val wantsHologramCall = callType !in setOf("STANDARD", "VIDEO", "AUDIO")
+        if (wantsHologramCall) presenceConsentState.value = "waiting"
 
         webrtcManager.initialize(object : WebRtcManager.Listener {
             override fun onIceCandidate(candidate: IceCandidate) {
@@ -663,6 +725,32 @@ class CallActivity : ComponentActivity() {
                 }
             }
 
+            override fun onPresenceRequest(from: String) {
+                // The peer wants to see ME in 3D — only the user can allow that.
+                runOnUiThread { presenceRequestFromState.value = "peer" }
+            }
+
+            override fun onPresenceConsent(from: String, allowed: Boolean) {
+                runOnUiThread {
+                    if (allowed) {
+                        presenceConsentState.value = "granted"
+                        ensurePersonSegmenter()
+                        Toast.makeText(
+                            this@CallActivity,
+                            "وافق الطرف الآخر على الحضور ثلاثي الأبعاد",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        presenceConsentState.value = "denied"
+                        Toast.makeText(
+                            this@CallActivity,
+                            "رفض الطرف الآخر الحضور ثلاثي الأبعاد — الفيديو العادي",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+
             override fun onDeviceInfo(device: JSONObject) {
                 runOnUiThread { peerDeviceState.value = device }
             }
@@ -729,6 +817,9 @@ class CallActivity : ComponentActivity() {
         }
 
         client.joinRoom(id)
+
+        // SYSTEM B: ask before projecting the peer's real likeness in 3D.
+        if (wantsHologramCall) client.sendPresenceRequest(id)
     }
 
     private fun createAndSendOffer(id: String, iceRestart: Boolean = false) {

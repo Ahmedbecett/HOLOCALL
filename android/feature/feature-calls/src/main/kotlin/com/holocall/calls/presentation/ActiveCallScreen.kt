@@ -55,6 +55,8 @@ fun ActiveCallScreen(
     netRttMs: Int? = null,
     netRelay: Boolean? = null,
     arStatus: String = "",
+    /** SYSTEM B consent: "granted" | "waiting" | "denied" | "idle". */
+    presenceConsent: String = "granted",
     arStage: (@Composable () -> Unit)? = null,
     onToggleMic: () -> Unit,
     onToggleSpeaker: () -> Unit,
@@ -139,9 +141,14 @@ fun ActiveCallScreen(
             else -> "3D Call"
         }
         val arMode = callData.callType == "AR" && arStage != null
+        // SYSTEM B privacy gate: nothing that looks like the REAL person (their
+        // live cut-out, their avatar mesh or their head motion) is rendered
+        // before they grant consent. The generic stage stands in until then.
+        val consentGranted = presenceConsent == "granted"
+        val hologramVisible = hologramEnabled && consentGranted
         // The raw feed only wins when the 3D hologram is switched OFF — tapping
         // "3D Hologram" in a normal video call must actually show the hologram.
-        val useMainVideo = !audioOnly && !hologramEnabled && remoteVideoTrack != null
+        val useMainVideo = !audioOnly && !hologramVisible && remoteVideoTrack != null
 
         when {
             useMainVideo && remoteVideoTrack != null && eglContext != null -> {
@@ -152,18 +159,18 @@ fun ActiveCallScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            arMode && hologramEnabled -> arStage!!()
+            arMode && hologramVisible -> arStage!!()
             else -> HologramAvatar(
-                modelUrl = callData.remoteAvatarUrl,
+                modelUrl = if (consentGranted) callData.remoteAvatarUrl else null,
                 speaking = peerSpeakingLevel > 0.04f,
                 speakingLevel = peerSpeakingLevel,
-                presenceYaw = presenceYaw,
-                presenceRoll = presenceRoll,
-                presenceSmile = presenceSmile,
+                presenceYaw = if (consentGranted) presenceYaw else 0f,
+                presenceRoll = if (consentGranted) presenceRoll else 0f,
+                presenceSmile = if (consentGranted) presenceSmile else 0f,
                 viewMode = viewMode,
                 backgroundStyle = backgroundStyle,
                 effectsEnabled = effectsEnabled,
-                livePerson = livePerson,
+                livePerson = if (consentGranted) livePerson else null,
                 livePersonAspect = livePersonAspect,
                 modifier = Modifier.fillMaxSize(),
                 onSingleTap = { showControls = !showControls },
@@ -260,6 +267,24 @@ fun ActiveCallScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 14.dp),
             ) {
+                if (!consentGranted) {
+                    val consentText = when (presenceConsent) {
+                        "waiting" -> "بانتظار موافقة الطرف الآخر على الحضور ثلاثي الأبعاد…"
+                        "denied" -> "رفض الطرف الآخر الحضور 3D — المكالمة بالفيديو العادي"
+                        else -> "الحضور 3D يحتاج موافقة الطرف الآخر أولاً"
+                    }
+                    Text(
+                        consentText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x66000000))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
