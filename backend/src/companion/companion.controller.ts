@@ -6,6 +6,8 @@ import {
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
+
+import { GeminiService } from '../ai/gemini.service';
 import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CompanionService, CompanionTurn } from './companion.service';
 
@@ -40,7 +42,10 @@ export class CompanionChatDto {
 @ApiBearerAuth()
 @Controller('ai/companion')
 export class CompanionController {
-  constructor(private readonly companion: CompanionService) {}
+  constructor(
+    private readonly companion: CompanionService,
+    private readonly gemini: GeminiService,
+  ) {}
 
   @Get('personas')
   @ApiOperation({ summary: 'Available AI companion personas (display data only)' })
@@ -69,10 +74,17 @@ export class CompanionController {
     if (!out) {
       // The key exists but Gemini did not answer (invalid key, quota, wrong
       // model name, upstream outage) — say that instead of blaming the key.
+      // Real cause (no secrets): the provider status and what it means, so the
+      // app can show a retryable sentence instead of a silent failure.
+      const failure = this.gemini.lastFailureReason;
       throw new ServiceUnavailableException({
         ok: false,
         reason: 'ai_upstream_error',
-        message: 'The AI provider did not answer — check GEMINI_API_KEY validity and GEMINI_MODEL.',
+        retryable: true,
+        providerStatus: failure?.status ?? 0,
+        message: (failure?.hint ??
+          'مزوّد الذكاء الاصطناعي لم يُجب') + ' — أعد المحاولة بعد لحظات',
+        messageEn: failure?.hint ?? 'The AI provider did not answer — try again shortly',
       });
     }
     return out;
