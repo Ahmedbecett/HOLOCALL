@@ -143,6 +143,14 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     /** False when the driver rejected a shader program — draw nothing, never crash. */
     @Volatile private var glReady = false
+
+    /** Human-readable reason for a rejected program (shown in the UI, logged). */
+    @Volatile
+    var glFailure: String? = null
+        private set
+
+    /** True when the 3D stage is actually drawing (used by the UI to be honest). */
+    val isStageDrawable: Boolean get() = glReady
     private var bgProgram = -1
     private var glowProgram = -1
     private var particleProgram = -1
@@ -285,17 +293,34 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // Shader setup must never take the call down: a driver that rejects a
         // program (older GPUs, odd precision rules) leaves the stage empty
         // instead of throwing on the GL thread and killing the app.
-        var programsLinked = true
-        try {
-            bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
-            glowProgram = linkProgram(GLOW_VERTEX, GLOW_FRAGMENT)
-            particleProgram = linkProgram(PARTICLE_VERTEX, PARTICLE_FRAGMENT)
-            hologramProgram = linkProgram(HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
-            personProgram = linkProgram(PERSON_VERTEX, PERSON_FRAGMENT)
-        } catch (error: Throwable) {
-            programsLinked = false
-            android.util.Log.e("HologramRenderer", "GL initialisation failed: ${error.message}")
+        // Every program is linked on its own. A driver that rejects one of them
+        // (strict precision rules, no vertex texture units, …) must NOT blank
+        // the whole stage — the remaining layers keep rendering, and the AI /
+        // peer avatar never turns into a black box.
+        glFailure = null
+        // A2: can this GPU sample a texture inside the vertex shader? That is
+        // what turns the depth map into real geometry (Mali-400-era GPUs have
+        // 0 vertex texture units → the flat person shader is used instead).
+        run {
+            val units = IntArray(1)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, units, 0)
+            vertexTextureUnits = units[0]
         }
+        bgProgram = tryLink("background", BG_VERTEX, BG_FRAGMENT)
+        glowProgram = tryLink("glow", GLOW_VERTEX, GLOW_FRAGMENT)
+        particleProgram = tryLink("particles", PARTICLE_VERTEX, PARTICLE_FRAGMENT)
+        hologramProgram = tryLink("hologram", HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
+        // The flat person shader works everywhere; the depth variant needs
+        // vertex texture fetch, so it is the one allowed to fail.
+        personProgram = if (vertexTextureUnits > 0) {
+            tryLink("person-depth", PERSON_VERTEX, PERSON_FRAGMENT)
+                .takeIf { it > 0 }
+                ?: tryLink("person-flat", PERSON_VERTEX_FLAT, PERSON_FRAGMENT)
+                .also { if (it > 0) depthRenderMode = "off" }
+        } else {
+            tryLink("person-flat", PERSON_VERTEX_FLAT, PERSON_FRAGMENT)
+        }
+        val essentialsLinked = bgProgram > 0 && hologramProgram > 0
         // Surface recreation invalidates GL objects — force a texture re-upload.
         personTexture = -1
         personDirty = true
@@ -310,18 +335,16 @@ class HologramRenderer : GLSurfaceView.Renderer {
         particleSeedBuffer = floatBufferOf(seeds.first)
         particleSizeBuffer = floatBufferOf(seeds.second)
 
-        // A2: can this GPU sample a texture inside the vertex shader? That is
-        // what turns the depth map into real geometry (Mali-400-era GPUs have
-        // 0 vertex texture units → we fall back to depth-driven parallax).
-        val units = IntArray(1)
-        GLES20.glGetIntegerv(GLES20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, units, 0)
-        vertexTextureUnits = units[0]
         depthTexture = -1
         personDepthDirty = true
 
         modelDirty = true
-        // Everything allocated and every program linked: safe to draw.
-        glReady = programsLinked
+        // The stage is drawable as long as the background + avatar programs
+        // exist; optional layers simply skip themselves.
+        glReady = essentialsLinked
+        if (!essentialsLinked) {
+            android.util.Log.e("HologramRenderer", "GL stage disabled: $glFailure")
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -418,7 +441,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // procedural avatar hologram renders as before.
         if (personDirty) uploadPersonTexture()
         if (personDepthDirty) uploadDepthTexture()
-        if (personActive && personTexture > 0) {
+        if (personActive && personTexture > 0 && personProgram > 0) {
             drawPersonQuad()
         } else {
             drawModel()
@@ -663,6 +686,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------
 
     private fun drawBackground() {
+        if (bgProgram <= 0) return
         GLES20.glUseProgram(bgProgram)
         bindQuad(bgProgram, "aPos", bgQuadBuffer, 2)
         GLES20.glUniform3f(uniform(bgProgram, "uTop"), bgColorTop[0], bgColorTop[1], bgColorTop[2])
@@ -674,6 +698,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     private fun drawGlow(buffer: FloatBuffer?, vertexCount: Int, color: FloatArray, alpha: Float, mvpMatrix: FloatArray) {
         val buf = buffer ?: return
+        if (glowProgram <= 0) return
         GLES20.glUseProgram(glowProgram)
         val posLoc = attribute(glowProgram, "aPos")
         val alphaLoc = attribute(glowProgram, "aAlpha")
@@ -692,6 +717,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private fun drawParticles() {
         val seeds = particleSeedBuffer ?: return
         val sizes = particleSizeBuffer ?: return
+        if (particleProgram <= 0) return
         GLES20.glUseProgram(particleProgram)
         val seedLoc = attribute(particleProgram, "aSeed")
         val sizeLoc = attribute(particleProgram, "aSize")
@@ -937,6 +963,15 @@ class HologramRenderer : GLSurfaceView.Renderer {
             .asFloatBuffer()
             .apply { put(array); position(0) }
 
+    /** Links a program, logging (never throwing) when the driver refuses it. */
+    private fun tryLink(label: String, vertexSource: String, fragmentSource: String): Int = try {
+        linkProgram(vertexSource, fragmentSource)
+    } catch (error: Throwable) {
+        android.util.Log.e("HologramRenderer", "Shader program '$label' rejected: ${error.message}")
+        if (glFailure == null) glFailure = "$label: ${error.message?.take(120)}"
+        -1
+    }
+
     private fun linkProgram(vertexSource: String, fragmentSource: String): Int {
         val vs = compileShader(GLES20.GL_VERTEX_SHADER, vertexSource)
         val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentSource)
@@ -1030,6 +1065,44 @@ class HologramRenderer : GLSurfaceView.Renderer {
             // 5) Idle float so the figure never looks pasted on the glass.
             p.y += sin(uTimeV * 1.6) * 0.006;
             // 6) Rise out of the phone screen when the first cut-out arrives.
+            p.y += (1.0 - uEmergence) * -0.85 * (1.0 - h);
+            if (uReflect > 0.5) { p.y = -p.y; }
+            vUV = vec2(aUV.x, mix(aUV.y, 1.0 - aUV.y, uReflect));
+            vDepth = uSliceZ;
+            gl_Position = uMVP * vec4(p, 1.0);
+        }
+    """
+
+    /**
+     * Person vertex shader WITHOUT vertex texture fetch — identical look, used
+     * on GPUs that report zero vertex texture units (then the depth map only
+     * shades the fragment, it does not displace geometry). This variant is what
+     * keeps the whole stage alive on strict low-end drivers.
+     */
+    private val PERSON_VERTEX_FLAT = """
+        uniform mat4 uMVP;
+        uniform highp float uTimeV;
+        uniform float uEmergence;
+        uniform float uTaper;
+        uniform float uYaw;
+        uniform float uLean;
+        uniform float uSliceZ;
+        uniform float uReflect;
+        uniform float uQuadH;
+        attribute vec3 aPos;
+        attribute vec2 aUV;
+        varying vec2 vUV;
+        varying float vH;
+        varying float vDepth;
+        void main() {
+            float h = clamp(aPos.y / uQuadH, 0.0, 1.0);
+            vH = h;
+            vec3 p = aPos;
+            p.x *= mix(1.0 + uTaper, 1.0 - uTaper * 0.45, h);
+            p.x += uYaw * (h - 0.45) * 0.32;
+            p.z -= h * uLean;
+            p.z += uSliceZ;
+            p.y += sin(uTimeV * 1.6) * 0.006;
             p.y += (1.0 - uEmergence) * -0.85 * (1.0 - h);
             if (uReflect > 0.5) { p.y = -p.y; }
             vUV = vec2(aUV.x, mix(aUV.y, 1.0 - aUV.y, uReflect));

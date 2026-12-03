@@ -105,11 +105,21 @@ export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
   private readonly apiKey: string | undefined;
   private readonly model: string;
+  /** Tried in order when the primary model is not available for this key. */
+  private readonly fallbackModels: string[];
   private readonly baseUrl: string;
 
   constructor(private readonly configService: ConfigService) {
     this.apiKey = this.configService.get<string>('GEMINI_API_KEY');
     this.model = this.configService.get<string>('GEMINI_MODEL', 'gemini-2.0-flash');
+    // A key can be valid while the requested model is not available to it
+    // (retired/inaccessible models answer 404). Falling back keeps the AI
+    // usable instead of reporting a misleading "key missing" error.
+    this.fallbackModels = this.configService
+      .get<string>('GEMINI_MODEL_FALLBACKS', 'gemini-1.5-flash,gemini-flash-latest')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
     // Overridable for integration tests / self-hosted proxies.
     this.baseUrl = this.configService
       .get<string>('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta')
@@ -210,7 +220,26 @@ export class GeminiService {
   // ------------------------------------------------------------------
 
   private async generate(parts: Record<string, unknown>[]): Promise<string | null> {
-    const url = `${this.baseUrl}/models/${this.model}:generateContent?key=${encodeURIComponent(this.apiKey!)}`;
+    const models = [this.model, ...this.fallbackModels.filter((m) => m !== this.model)];
+    for (const model of models) {
+      const attempt = await this.callModel(model, parts);
+      if (attempt.ok) return attempt.text;
+      // A transient/auth failure will fail the same way on every model: stop
+      // at the first hard 401/403/429 and only fall back on "model" errors.
+      if (!attempt.retryWithAnotherModel) return null;
+      this.logger.warn(
+        `Gemini model '${model}' unavailable (${attempt.status}) — trying the next one`,
+      );
+    }
+    return null;
+  }
+
+  /** One request against one model; never throws. */
+  private async callModel(
+    model: string,
+    parts: Record<string, unknown>[],
+  ): Promise<{ ok: boolean; text: string | null; status: number; retryWithAnotherModel: boolean }> {
+    const url = `${this.baseUrl}/models/${model}:generateContent?key=${encodeURIComponent(this.apiKey!)}`;
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30_000);
@@ -227,20 +256,31 @@ export class GeminiService {
 
       if (!response.ok) {
         const body = await response.text().catch(() => '');
-        this.logger.warn(`Gemini HTTP ${response.status}: ${body.slice(0, 300)}`);
-        return null;
+        this.logger.warn(`Gemini HTTP ${response.status} (model ${model}): ${body.slice(0, 300)}`);
+        return {
+          ok: false,
+          text: null,
+          status: response.status,
+          // 404 / 400 usually mean "this model is not available to this key".
+          retryWithAnotherModel: response.status === 404 || response.status === 400,
+        };
       }
 
       const data = (await response.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
       };
       const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-      return text || null;
+      return {
+        ok: true,
+        text: text || null,
+        status: response.status,
+        retryWithAnotherModel: false,
+      };
     } catch (err) {
       this.logger.warn(
-        `Gemini request failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Gemini request failed (model ${model}): ${err instanceof Error ? err.message : String(err)}`,
       );
-      return null;
+      return { ok: false, text: null, status: 0, retryWithAnotherModel: false };
     }
   }
 

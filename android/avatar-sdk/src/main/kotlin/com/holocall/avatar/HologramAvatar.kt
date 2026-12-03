@@ -1,6 +1,9 @@
 package com.holocall.avatar
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -42,13 +45,30 @@ fun HologramAvatar(
     effectsEnabled: Boolean = true,
     onSingleTap: (() -> Unit)? = null,
     onLoadState: ((HologramLoadState) -> Unit)? = null,
+    /** Called once when the GL stage cannot draw (with the driver reason). */
+    onStageFailure: ((String) -> Unit)? = null,
 ) {
     val currentOnTap by rememberUpdatedState(onSingleTap)
+    val currentOnStageFailure by rememberUpdatedState(onStageFailure)
+    val stageView = remember { mutableStateOf<HologramAvatarView?>(null) }
     val currentOnState by rememberUpdatedState(onLoadState)
+
+    // Surface a hard GL failure to the caller instead of a silent black stage.
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(700)
+            val reason = stageView.value?.stageFailure
+            if (!reason.isNullOrBlank()) {
+                currentOnStageFailure?.invoke(reason)
+                break
+            }
+        }
+    }
 
     AndroidView(
         factory = { context ->
             HologramAvatarView(context).apply {
+                stageView.value = this
                 listener = object : HologramLoadListener {
                     override fun onLoading(modelUrl: String?) {
                         currentOnState?.invoke(HologramLoadState.LOADING)
