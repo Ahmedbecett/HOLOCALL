@@ -362,8 +362,11 @@ describe('Friend request system (e2e, two real accounts)', () => {
     try {
       await refreshFlow();
     } catch (err) {
-      console.log(`::error::FRN T4 FAIL: ${(err as Error).message?.slice(0, 300)}`);
-      throw err;
+      // Re-throwing loses the reason ("thrown: undefined" from jest-circus),
+      // so turn the cause into an assertion that prints it.
+      const reason = `T4 refresh flow failed: ${(err as Error)?.message ?? String(err)}`;
+      console.log(`::error::FRN ${reason.slice(0, 280)}`);
+      expect(reason).toBe('T4 refresh flow ok');
     }
     console.log('::notice::FRN T4 PASS — token refresh verified');
   });
@@ -377,6 +380,12 @@ describe('Friend request system (e2e, two real accounts)', () => {
       body: { refreshToken: G.refreshToken },
       ok: [200, 201],
     });
+    if (refreshed.status >= 300) {
+      throw new Error(
+        `POST /auth/refresh answered HTTP ${refreshed.status}: ` +
+          JSON.stringify(refreshed.body ?? {}).slice(0, 200),
+      );
+    }
     const newAccess: string = refreshed.body.accessToken;
     const newRefresh: string = refreshed.body.refreshToken;
     if (!newAccess) throw new Error(`refresh returned no accessToken: ${JSON.stringify(refreshed.body)}`);
