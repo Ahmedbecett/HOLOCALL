@@ -27,7 +27,7 @@ let APP: INestApplication;
 
 async function call(
   label: string,
-  method: 'get' | 'post',
+  method: 'get' | 'post' | 'put',
   path: string,
   opts: { token?: string; body?: any; ok: number[] },
 ): Promise<Res> {
@@ -154,7 +154,65 @@ describe('Messages hardening (e2e)', () => {
     });
     expect(junkId.status).toBe(400);
 
-    // ---- 5. reactions toggle ------------------------------------------
+    // ---- 5. nicknames ---------------------------------------------------
+    const setNick = await call('nickname set', 'put', `/api/v1/conversations/${convId}/nicknames`, {
+      token: A.token,
+      body: { targetUserId: B.id, nickname: 'أبو محمد' },
+      ok: [200],
+    });
+    expect(setNick.status).toBe(200);
+    expect(setNick.body.nickname).toBe('أبو محمد');
+
+    const list = await call('nicknames list', 'get', `/api/v1/conversations/${convId}/nicknames`, {
+      token: A.token,
+      ok: [200],
+    });
+    expect((list.body.nicknames || {})[B.id]).toBe('أبو محمد');
+
+    // The nickname is per-viewer: B still sees A under A's real name.
+    const otherView = await call('nicknames other viewer', 'get', `/api/v1/conversations/${convId}/nicknames`, {
+      token: B.token,
+      ok: [200],
+    });
+    expect((otherView.body.nicknames || {})[A.id]).toBeUndefined();
+
+    // Self-nickname and outsiders are rejected.
+    const selfNick = await call('own nickname', 'put', `/api/v1/conversations/${convId}/nicknames`, {
+      token: A.token,
+      body: { targetUserId: A.id, nickname: 'me' },
+      ok: [400],
+    });
+    expect(selfNick.status).toBe(400);
+    const outsiderNick = await call(
+      'nickname outsider',
+      'put',
+      `/api/v1/conversations/${convId}/nicknames`,
+      { token: A.token, body: { targetUserId: C.id, nickname: 'ghost' }, ok: [404, 403] },
+    );
+    expect([404, 403]).toContain(outsiderNick.status);
+
+    // Clearing works and the conversation list carries the nickname.
+    const cleared = await call('nickname clear', 'put', `/api/v1/conversations/${convId}/nicknames`, {
+      token: A.token,
+      body: { targetUserId: B.id, nickname: '   ' },
+      ok: [200],
+    });
+    expect(cleared.body.nickname).toBeNull();
+
+    const reset = await call('nickname again', 'put', `/api/v1/conversations/${convId}/nicknames`, {
+      token: A.token,
+      body: { targetUserId: B.id, nickname: 'Bebo' },
+      ok: [200],
+    });
+    expect(reset.body.nickname).toBe('Bebo');
+    const convs = await call('conversations list', 'get', '/api/v1/conversations', {
+      token: A.token,
+      ok: [200],
+    });
+    const row = (Array.isArray(convs.body) ? convs.body : []).find((c: any) => c.id === convId);
+    expect((row?.nicknames || {})[B.id]).toBe('Bebo');
+
+    // ---- 6. reactions toggle ------------------------------------------
     const path = `/api/v1/conversations/${convId}/messages/${messageId}/react`;
     const first = await call('react on', 'post', path, {
       token: B.token,
