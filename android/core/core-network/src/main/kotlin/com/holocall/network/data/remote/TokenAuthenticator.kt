@@ -59,6 +59,17 @@ class TokenAuthenticator @Inject constructor(
             return null
         }
 
+        // No stored session at all (never signed in, or signed out already):
+        // this 401 is simply an unauthenticated call. Signalling "session
+        // expired" here produced an endless toast on the login screen, because
+        // background pollers keep hitting protected routes.
+        val storedAccess = runBlocking { tokenManager.getAccessToken() }
+        val storedRefresh = runBlocking { tokenManager.getRefreshToken() }
+        if (storedAccess == null && storedRefresh == null) {
+            Timber.d("401 without a stored session — no expiry notice")
+            return null
+        }
+
         val expiredAccess = response.request.header("Authorization")?.removePrefix("Bearer ")
 
         synchronized(this) {
@@ -70,8 +81,7 @@ class TokenAuthenticator @Inject constructor(
                     .build()
             }
 
-            val refreshToken = runBlocking { tokenManager.getRefreshToken() }
-                ?: return signOut("no refresh token stored")
+            val refreshToken = storedRefresh ?: return signOut("no refresh token stored")
 
             val refreshRequest = try {
                 Request.Builder()

@@ -2,46 +2,43 @@ package com.holocall.app.ar
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.Looper
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
-import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.view.MotionEvent
 import com.google.ar.core.Anchor
 import com.google.ar.core.Config
+import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
 import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
+import com.holocall.avatar.GlbFetcher
+import com.holocall.avatar.GlbParser
 import timber.log.Timber
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.atan2
 
 /**
- * AR Holographic Presence stage (Phase C) - ARCore per Google's official
- * quickstart (https://developers.google.com/ar/develop/java/quickstart).
+ * AR Holographic Presence stage (Phase D) backed by ARCore.
  *
- * What it REALLY does (honesty is a hard product constraint):
- *  - ARCore session with Plane Detection (horizontal + vertical) and an
- *    Anchor placed by tapping (Instant Placement enabled when the device
- *    accepts it in the config; classic hit-test otherwise).
- *  - Depth mode ENABLED on supporting devices for future occlusion. NOTE:
- *    occlusion rendering of the hologram behind real objects is NOT
- *    implemented yet - this stage does not claim it.
- *  - The MediaPipe SelfieSegmenter cut-out (live video of the peer, the
- *    background removed) is drawn as a camera-facing billboard quad at the
- *    anchor with a holographic shader - a VISUAL presence effect, NOT a
- *    real 3D human model.
- *  - Devices without ARCore never reach this view: the caller falls back
- *    to the 3D hologram stage.
+ * The view attempts to render a GLB mesh (or the SDK's procedural 3D human
+ * fallback) at a tap-created ARCore anchor. Plane detection and optional
+ * instant placement are enabled. A DEPTH16 per-fragment occlusion path is
+ * attempted when ARCore supplies depth; it has not yet been device-validated.
+ * Without usable depth, the anchored mesh renders without environmental
+ * occlusion. This is not a volumetric reconstruction of the peer.
+ * Devices without ARCore fall back to the ordinary 3D call stage.
  *
  * Free stack: com.google.ar:core (Apache-2.0) - no paid services.
  */
@@ -53,18 +50,25 @@ class ArHologramView(
 
     private val renderer = ArRenderer(context, onReady)
 
-    /** Latest segmented person cut-out (null = nothing drawn yet). */
-    fun setLivePerson(bitmap: Bitmap?) = renderer.setLivePerson(bitmap)
+    /** Load the peer's signed GLB URL; blank/null restores the procedural 3D human. */
+    fun setModelUrl(url: String?) = renderer.setModelUrl(url)
+
+    /** Drive the model's mouth/jaw animation from the peer's live audio level. */
+    fun setSpeakingLevel(level: Float) = renderer.setSpeakingLevel(level)
+
+    /** Mirror the peer's detected head yaw and roll on the rigged head joint. */
+    fun setPresence(yaw: Float, roll: Float) = renderer.setPresence(yaw, roll)
 
     /** Honest AR status for the call HUD ("Tap a surface...", "Anchored"...). */
     var onStatus: ((String) -> Unit)? = null
         set(value) {
             field = value
-            renderer.statusSink = value
+            renderer.setStatusSink(value)
         }
 
     init {
         setEGLContextClientVersion(2)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
     }
@@ -86,7 +90,11 @@ class ArHologramView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_UP) renderer.onTap(event.x, event.y)
+        if (event.action == MotionEvent.ACTION_UP) {
+            val x = event.x
+            val y = event.y
+            queueEvent { renderer.onTap(x, y) }
+        }
         return true
     }
 
@@ -101,7 +109,22 @@ class ArHologramView(
         private val onReady: (Boolean) -> Unit,
     ) : GLSurfaceView.Renderer {
 
-        var statusSink: ((String) -> Unit)? = null
+        @Volatile
+        private var statusSink: ((String) -> Unit)? = null
+
+        fun setStatusSink(sink: ((String) -> Unit)?) {
+            statusSink = sink
+            lastReportedStatus = null
+            sink?.let { reportStatus("TAP A DETECTED SURFACE TO PLACE THE 3D AVATAR") }
+        }
+
+        private fun reportStatus(message: String) {
+            if (message == lastReportedStatus) return
+            lastReportedStatus = message
+            mainHandler.post {
+                if (!disposed) statusSink?.invoke(message)
+            }
+        }
 
         // ---------------- shaders (GLSL ES 1.00) ----------------
 
@@ -125,40 +148,63 @@ class ArHologramView(
             void main() { gl_FragColor = texture2D(uTex, vUV); }
         """
 
-        private val PERSON_VERTEX = """
+        private val MODEL_VERTEX = """
             uniform mat4 uMVP;
-            uniform float uEmergence;
+            uniform mat4 uModelView;
+            uniform mat3 uNormalMatrix;
             attribute vec3 aPos;
-            attribute vec2 aUV;
-            varying vec2 vUV;
-            varying float vH;
+            attribute vec3 aNormal;
+            attribute vec4 aColor;
+            varying vec3 vNormal;
+            varying vec4 vColor;
+            varying vec3 vViewPosition;
+            varying float vHeight;
             void main() {
-                vUV = aUV;
-                vH = clamp(aPos.y / 1.35, 0.0, 1.0);
-                vec3 p = aPos;
-                p.y += (1.0 - uEmergence) * -0.6 * (1.0 - vH);
-                gl_Position = uMVP * vec4(p, 1.0);
+                vec4 viewPosition = uModelView * vec4(aPos, 1.0);
+                vViewPosition = viewPosition.xyz;
+                vNormal = normalize(uNormalMatrix * aNormal);
+                vColor = aColor;
+                vHeight = aPos.y;
+                gl_Position = uMVP * vec4(aPos, 1.0);
             }
         """
 
-        private val PERSON_FRAGMENT = """
+        private val MODEL_FRAGMENT = """
             precision mediump float;
-            varying vec2 vUV;
-            varying float vH;
-            uniform sampler2D uTex;
+            varying vec3 vNormal;
+            varying vec3 vViewPosition;
+            varying float vHeight;
+            varying vec4 vColor;
             uniform float uTime;
-            uniform float uEmergence;
+            uniform float uSpeaking;
+            uniform sampler2D uRealDepth;
+            uniform mat3 uDepthUvTransform;
+            uniform vec2 uViewportSize;
+            uniform float uDepthAvailable;
             void main() {
-                vec4 tex = texture2D(uTex, vUV);
-                if (tex.a < 0.02) discard;
-                float scan = 0.75 + 0.25 * sin(vH * 120.0 - uTime * 6.0);
-                float flicker = 0.92 + 0.08 * sin(uTime * 34.0);
-                vec3 holographic = tex.rgb * 0.55 + vec3(0.22, 0.48, 1.0) * 0.45;
-                vec3 col = holographic * scan * flicker;
-                col += vec3(0.22, 0.48, 1.0) * (1.0 - uEmergence) * 0.8;
-                col += vec3(0.22, 0.48, 1.0) * 0.22 * smoothstep(0.0, 0.10, vH) * (1.0 - smoothstep(0.85, 1.0, vH));
-                float alpha = tex.a * (0.70 + 0.30 * flicker) * uEmergence;
-                gl_FragColor = vec4(col * alpha, alpha);
+                if (uDepthAvailable > 0.5) {
+                    vec2 screenUv = gl_FragCoord.xy / max(uViewportSize, vec2(1.0));
+                    vec2 depthUv = (uDepthUvTransform * vec3(screenUv, 1.0)).xy;
+                    if (depthUv.x >= 0.0 && depthUv.x <= 1.0 && depthUv.y >= 0.0 && depthUv.y <= 1.0) {
+                        float realDepthMeters = texture2D(uRealDepth, depthUv).r * 8.0;
+                        float virtualDepthMeters = -vViewPosition.z;
+                        float depthBias = max(0.035, realDepthMeters * 0.012);
+                        if (realDepthMeters > 0.08 && virtualDepthMeters > realDepthMeters + depthBias) discard;
+                    }
+                }
+                vec3 normal = normalize(vNormal);
+                vec3 viewDirection = normalize(-vViewPosition);
+                vec3 lightDirection = normalize(vec3(0.25, 0.85, 0.45));
+                float diffuse = 0.34 + 0.66 * max(dot(normal, lightDirection), 0.0);
+                float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.0);
+                float scan = 0.90 + 0.10 * sin(vHeight * 115.0 - uTime * 5.0);
+                float flicker = 0.96 + 0.04 * sin(uTime * 31.0);
+                float voiceGlow = clamp(uSpeaking, 0.0, 1.0) * 0.22;
+                vec3 blue = vec3(0.16, 0.48, 1.0);
+                vec3 materialColor = mix(blue, vColor.rgb, 0.72);
+                vec3 color = materialColor * (diffuse * scan + fresnel * 0.75 + voiceGlow) * flicker;
+                float alpha = clamp(0.62 + fresnel * 0.28 + voiceGlow, 0.0, 0.96);
+                gl_FragColor = vec4(color, alpha);
             }
         """
 
@@ -166,10 +212,60 @@ class ArHologramView(
         private var sessionResumed = false
         private var surfaceTexture: SurfaceTexture? = null
         private var cameraTexture = -1
+        private var depthTexture = -1
+        private var depthTextureWidth = 0
+        private var depthTextureHeight = 0
+        private var depthPixels: ByteArray? = null
+        private var depthUploadBuffer: ByteBuffer? = null
+        private var depthAvailable = false
+        private var lastDepthUploadNanos = 0L
+        private var lastDepthFrameNanos = 0L
+        private val depthUvTransform = FloatArray(9)
+        private val depthUvInput = floatBufferOf(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f))
+        private val depthUvOutput = floatBufferOf(FloatArray(6))
+        private var viewportWidth = 1
+        private var viewportHeight = 1
         private var bgProgram = -1
-        private var personProgram = -1
-        private var personTexture = -1
+        private var modelProgram = -1
+        @Volatile private var programsReady = false
         private var instantPlacementEnabled = false
+
+        @Volatile
+        private var requestedModelUrl: String? = null
+
+        @Volatile
+        private var pendingModel: GlbParser.Model? = GlbParser.buildFallbackHumanoid()
+
+        @Volatile
+        private var modelDirty = true
+
+        @Volatile
+        private var modelFetchThread: Thread? = null
+
+        @Volatile
+        private var speakingLevel = 0f
+
+        @Volatile
+        private var presenceYawDegrees = 0f
+
+        @Volatile
+        private var presenceRollDegrees = 0f
+
+        private var smoothedPresenceYawDegrees = 0f
+        private var smoothedPresenceRollDegrees = 0f
+
+        private val modelRequestGeneration = AtomicInteger(0)
+        private var modelBuffer: FloatBuffer? = null
+        private var activeModel: GlbParser.Model? = null
+        private var modelVertexData = FloatArray(0)
+        private var modelVertexCount = 0
+        private val modelFit = FloatArray(16)
+        private val modelView = FloatArray(16)
+        private val modelMvp = FloatArray(16)
+        private val normalMatrix = FloatArray(9)
+        private val cameraPosition = FloatArray(3)
+        private var arTimeSeconds = 0f
+        private var lastFrameNanos = 0L
 
         private val texMatrix = FloatArray(16)
         private val projection = FloatArray(16)
@@ -180,23 +276,57 @@ class ArHologramView(
 
         private var anchor: Anchor? = null
 
-        @Volatile
-        private var personBitmap: Bitmap? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         @Volatile
-        private var personDirty = false
-
-        @Volatile
-        private var personFirstTsNanos = 0L
+        private var lastReportedStatus: String? = null
 
         @Volatile
         private var disposed = false
 
-        fun setLivePerson(bitmap: Bitmap?) {
-            if (bitmap === personBitmap) return
-            personBitmap = bitmap
-            personDirty = true
-            if (bitmap != null && personFirstTsNanos == 0L) personFirstTsNanos = System.nanoTime()
+        fun setSpeakingLevel(level: Float) {
+            speakingLevel = if (level.isFinite()) level.coerceIn(0f, 1f) else 0f
+        }
+
+        fun setPresence(yaw: Float, roll: Float) {
+            presenceYawDegrees = if (yaw.isFinite()) yaw.coerceIn(-35f, 35f) else 0f
+            presenceRollDegrees = if (roll.isFinite()) roll.coerceIn(-35f, 35f) else 0f
+        }
+
+        fun setModelUrl(url: String?) {
+            val normalizedUrl = url?.trim()?.takeIf { it.startsWith("https://") }
+            if (normalizedUrl == requestedModelUrl) return
+            requestedModelUrl = normalizedUrl
+            val generation = modelRequestGeneration.incrementAndGet()
+            modelFetchThread?.interrupt()
+            modelFetchThread = null
+
+            if (normalizedUrl == null) {
+                pendingModel = GlbParser.buildFallbackHumanoid()
+                modelDirty = true
+                return
+            }
+
+            val worker = Thread {
+                val parsedModel = try {
+                    GlbParser.parse(GlbFetcher.fetch(normalizedUrl))
+                } catch (error: Throwable) {
+                    Timber.w(error, "AR avatar download failed; using procedural 3D human")
+                    GlbParser.buildFallbackHumanoid()
+                }
+                if (!disposed && modelRequestGeneration.get() == generation) {
+                    pendingModel = parsedModel
+                    modelDirty = true
+                    reportStatus(
+                        if (parsedModel.primitives.isNotEmpty()) "3D AVATAR READY" else "3D FALLBACK",
+                    )
+                }
+            }.apply {
+                name = "ARAvatarFetch"
+                isDaemon = true
+            }
+            modelFetchThread = worker
+            worker.start()
         }
 
         fun onTap(x: Float, y: Float) {
@@ -210,14 +340,14 @@ class ArHologramView(
                     if (okOnPlane || instantPlacementEnabled) {
                         try { anchor?.detach() } catch (_: Throwable) {}
                         anchor = hit.createAnchor()
-                        statusSink?.invoke("HOLOGRAM ANCHORED")
+                        reportStatus("3D AVATAR ANCHORED")
                         return
                     }
                 }
-                statusSink?.invoke("SCAN A SURFACE, THEN TAP")
+                reportStatus("SCAN A SURFACE, THEN TAP")
             } catch (t: Throwable) {
                 Timber.w(t, "AR hit test failed")
-                statusSink?.invoke("PLACEMENT FAILED")
+                reportStatus("PLACEMENT FAILED")
             }
         }
 
@@ -251,6 +381,9 @@ class ArHologramView(
 
         fun dispose() {
             disposed = true
+            modelRequestGeneration.incrementAndGet()
+            modelFetchThread?.interrupt()
+            modelFetchThread = null
             try { anchor?.detach() } catch (_: Throwable) {}
             try { session?.close() } catch (_: Throwable) {}
             session = null
@@ -314,28 +447,60 @@ class ArHologramView(
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             GLES20.glEnable(GLES20.GL_BLEND)
-            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDepthMask(false)
 
-            bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
-            personProgram = linkProgram(PERSON_VERTEX, PERSON_FRAGMENT)
+            // Same rule as the main hologram stage: a driver that rejects a
+            // program must not crash the AR call.
+            programsReady = try {
+                bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
+                modelProgram = linkProgram(MODEL_VERTEX, MODEL_FRAGMENT)
+                true
+            } catch (error: Throwable) {
+                Timber.w(error, "AR shader setup failed")
+                false
+            }
+            modelDirty = true
 
             val tex = IntArray(1)
             GLES20.glGenTextures(1, tex, 0)
             cameraTexture = tex[0]
             surfaceTexture = SurfaceTexture(cameraTexture)
+            try {
+                session?.setCameraTextureName(cameraTexture)
+            } catch (error: Throwable) {
+                Timber.w(error, "AR camera texture attached after session creation failed")
+            }
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+
+            val depth = IntArray(1)
+            GLES20.glGenTextures(1, depth, 0)
+            depthTexture = depth[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             GLES20.glViewport(0, 0, width, height)
+            viewportWidth = width.coerceAtLeast(1)
+            viewportHeight = height.coerceAtLeast(1)
         }
 
         override fun onDrawFrame(gl: GL10?) {
             if (disposed) return
+            if (!programsReady) {
+                GLES20.glClearColor(0f, 0f, 0f, 0f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                return
+            }
             val s = session
             if (s == null) {
                 drawPlaceholder()
@@ -348,9 +513,27 @@ class ArHologramView(
                 return
             }
 
+            if (modelDirty) {
+                modelDirty = false
+                pendingModel?.let(::applyModel)
+            }
+            val nowNanos = System.nanoTime()
+            val frameDeltaSeconds = if (lastFrameNanos != 0L) {
+                ((nowNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+            } else {
+                0f
+            }
+            arTimeSeconds += frameDeltaSeconds
+            lastFrameNanos = nowNanos
+            val presenceBlend = (frameDeltaSeconds * 8f).coerceIn(0f, 1f)
+            smoothedPresenceYawDegrees += (presenceYawDegrees - smoothedPresenceYawDegrees) * presenceBlend
+            smoothedPresenceRollDegrees += (presenceRollDegrees - smoothedPresenceRollDegrees) * presenceBlend
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-            // --- real AR camera feed as the background ---
+            // The camera image stays a background. The avatar is depth-tested
+            // against itself and against ARCore's real-world depth map below.
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDepthMask(false)
             try {
                 if (frame.timestamp != 0L) {
                     surfaceTexture?.updateTexImage()
@@ -360,25 +543,166 @@ class ArHologramView(
                 Timber.w(t, "updateTexImage failed")
             }
             drawCamera()
+            updateDepthTexture(frame)
 
-            // --- hologram ---
+            GLES20.glDepthMask(true)
+            GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             val camera = frame.camera
             if (camera.trackingState == TrackingState.TRACKING) {
                 try {
                     camera.getProjectionMatrix(projection, 0, 0.05f, 30f)
                     camera.getViewMatrix(view, 0)
-                    drawPersonBillboard(frame)
+                    drawAnchoredModel(frame)
                 } catch (t: Throwable) {
-                    Timber.w(t, "AR draw person failed")
+                    Timber.w(t, "AR draw 3D avatar failed")
                 }
             } else {
-                statusSink?.invoke("MOVE THE PHONE TO TRACK THE SPACE")
+                reportStatus("MOVE THE PHONE TO TRACK THE SPACE")
             }
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDepthMask(false)
         }
 
         private fun drawPlaceholder() {
             GLES20.glClearColor(0.02f, 0.03f, 0.06f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        }
+
+        private fun applyModel(parsed: GlbParser.Model) {
+            val vertexCount = parsed.primitives.sumOf { it.positions.size / 3 }
+            if (vertexCount <= 0) {
+                activeModel = null
+                modelVertexData = FloatArray(0)
+                modelBuffer = null
+                modelVertexCount = 0
+                return
+            }
+
+            activeModel = parsed
+            modelVertexCount = vertexCount
+            modelVertexData = FloatArray(vertexCount * 10)
+            GlbParser.writePoseInterleaved(
+                parsed,
+                arTimeSeconds,
+                speakingLevel,
+                smoothedPresenceYawDegrees,
+                smoothedPresenceRollDegrees,
+                modelVertexData,
+            )
+            modelBuffer = floatBufferOf(modelVertexData)
+
+            val height = parsed.height
+            val scaleValue = if (height > 1e-4f) 1.72f / height else 1f
+            val translation = FloatArray(16)
+            Matrix.setIdentityM(translation, 0)
+            translation[12] = -parsed.centerX
+            translation[13] = -parsed.minY
+            translation[14] = -parsed.centerZ
+            val scale = FloatArray(16)
+            Matrix.setIdentityM(scale, 0)
+            scale[0] = scaleValue
+            scale[5] = scaleValue
+            scale[10] = scaleValue
+            Matrix.multiplyMM(modelFit, 0, scale, 0, translation, 0)
+        }
+
+        private fun drawAnchoredModel(frame: Frame) {
+            val currentAnchor = anchor
+            if (currentAnchor == null) {
+                reportStatus("TAP A DETECTED SURFACE TO PLACE THE 3D AVATAR")
+                return
+            }
+            if (currentAnchor.trackingState != TrackingState.TRACKING) {
+                reportStatus("RE-LOCALIZING THE 3D AVATAR")
+                return
+            }
+            val parsedModel = activeModel
+            val buffer = modelBuffer
+            if (buffer == null || modelVertexCount <= 0) {
+                reportStatus("LOADING 3D AVATAR")
+                return
+            }
+            if (parsedModel?.rig != null && modelVertexData.isNotEmpty()) {
+                GlbParser.writePoseInterleaved(
+                    parsedModel,
+                    arTimeSeconds,
+                    speakingLevel,
+                    smoothedPresenceYawDegrees,
+                    smoothedPresenceRollDegrees,
+                    modelVertexData,
+                )
+                buffer.clear()
+                buffer.put(modelVertexData)
+                buffer.position(0)
+            }
+
+            val anchorPose = currentAnchor.pose
+            anchorPose.getTranslation(tmpVec, 0)
+            val x = tmpVec[0]
+            val y = tmpVec[1]
+            val z = tmpVec[2]
+            frame.camera.displayOrientedPose.getTranslation(cameraPosition, 0)
+            val yawDegrees = Math.toDegrees(
+                atan2((cameraPosition[0] - x).toDouble(), (cameraPosition[2] - z).toDouble()),
+            ).toFloat()
+
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, x, y, z)
+            Matrix.rotateM(model, 0, yawDegrees, 0f, 1f, 0f)
+            Matrix.multiplyMM(mvp, 0, model, 0, modelFit, 0)
+            Matrix.multiplyMM(modelView, 0, view, 0, mvp, 0)
+            Matrix.multiplyMM(modelMvp, 0, projection, 0, modelView, 0)
+
+            normalMatrix[0] = modelView[0]; normalMatrix[1] = modelView[1]; normalMatrix[2] = modelView[2]
+            normalMatrix[3] = modelView[4]; normalMatrix[4] = modelView[5]; normalMatrix[5] = modelView[6]
+            normalMatrix[6] = modelView[8]; normalMatrix[7] = modelView[9]; normalMatrix[8] = modelView[10]
+
+            GLES20.glUseProgram(modelProgram)
+            val positionLocation = GLES20.glGetAttribLocation(modelProgram, "aPos")
+            val normalLocation = GLES20.glGetAttribLocation(modelProgram, "aNormal")
+            val colorLocation = GLES20.glGetAttribLocation(modelProgram, "aColor")
+            buffer.position(0)
+            GLES20.glVertexAttribPointer(positionLocation, 3, GLES20.GL_FLOAT, false, 40, buffer)
+            GLES20.glEnableVertexAttribArray(positionLocation)
+            buffer.position(3)
+            GLES20.glVertexAttribPointer(normalLocation, 3, GLES20.GL_FLOAT, false, 40, buffer)
+            GLES20.glEnableVertexAttribArray(normalLocation)
+            buffer.position(6)
+            GLES20.glVertexAttribPointer(colorLocation, 4, GLES20.GL_FLOAT, false, 40, buffer)
+            GLES20.glEnableVertexAttribArray(colorLocation)
+
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(modelProgram, "uMVP"), 1, false, modelMvp, 0)
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(modelProgram, "uModelView"), 1, false, modelView, 0)
+            GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(modelProgram, "uNormalMatrix"), 1, false, normalMatrix, 0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uTime"), arTimeSeconds)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uSpeaking"), speakingLevel)
+            GLES20.glUniformMatrix3fv(
+                GLES20.glGetUniformLocation(modelProgram, "uDepthUvTransform"),
+                1,
+                false,
+                depthUvTransform,
+                0,
+            )
+            GLES20.glUniform2f(
+                GLES20.glGetUniformLocation(modelProgram, "uViewportSize"),
+                viewportWidth.toFloat(),
+                viewportHeight.toFloat(),
+            )
+            GLES20.glUniform1f(
+                GLES20.glGetUniformLocation(modelProgram, "uDepthAvailable"),
+                if (depthAvailable) 1f else 0f,
+            )
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(modelProgram, "uRealDepth"), 1)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+            GLES20.glEnable(GLES20.GL_CULL_FACE)
+            GLES20.glCullFace(GLES20.GL_BACK)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            reportStatus("3D AVATAR ANCHORED · TAP TO REPOSITION")
         }
 
         private fun drawCamera() {
@@ -410,97 +734,131 @@ class ArHologramView(
             GLES20.glEnable(GLES20.GL_BLEND)
         }
 
-        private fun drawPersonBillboard(frame: Frame) {
-            val a = anchor
-            if (a == null) {
-                statusSink?.invoke("TAP A SURFACE TO PLACE THE HOLOGRAM")
+        /**
+         * Upload ARCore DEPTH16 at a bounded 15 fps and compare virtual fragment
+         * view-space Z against sampled real-scene depth. Missing depth is a
+         * normal device/runtime condition and simply disables occlusion.
+         */
+        private fun updateDepthTexture(frame: Frame) {
+            val now = System.nanoTime()
+            if (now - lastDepthUploadNanos < 66_000_000L) {
+                depthAvailable = lastDepthFrameNanos != 0L && now - lastDepthFrameNanos < 300_000_000L
                 return
             }
-            val bmp = personBitmap
-            if (bmp == null || bmp.isRecycled) {
-                statusSink?.invoke("AWAITING PEER VIDEO...")
-                return
-            }
-            if (personDirty || personTexture == -1) {
-                personDirty = false
-                uploadPerson(bmp)
-            }
-            if (personTexture <= 0) return
+            lastDepthUploadNanos = now
 
-            val pose = a.pose
-            pose.getTranslation(tmpVec, 0)
-            val px = tmpVec[0]; val py = tmpVec[1]; val pz = tmpVec[2]
-            frame.camera.displayOrientedPose.getTranslation(tmpVec, 0)
-            val yawDeg = Math.toDegrees(
-                atan2(tmpVec[0] - px, tmpVec[2] - pz).toDouble(),
-            ).toFloat()
-
-            val aspect = (bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f))
-            val quadH = 1.35f
-            val quadW = (quadH * aspect).coerceIn(0.4f, 2.2f)
-            val x0 = -quadW / 2f; val x1 = quadW / 2f
-            val y0 = 0f; val y1 = quadH
-
-            Matrix.setIdentityM(model, 0)
-            Matrix.translateM(model, 0, px, py, pz)
-            Matrix.rotateM(model, 0, yawDeg, 0f, 1f, 0f)
-            Matrix.multiplyMM(mvp, 0, projection, 0, view, 0)
-            Matrix.multiplyMM(mvp, 0, mvp, 0, model, 0)
-
-            val em = emergence()
-            val verts = floatArrayOf(
-                x0, y0, 0f, 0f, 1f,
-                x1, y0, 0f, 1f, 1f,
-                x0, y1, 0f, 0f, 0f,
-                x0, y1, 0f, 0f, 0f,
-                x1, y0, 0f, 1f, 1f,
-                x1, y1, 0f, 1f, 0f,
-            )
-            GLES20.glUseProgram(personProgram)
-            val quad = floatBufferOf(verts)
-            val posLoc = GLES20.glGetAttribLocation(personProgram, "aPos")
-            val uvLoc = GLES20.glGetAttribLocation(personProgram, "aUV")
-            quad.position(0)
-            GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, quad)
-            GLES20.glEnableVertexAttribArray(posLoc)
-            quad.position(3)
-            GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 20, quad)
-            GLES20.glEnableVertexAttribArray(uvLoc)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(personProgram, "uMVP"), 1, false, mvp, 0)
-            GLES20.glUniform1f(
-                GLES20.glGetUniformLocation(personProgram, "uTime"),
-                (System.nanoTime() / 1_000_000_000L).toFloat(),
-            )
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(personProgram, "uEmergence"), em)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(personProgram, "uTex"), 0)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
-        }
-
-        private fun uploadPerson(bmp: Bitmap) {
-            if (personTexture == -1) {
-                val tex = IntArray(1)
-                GLES20.glGenTextures(1, tex, 0)
-                personTexture = tex[0]
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            }
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
+            var depthImage: android.media.Image? = null
             try {
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-            } catch (t: Throwable) {
-                Timber.w(t, "AR person upload failed")
+                updateDepthUvTransform(frame)
+                depthImage = frame.acquireDepthImage16Bits()
+                val plane = depthImage.planes.firstOrNull() ?: return
+                val width = depthImage.width
+                val height = depthImage.height
+                if (width <= 0 || height <= 0) return
+
+                val pixelCount = width * height
+                if (depthPixels?.size != pixelCount) depthPixels = ByteArray(pixelCount)
+                val output = depthPixels ?: return
+                val source = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                val sourceBaseOffset = source.position()
+                val rowStride = plane.rowStride
+                val pixelStride = plane.pixelStride
+                for (y in 0 until height) {
+                    val rowOffset = sourceBaseOffset + y * rowStride
+                    for (x in 0 until width) {
+                        val sourceOffset = rowOffset + x * pixelStride
+                        val packed = if (sourceOffset + 1 < source.limit()) {
+                            source.getShort(sourceOffset).toInt() and 0xFFFF
+                        } else {
+                            0
+                        }
+                        val millimeters = packed and 0x1FFF
+                        val confidence = (packed ushr 13) and 0x7
+                        val encoded = if (millimeters < 80 || confidence < 2) {
+                            0
+                        } else {
+                            ((millimeters.coerceAtMost(8_000) * 255) / 8_000).coerceIn(1, 255)
+                        }
+                        output[y * width + x] = encoded.toByte()
+                    }
+                }
+
+                val resized = width != depthTextureWidth || height != depthTextureHeight
+                if (resized || depthUploadBuffer == null) {
+                    depthTextureWidth = width
+                    depthTextureHeight = height
+                    depthUploadBuffer = ByteBuffer.allocateDirect(pixelCount)
+                }
+                val upload = depthUploadBuffer ?: return
+                upload.clear()
+                upload.put(output)
+                upload.position(0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+                if (resized) {
+                    GLES20.glTexImage2D(
+                        GLES20.GL_TEXTURE_2D,
+                        0,
+                        GLES20.GL_LUMINANCE,
+                        width,
+                        height,
+                        0,
+                        GLES20.GL_LUMINANCE,
+                        GLES20.GL_UNSIGNED_BYTE,
+                        upload,
+                    )
+                } else {
+                    GLES20.glTexSubImage2D(
+                        GLES20.GL_TEXTURE_2D,
+                        0,
+                        0,
+                        0,
+                        width,
+                        height,
+                        GLES20.GL_LUMINANCE,
+                        GLES20.GL_UNSIGNED_BYTE,
+                        upload,
+                    )
+                }
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                depthAvailable = true
+                lastDepthFrameNanos = now
+            } catch (error: Throwable) {
+                depthAvailable = lastDepthFrameNanos != 0L && now - lastDepthFrameNanos < 300_000_000L
+                if (error !is com.google.ar.core.exceptions.NotYetAvailableException) {
+                    Timber.w(error, "ARCore depth frame unavailable; virtual avatar remains visible")
+                }
+            } finally {
+                depthImage?.close()
             }
         }
 
-        private fun emergence(): Float {
-            if (personFirstTsNanos == 0L) return 1f
-            val p = ((System.nanoTime() - personFirstTsNanos) / 1.4e9f).coerceIn(0f, 1f)
-            return p * p * (3f - 2f * p)
+        private fun updateDepthUvTransform(frame: Frame) {
+            depthUvInput.position(0)
+            depthUvOutput.position(0)
+            frame.transformCoordinates2d(
+                Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
+                depthUvInput,
+                Coordinates2d.IMAGE_NORMALIZED,
+                depthUvOutput,
+            )
+            depthUvOutput.position(0)
+            val u0 = depthUvOutput.get()
+            val v0 = depthUvOutput.get()
+            val u1 = depthUvOutput.get()
+            val v1 = depthUvOutput.get()
+            val u2 = depthUvOutput.get()
+            val v2 = depthUvOutput.get()
+            depthUvTransform[0] = u1 - u0
+            depthUvTransform[1] = v1 - v0
+            depthUvTransform[2] = 0f
+            depthUvTransform[3] = u2 - u0
+            depthUvTransform[4] = v2 - v0
+            depthUvTransform[5] = 0f
+            depthUvTransform[6] = u0
+            depthUvTransform[7] = v0
+            depthUvTransform[8] = 1f
         }
 
         private fun floatBufferOf(a: FloatArray): FloatBuffer =

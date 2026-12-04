@@ -36,6 +36,9 @@ fun IncomingCallScreen(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onMuteRingtone: () -> Unit,
+    accepting: Boolean = false,
+    declining: Boolean = false,
+    errorMessage: String? = null,
 ) {
     // Animated glow effect
     val infiniteTransition = rememberInfiniteTransition()
@@ -157,6 +160,16 @@ fun IncomingCallScreen(
                 color = HolocallColors.TextSecondary,
             )
 
+            errorMessage?.let { message ->
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HolocallColors.Error,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
             Spacer(modifier = Modifier.weight(1f))
 
             // Call action buttons
@@ -194,20 +207,33 @@ fun IncomingCallScreen(
                 ) {
                     FilledIconButton(
                         onClick = onDecline,
+                        enabled = !accepting && !declining,
                         modifier = Modifier.size(64.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = HolocallColors.Error,
                         ),
                     ) {
-                        Icon(
-                            Icons.Default.CallEnd,
-                            contentDescription = "Decline",
-                            tint = HolocallColors.TextPrimary,
-                            modifier = Modifier.size(28.dp),
-                        )
+                        if (declining) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                                color = HolocallColors.TextPrimary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.CallEnd,
+                                contentDescription = "Decline",
+                                tint = HolocallColors.TextPrimary,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Decline", style = MaterialTheme.typography.labelSmall, color = HolocallColors.TextSecondary)
+                    Text(
+                        if (declining) "Ending…" else "Decline",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HolocallColors.TextSecondary,
+                    )
                 }
 
                 // Accept button
@@ -216,20 +242,33 @@ fun IncomingCallScreen(
                 ) {
                     FilledIconButton(
                         onClick = onAccept,
+                        enabled = !accepting && !declining,
                         modifier = Modifier.size(64.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = HolocallColors.Success,
                         ),
                     ) {
-                        Icon(
-                            Icons.Default.Call,
-                            contentDescription = "Accept",
-                            tint = HolocallColors.TextPrimary,
-                            modifier = Modifier.size(28.dp),
-                        )
+                        if (accepting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                                color = HolocallColors.TextPrimary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Call,
+                                contentDescription = "Accept",
+                                tint = HolocallColors.TextPrimary,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Accept", style = MaterialTheme.typography.labelSmall, color = HolocallColors.TextSecondary)
+                    Text(
+                        if (accepting) "Connecting…" else "Accept",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HolocallColors.TextSecondary,
+                    )
                 }
             }
         }

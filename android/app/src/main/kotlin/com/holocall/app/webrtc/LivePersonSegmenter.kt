@@ -14,12 +14,12 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
-import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import timber.log.Timber
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Phase C — Holographic Presence: live background removal of the REMOTE
@@ -37,18 +37,33 @@ import java.util.concurrent.Executors
  *     -> person confidence mask -> RGBA cut-out (background alpha = 0)
  *     -> onPerson(cutout, sourceAspect)  // fed into the hologram stage
  *
- * The [sourceAspect] is the rotated frame's true W/H — the renderer sizes
- * the hologram quad with it so a portrait video is never squashed.
+ * The callback receives the person's cut-out ALREADY CROPPED to its bounding
+ * box plus that box's aspect ratio in the original (un-stretched) frame, so
+ * the renderer can stand the figure exactly on the projection base with the
+ * real body proportions.
  *
  * Robustness: GPU delegate falls back to CPU, init failure disables the
  * feature silently (the 3D avatar keeps rendering), empty masks keep the
  * previous cut-out, and per-frame errors are logged, never thrown. The
- * credentials/perf cost is bounded by the ~10 fps sampling cap.
+ * CPU/GPU cost is bounded by a ~5 fps cap and one in-flight inference; slow
+ * phones skip stale video frames instead of accumulating work and latency.
  */
 class LivePersonSegmenter(
     context: Context,
-    private val onPerson: (cutout: Bitmap, sourceAspect: Float) -> Unit,
+    private val onPerson: (cutout: Bitmap, sourceAspect: Float, depth: Bitmap?) -> Unit,
+    /**
+     * A2 — real depth: called (throttled) with the latest cut-out; returns a
+     * grayscale depth map produced on-device by MiDaS, or null when the model
+     * is not available yet. Runs on the segmentation thread, never on the
+     * WebRTC capture thread.
+     */
+    private val depthProvider: ((Bitmap) -> Bitmap?)? = null,
 ) {
+    /** Depth is far heavier than segmentation, so it runs at ~2 fps. */
+    private var lastDepthAtMs = 0L
+
+    @Volatile
+    private var lastDepth: Bitmap? = null
     private var segmenter: ImageSegmenter? = null
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "holocall-personseg").apply { isDaemon = true }
@@ -62,6 +77,12 @@ class LivePersonSegmenter(
 
     @Volatile
     private var lastVideoTsMs = 0L
+
+    /** Reused pixel buffer for the HD cut-out (see segmentToCutout). */
+    private var sourcePixels = IntArray(0)
+
+    /** Only one decoded/segmented frame may be queued or running at a time. */
+    private val processing = AtomicBoolean(false)
 
     /** Attach this sink to the remote speaker's [org.webrtc.VideoTrack]. */
     val videoSink: VideoSink = VideoSink { frame -> onFrame(frame) }
@@ -97,20 +118,24 @@ class LivePersonSegmenter(
     private fun onFrame(frame: VideoFrame) {
         if (closed || segmenter == null) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastSampleMs < SAMPLE_INTERVAL_MS) return // ~10 fps cap
+        if (now - lastSampleMs < SAMPLE_INTERVAL_MS) return // ~5 fps cap
         val tsMs = frame.timestampNs / 1_000_000L
         if (tsMs <= lastVideoTsMs) return // VIDEO mode: strictly increasing
+        if (!processing.compareAndSet(false, true)) return // drop frames while segmentation is busy
         val i420 = try {
             frame.buffer.toI420()
         } catch (t: Throwable) {
+            processing.set(false)
             Timber.w(t, "LivePerson: toI420 failed")
             return
-        } ?: return
+        }
+        if (i420 == null) {
+            processing.set(false)
+            return
+        }
         lastSampleMs = now
         lastVideoTsMs = tsMs
 
-        // We own the converted buffer when it came from a texture frame.
-        val owned = frame.buffer !is JavaI420Buffer
         val w = i420.width
         val h = i420.height
         val rotation = frame.rotation
@@ -119,26 +144,82 @@ class LivePersonSegmenter(
         val vStride = i420.strideV
         val chromaW = (w + 1) / 2
         val chromaH = (h + 1) / 2
-        val y = ByteArray(yStride * h)
-        val u = ByteArray(uStride * chromaH)
-        val v = ByteArray(vStride * chromaH)
-        i420.dataY.rewind(); i420.dataY.get(y)
-        i420.dataU.rewind(); i420.dataU.get(u)
-        i420.dataV.rewind(); i420.dataV.get(v)
-        if (owned) i420.release()
+        val planes = try {
+            val y = ByteArray(yStride * h)
+            val u = ByteArray(uStride * chromaH)
+            val v = ByteArray(vStride * chromaH)
+            val yData = i420.dataY.duplicate().apply { rewind() }
+            val uData = i420.dataU.duplicate().apply { rewind() }
+            val vData = i420.dataV.duplicate().apply { rewind() }
+            yData.get(y)
+            uData.get(u)
+            vData.get(v)
+            Triple(y, u, v)
+        } catch (t: Throwable) {
+            processing.set(false)
+            Timber.w(t, "LivePerson: I420 plane copy failed")
+            return
+        } finally {
+            // toI420() returns a reference the caller must release, including direct I420 buffers.
+            i420.release()
+        }
+        val (y, u, v) = planes
 
-        executor.execute {
-            if (closed) return@execute
-            try {
-                val rotated = decodeRotated(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH, rotation)
-                    ?: return@execute
-                val srcAspect = rotated.width.toFloat() / rotated.height.toFloat()
-                val scaled = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
-                val cutout = segmentToCutout(scaled, tsMs) ?: return@execute
-                onPerson(cutout, srcAspect)
-            } catch (t: Throwable) {
-                Timber.w(t, "LivePerson frame failed")
+        try {
+            executor.execute {
+                if (closed) {
+                    processing.set(false)
+                    return@execute
+                }
+                try {
+                    val rotated = decodeRotated(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH, rotation)
+                        ?: return@execute
+                    try {
+                        // The MODEL runs at 256x144, but the CUT-OUT is built from
+                        // a much larger frame: a 256x144 face blown up to a phone
+                        // screen is a blurry mask, not a person. The mask is
+                        // upsampled onto the HD frame instead.
+                        val work = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
+                        val hd = hdFrame(rotated)
+                        try {
+                            val cut = segmentToCutout(work, hd, tsMs) ?: return@execute
+                            val cutout = cut.first
+                            try {
+                                // A2: refresh the real depth map at ~2 fps and
+                                // hand it to the hologram stage together with
+                                // the cut-out it belongs to.
+                                val provider = depthProvider
+                                if (provider != null && tsMs - lastDepthAtMs >= DEPTH_INTERVAL_MS) {
+                                    lastDepthAtMs = tsMs
+                                    val depth = try {
+                                        provider(cutout)
+                                    } catch (t: Throwable) {
+                                        Timber.w(t, "Depth provider failed")
+                                        null
+                                    }
+                                    if (depth != null) lastDepth = depth
+                                }
+                                if (!closed) onPerson(cutout, cut.second, lastDepth) else cutout.recycle()
+                            } catch (t: Throwable) {
+                                cutout.recycle()
+                                throw t
+                            }
+                        } finally {
+                            if (work !== rotated && !work.isRecycled) work.recycle()
+                            if (hd !== rotated && !hd.isRecycled) hd.recycle()
+                        }
+                    } finally {
+                        if (!rotated.isRecycled) rotated.recycle()
+                    }
+                } catch (t: Throwable) {
+                    Timber.w(t, "LivePerson frame failed")
+                } finally {
+                    processing.set(false)
+                }
             }
+        } catch (t: Throwable) {
+            processing.set(false)
+            Timber.w(t, "LivePerson segmentation executor unavailable")
         }
     }
 
@@ -153,17 +234,19 @@ class LivePersonSegmenter(
         val nv21 = i420ToNv21(y, u, v, w, h, chromaW, chromaH, yStride, uStride, vStride)
         val jpeg = ByteArrayOutputStream().use { out ->
             YuvImage(nv21, ImageFormat.NV21, w, h, null)
-                .compressToJpeg(Rect(0, 0, w, h), 85, out)
+                .compressToJpeg(Rect(0, 0, w, h), 75, out)
             out.toByteArray()
         }
         val raw = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
         if (rotation == 0) return raw
         val m = Matrix().apply { postRotate(rotation.toFloat()) }
-        return try {
+        val rotated = try {
             Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
         } catch (_: Throwable) {
             raw
         }
+        if (rotated !== raw && !raw.isRecycled) raw.recycle()
+        return rotated
     }
 
     /** I420 (planar) -> NV21 (Y + interleaved VU). */
@@ -174,8 +257,11 @@ class LivePersonSegmenter(
         yStride: Int, uStride: Int, vStride: Int,
     ): ByteArray {
         val out = ByteArray(w * h + chromaW * chromaH * 2)
-        System.arraycopy(y, 0, out, 0, w * h)
-        var pos = w * h
+        var pos = 0
+        for (row in 0 until h) {
+            System.arraycopy(y, row * yStride, out, pos, w)
+            pos += w
+        }
         for (row in 0 until chromaH) {
             for (col in 0 until chromaW) {
                 out[pos++] = v[row * vStride + col]
@@ -185,10 +271,34 @@ class LivePersonSegmenter(
         return out
     }
 
-    /** Run the segmenter and compose the person cut-out (alpha = confidence). */
-    private fun segmentToCutout(scaled: Bitmap, tsMs: Long): Bitmap? {
+    /**
+     * Run the segmenter and compose the person cut-out (alpha = confidence).
+     *
+     * Returns the cut-out CROPPED to the person's bounding box, plus the
+     * aspect ratio that box has in the ORIGINAL (un-stretched) frame, because
+     * the work buffer is a 256x144 stretch of the video frame:
+     *
+     *   aspect = cropW / cropH  (the crop is cut from the REAL frame)
+     *
+     * Cropping is what makes the hologram read as a standing person: the feet
+     * of the figure land exactly on the quad's bottom edge (the projection
+     * base) instead of floating in the middle of a full 16:9 frame.
+     */
+    /**
+     * Apply the model's person mask to a HIGH-RESOLUTION frame.
+     *
+     * The old implementation cropped the 256x144 work bitmap, so the peer's
+     * face arrived at the stage with ~160 pixels of height: exactly the
+     * "smudged person" look this feature must not have. The mask stays small
+     * (it is a mask), the pixels come from [hd].
+     */
+    private fun segmentToCutout(
+        work: Bitmap,
+        hd: Bitmap,
+        tsMs: Long,
+    ): Pair<Bitmap, Float>? {
         val seg = segmenter ?: return null
-        val mpImage = BitmapImageBuilder(scaled).build()
+        val mpImage = BitmapImageBuilder(work).build()
         val result = try {
             seg.segmentForVideo(mpImage, tsMs)
         } catch (t: Throwable) {
@@ -197,32 +307,107 @@ class LivePersonSegmenter(
         }
         val masks = result.confidenceMasks().orElse(null)
         if (masks.isNullOrEmpty()) return null
-        // Official selfie-segmenter semantics: a SINGLE mask is the person's
-        // foreground confidence; multi-mask models use [background, person]
-        // so channel 1 is the person.
         val personMask = if (masks.size > 1) masks[1] else masks[0]
         val floats = ByteBufferExtractor.extract(personMask).asFloatBuffer()
-        val mw = scaled.width
-        val mh = scaled.height
+        val mw = work.width
+        val mh = work.height
         if (floats.capacity() != mw * mh || mw <= 0 || mh <= 0) return null
 
-        val frame = scaled
-        val pixels = IntArray(mw * mh)
-        frame.getPixels(pixels, 0, mw, 0, 0, mw, mh)
-
-        var personPixels = 0
-        for (i in pixels.indices) {
-            val conf: Float = floats.get(i).coerceIn(0f, 1f)
-            val alpha = (conf * 255f).toInt()
-            if (alpha > 60) personPixels++
-            pixels[i] = (alpha shl 24) or (pixels[i] and 0x00FFFFFF)
+        // Copy the mask out once (the extractor buffer is only valid for this
+        // result) and find the person's bounding box in mask space.
+        val mask = FloatArray(mw * mh)
+        var minX = mw
+        var minY = mh
+        var maxX = -1
+        var maxY = -1
+        for (i in 0 until mask.size) {
+            val conf = floats.get(i).coerceIn(0f, 1f)
+            mask[i] = conf
+            if (conf > 0.25f) {
+                val x = i % mw
+                val y = i / mw
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
         }
         // Nobody in frame — keep the previous cut-out on the stage.
-        if (personPixels < (mw * mh) * 0.005f) return null
+        if (maxX < minX || maxY < minY) return null
 
-        val out = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
-        out.setPixels(pixels, 0, mw, 0, 0, mw, mh)
-        return out
+        val hw = hd.width
+        val hh = hd.height
+        if (hw <= 0 || hh <= 0) return null
+        val scaleX = hw.toFloat() / mw.toFloat()
+        val scaleY = hh.toFloat() / mh.toFloat()
+
+        // Pad the box in HD space so the silhouette edge is never clipped.
+        val pad = ((2f * scaleX).toInt()).coerceAtLeast(2)
+        val left = ((minX * scaleX).toInt() - pad).coerceAtLeast(0)
+        val top = ((minY * scaleY).toInt() - pad).coerceAtLeast(0)
+        val right = ((maxX * scaleX).toInt() + 1 + pad).coerceAtMost(hw)
+        val bottom = ((maxY * scaleY).toInt() + 1 + pad).coerceAtMost(hh)
+        val cw = right - left
+        val ch = bottom - top
+        if (cw < 8 || ch < 8) return null
+
+        // Alpha = bilinear-upsampled person confidence, applied to the REAL
+        // pixels of this frame (original resolution, original colours).
+        // The pixel array is reused: at 720p a fresh IntArray is 1.2 MB per
+        // frame, i.e. 6 MB/s of garbage at the 5 fps cap.
+        if (sourcePixels.size < hw * hh) sourcePixels = IntArray(hw * hh)
+        val source = sourcePixels
+        hd.getPixels(source, 0, hw, 0, 0, hw, hh)
+        val out = IntArray(cw * ch)
+        val fx = mw - 1
+        val fy = mh - 1
+        var index = 0
+        for (y in top until bottom) {
+            val v = (y + 0.5f) / scaleY
+            val y0 = v.toInt().coerceIn(0, fy)
+            val y1 = (y0 + 1).coerceAtMost(fy)
+            val wy = (v - y0).coerceIn(0f, 1f)
+            for (x in left until right) {
+                val u = (x + 0.5f) / scaleX
+                val x0 = u.toInt().coerceIn(0, fx)
+                val x1 = (x0 + 1).coerceAtMost(fx)
+                val wx = (u - x0).coerceIn(0f, 1f)
+                val topRow = y0 * mw
+                val bottomRow = y1 * mw
+                val a00 = mask[topRow + x0]
+                val a10 = mask[topRow + x1]
+                val a01 = mask[bottomRow + x0]
+                val a11 = mask[bottomRow + x1]
+                val conf = (a00 * (1f - wx) + a10 * wx) * (1f - wy) +
+                    (a01 * (1f - wx) + a11 * wx) * wy
+                val alpha = (conf.coerceIn(0f, 1f) * 255f).toInt()
+                val pixel = source[y * hw + x]
+                out[index++] = (alpha shl 24) or (pixel and 0x00FFFFFF)
+            }
+        }
+
+        val cutout = try {
+            Bitmap.createBitmap(out, 0, cw, cw, ch, Bitmap.Config.ARGB_8888)
+        } catch (t: Throwable) {
+            Timber.w(t, "LivePerson: cut-out bitmap failed")
+            return null
+        }
+        // The HD crop keeps the source's true proportions.
+        val aspect = cw.toFloat() / ch.toFloat()
+        return Pair(cutout, aspect.coerceIn(0.30f, 2.40f))
+    }
+
+    /**
+     * The frame the cut-out pixels come from: the original, bounded so a 4K
+     * capture cannot allocate tens of megabytes per frame.
+     */
+    private fun hdFrame(rotated: Bitmap): Bitmap {
+        val longest = maxOf(rotated.width, rotated.height)
+        if (longest <= CUTOUT_MAX_SIDE) return rotated
+        val factor = CUTOUT_MAX_SIDE.toFloat() / longest
+        val w = (rotated.width * factor).toInt().coerceAtLeast(2)
+        val h = (rotated.height * factor).toInt().coerceAtLeast(2)
+        return Bitmap.createScaledBitmap(rotated, w, h, true)
     }
 
     fun close() {
@@ -237,8 +422,13 @@ class LivePersonSegmenter(
 
     companion object {
         private const val MODEL_ASSET = "models/selfie_segmenter_landscape.tflite"
-        private const val SAMPLE_INTERVAL_MS = 100L // ~10 fps
+        private const val SAMPLE_INTERVAL_MS = 200L // ~5 fps; slow devices drop extra frames
         private const val WORK_W = 256 // SelfieSegmenter Landscape input
         private const val WORK_H = 144
+        /** Longest side of the frame the cut-out pixels are taken from. */
+        private const val CUTOUT_MAX_SIDE = 720
     }
 }
+
+/** A2 — depth inference cadence for the live person (~2 fps). */
+private const val DEPTH_INTERVAL_MS = 500L

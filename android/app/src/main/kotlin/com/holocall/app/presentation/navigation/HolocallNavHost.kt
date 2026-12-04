@@ -1,8 +1,17 @@
 package com.holocall.app.presentation.navigation
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -17,6 +26,7 @@ import com.holocall.auth.presentation.register.RegisterScreen
 import com.holocall.auth.presentation.register.RegisterViewModel
 import com.holocall.calls.presentation.CallsScreen
 import com.holocall.calls.presentation.CallsViewModel
+import com.holocall.ai.presentation.AiCompanionScreen
 import com.holocall.contacts.presentation.ContactsScreen
 import com.holocall.contacts.presentation.ContactsViewModel
 import com.holocall.home.presentation.HomeScreen
@@ -25,10 +35,14 @@ import com.holocall.messages.presentation.MessagesScreen
 import com.holocall.messages.presentation.MessagesViewModel
 import com.holocall.profile.presentation.AvatarCreationScreen
 import com.holocall.profile.presentation.AvatarCustomizationScreen
+import com.holocall.profile.presentation.AvatarPreviewScreen
 import com.holocall.profile.presentation.ProfileScreen
 import com.holocall.profile.presentation.ProfileViewModel
+import com.holocall.profile.presentation.PublicProfileScreen
+import com.holocall.profile.presentation.PublicProfileViewModel
 import com.holocall.settings.presentation.SettingsScreen
 import com.holocall.settings.presentation.SettingsViewModel
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /**
@@ -47,9 +61,23 @@ fun HolocallNavHost(
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(Unit) {
         sessionViewModel.sessionExpired.collect {
+            // If the user is already on an authentication screen there is
+            // nothing to sign out of — showing "session expired" there was a
+            // confusing, repeating toast.
+            val current = navController.currentDestination?.route.orEmpty()
+            val authRoutes = setOf(
+                AuthRoutes.Splash.route,
+                AuthRoutes.Welcome.route,
+                AuthRoutes.Login.route,
+                AuthRoutes.Register.route,
+                AuthRoutes.ForgotPassword.route,
+            )
+            val alreadySignedOut = current in authRoutes
+            if (alreadySignedOut) return@collect
+
             android.widget.Toast.makeText(
                 context,
-                "Session expired — please sign in again",
+                "انتهت صلاحية الجلسة (أسبوع كامل) — سجّل الدخول من جديد",
                 android.widget.Toast.LENGTH_LONG,
             ).show()
             navController.navigate(AuthRoutes.Welcome.route) {
@@ -58,6 +86,16 @@ fun HolocallNavHost(
         }
     }
 
+    // Outgoing-call failures (not friends yet, peer busy, offline) are shown
+    // here, above every screen: previously the buttons just did nothing.
+    val callSnackbarHost = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.holocall.design.components.CallStartBus.messages.collect { message ->
+            callSnackbarHost.showSnackbar(message)
+        }
+    }
+
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = AuthRoutes.Splash.route,
@@ -157,12 +195,6 @@ fun navigateToTab(
                 onNavigateToContacts = {
                     navController.navigate(MainRoutes.Contacts.route)
                 },
-                onNavigateToCalls = {
-                    navController.navigate(MainRoutes.Calls.route)
-                },
-                onNavigateToMessages = {
-                    navController.navigate(MainRoutes.Messages.route)
-                },
                 onNavigateToProfile = {
                     navController.navigate(MainRoutes.Profile.route)
                 },
@@ -172,25 +204,14 @@ fun navigateToTab(
                 onOpenMoments = {
                     navController.navigate(MainRoutes.Moments.route)
                 },
+                onOpenAiCompanion = {
+                    navController.navigate(MainRoutes.AiCompanion.route)
+                },
+                onOpenPublicProfile = { userId ->
+                    navController.navigate(MainRoutes.PublicProfile.create(userId))
+                },
                 onOpenConversation = { conversationId, peerId, peerName ->
                     navController.navigate(MainRoutes.Chat.create(conversationId, peerId, peerName))
-                },
-                onStartCall = { contactId, callMode ->
-                    // Create the call on the backend (row + FCM push to the
-                    // receiver), then open the call screen as the caller in
-                    // the chosen mode (STANDARD / HOLOGRAM / AR).
-                    homeViewModel.startCall(contactId, callMode) { call ->
-                        navController.context.startActivity(
-                            CallActivity.createIntent(
-                                context = navController.context,
-                                callId = call.callId,
-                                contactId = contactId,
-                                contactName = "",
-                                callType = callMode,
-                                isCaller = true,
-                            ),
-                        )
-                    }
                 },
             )
         }
@@ -236,7 +257,7 @@ fun navigateToTab(
                     navController.navigate(MainRoutes.FriendRequests.route)
                 },
                 onContactClick = { contactId ->
-                    // TODO: Show contact details
+                    navController.navigate(MainRoutes.PublicProfile.create(contactId))
                 },
             )
         }
@@ -265,6 +286,11 @@ fun navigateToTab(
                     navController.navigate(MainRoutes.Contacts.route)
                 },
             )
+        }
+
+        composable(MainRoutes.AiCompanion.route) {
+            // SYSTEM A — AI 3D companion. Its own space: no contacts, no calls.
+            AiCompanionScreen(onBack = { navController.popBackStack() })
         }
 
         composable(MainRoutes.Messages.route) {
@@ -322,6 +348,41 @@ fun navigateToTab(
                         )
                     }
                 },
+                onOpenPeerProfile = { targetPeerId ->
+                    navController.navigate(MainRoutes.PublicProfile.create(targetPeerId))
+                },
+                viewModel = hiltViewModel(),
+            )
+        }
+
+        composable(
+            route = MainRoutes.PublicProfile.route,
+            arguments = listOf(navArgument("userId") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val userId = backStackEntry.arguments?.getString("userId").orEmpty()
+            val profileActionsViewModel: HomeViewModel = hiltViewModel()
+            PublicProfileScreen(
+                userId = userId,
+                onBack = { navController.popBackStack() },
+                onMessage = { targetId, name ->
+                    profileActionsViewModel.startConversationWith(targetId) { conversationId ->
+                        navController.navigate(MainRoutes.Chat.create(conversationId, targetId, name))
+                    }
+                },
+                onStartCall = { targetId, name, callMode ->
+                    profileActionsViewModel.startCall(targetId, callMode) { call ->
+                        navController.context.startActivity(
+                            CallActivity.createIntent(
+                                context = navController.context,
+                                callId = call.callId,
+                                contactId = targetId,
+                                contactName = name,
+                                callType = callMode,
+                                isCaller = true,
+                            ),
+                        )
+                    }
+                },
                 viewModel = hiltViewModel(),
             )
         }
@@ -331,9 +392,6 @@ fun navigateToTab(
                 selectedTab = com.holocall.design.components.NavTabs.PROFILE,
                 onNavigateTab = { navigateToTab(navController, it) },
                 viewModel = hiltViewModel(),
-                onEditProfile = {
-                    // TODO: Navigate to edit profile
-                },
                 onNavigateToContacts = {
                     navController.navigate(MainRoutes.Contacts.route)
                 },
@@ -356,8 +414,44 @@ fun navigateToTab(
         }
 
         composable(MainRoutes.Settings.route) {
+            // Account switcher (multi-account, Messenger-style) lives here: the
+            // sheet lists the accounts kept on this device and swaps the live
+            // session through POST /auth/refresh.
+            var showAccounts by remember { mutableStateOf(false) }
+            val switcherViewModel: com.holocall.settings.presentation.AccountSwitcherViewModel = hiltViewModel()
+            val switcherState by switcherViewModel.state.collectAsState()
+            val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+            if (showAccounts) {
+                com.holocall.settings.presentation.AccountSwitcherSheet(
+                    viewModel = switcherViewModel,
+                    onDismiss = { showAccounts = false },
+                    onAddAccount = {
+                        showAccounts = false
+                        navController.navigate(AuthRoutes.Login.route) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onSwitched = {
+                        showAccounts = false
+                        // Recreate the activity so every screen re-reads the new
+                        // session instead of half the app using the old tokens.
+                        activity?.recreate()
+                    },
+                )
+            }
             SettingsScreen(
                 viewModel = hiltViewModel(),
+                accountLabel = switcherState.accounts
+                    .firstOrNull { it.userId == switcherState.activeUserId }
+                    ?.label,
+                accountHandle = switcherState.accounts
+                    .firstOrNull { it.userId == switcherState.activeUserId }
+                    ?.handle,
+                onSwitchAccount = { showAccounts = true },
+                onOpenPrivacyPolicy = { navController.navigate(MainRoutes.PrivacyPolicy.route) },
+                onOpenTerms = { navController.navigate(MainRoutes.Terms.route) },
+                onOpenHelp = { navController.navigate(MainRoutes.Help.route) },
+                onOpenAbout = { navController.navigate(MainRoutes.About.route) },
                 onBack = {
                     navController.popBackStack()
                 },
@@ -370,9 +464,12 @@ fun navigateToTab(
                     }
                 },
                 onDeleteAccount = {
-                    // TODO: confirm dialog + users/me DELETE, then navigate to Welcome
-                    navController.navigate(AuthRoutes.Welcome.route) {
-                        popUpTo(MainRoutes.Home.route) { inclusive = true }
+                    // The Settings screen reaches this callback only after the DELETE succeeds.
+                    sessionScope.launch {
+                        sessionViewModel.logout()
+                        navController.navigate(AuthRoutes.Welcome.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
                 onOpenDevices = { navController.navigate(MainRoutes.Devices.route) },
@@ -392,6 +489,20 @@ fun navigateToTab(
             com.holocall.settings.presentation.BlockedScreen(
                 onBack = { navController.popBackStack() },
             )
+        }
+
+        // Legal / informational pages — real content, no dead buttons.
+        composable(MainRoutes.PrivacyPolicy.route) {
+            com.holocall.settings.presentation.PrivacyPolicyScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MainRoutes.Terms.route) {
+            com.holocall.settings.presentation.TermsOfServiceScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MainRoutes.Help.route) {
+            com.holocall.settings.presentation.HelpScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MainRoutes.About.route) {
+            com.holocall.settings.presentation.AboutScreen(onBack = { navController.popBackStack() })
         }
 
         // Add Friend: search ALL users + send requests
@@ -462,7 +573,18 @@ fun navigateToTab(
         }
 
         composable(MainRoutes.AvatarPreview.route) {
-            // TODO: Avatar 3D preview screen (Unity SurfaceView)
+            AvatarPreviewScreen(
+                onBack = { navController.popBackStack() },
+                onCreateAvatar = { navController.navigate(MainRoutes.AvatarCreation.route) },
+                onCustomizeAvatar = { navController.navigate(MainRoutes.AvatarCustomization.route) },
+            )
         }
+    }
+    androidx.compose.material3.SnackbarHost(
+        hostState = callSnackbarHost,
+        modifier = androidx.compose.ui.Modifier
+            .align(androidx.compose.ui.Alignment.BottomCenter)
+            .padding(bottom = 88.dp),
+    )
     }
 }

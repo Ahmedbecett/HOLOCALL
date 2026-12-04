@@ -29,6 +29,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // The persona-mesh test is pure Kotlin math; the unused android.jar stubs
+    // simply return defaults instead of throwing.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -58,6 +64,11 @@ dependencies {
 
     // Image
     implementation(libs.coil.compose)
+
+    testImplementation(libs.junit)
+    // Real org.json for the unit tests: the android.jar stubs return defaults,
+    // which would make every GLB look empty.
+    testImplementation("org.json:json:20240303")
 
     // Logging
     implementation(libs.timber)

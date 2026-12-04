@@ -2,8 +2,11 @@
 
 package com.holocall.settings.presentation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,10 +30,70 @@ fun SettingsScreen(
     onDeleteAccount: () -> Unit,
     onOpenDevices: () -> Unit = {},
     onOpenBlocked: () -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    /** Messenger-style account switcher (multi-account on this device). */
+    onSwitchAccount: () -> Unit = {},
+    /** Signed-in account label shown in the header, when available. */
+    accountLabel: String? = null,
+    accountHandle: String? = null,
     viewModel: SettingsViewModel? = null,
 ) {
     val settingsState by viewModel?.settingsState?.collectAsState() ?: remember {
         mutableStateOf(SettingsState())
+    }
+    val accountDeletion by viewModel?.accountDeletionState?.collectAsState() ?: remember {
+        mutableStateOf(AccountDeletionState())
+    }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var deleteDialogError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountDeletion.isComplete) {
+        if (accountDeletion.isComplete) onDeleteAccount()
+    }
+
+    if (showDeleteConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!accountDeletion.isDeleting) showDeleteConfirmation = false },
+            title = { Text("Delete account?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This will deactivate your account and sign you out. Some information may be retained as described in the service's Privacy Policy.")
+                    (accountDeletion.error ?: deleteDialogError)?.let { message ->
+                        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (accountDeletion.isDeleting) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Deleting account…")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !accountDeletion.isDeleting,
+                    onClick = {
+                        if (viewModel == null) {
+                            deleteDialogError = "Account deletion is unavailable right now. Please try again later."
+                        } else {
+                            deleteDialogError = null
+                            viewModel.deleteAccount()
+                        }
+                    },
+                ) { Text("Delete account", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !accountDeletion.isDeleting,
+                    onClick = { showDeleteConfirmation = false },
+                ) { Text("Cancel") }
+            },
+        )
     }
 
     Scaffold(
@@ -54,6 +117,63 @@ fun SettingsScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // ===== Account card: who is signed in + switch account =====
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSwitchAccount() }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(HolocallColors.PrimaryBlue.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        (accountLabel ?: accountHandle ?: "H").trimStart('@').take(1).uppercase(),
+                        color = HolocallColors.PrimaryBlue,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        accountLabel ?: "حسابي",
+                        color = HolocallColors.TextPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        accountHandle ?: "اضغط لإدارة الحسابات والتبديل بينها",
+                        color = HolocallColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    "تبديل",
+                    color = HolocallColors.PrimaryBlue,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            // ===== Appearance: System / Light / Dark (applies instantly) =====
+            val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+            val currentMode = com.holocall.design.theme.ThemePreference.mode
+            SettingsSection(title = "Appearance / المظهر") {
+                SettingsItem(
+                    icon = Icons.Default.Brightness6,
+                    title = "Theme",
+                    subtitle = when (currentMode) {
+                        com.holocall.design.theme.ThemeMode.SYSTEM -> "System default (follows the phone)"
+                        com.holocall.design.theme.ThemeMode.LIGHT -> "Light mode"
+                        com.holocall.design.theme.ThemeMode.DARK -> "Dark mode"
+                    },
+                    onClick = { showThemeDialog = true },
+                )
+            }
+
             // ===== Stage G: devices/sessions + blocked users =====
             SettingsSection(title = "Privacy & devices") {
                 Row(
@@ -97,6 +217,48 @@ fun SettingsScreen(
                     else com.holocall.common.util.LanguageManager.SUPPORTED
                         .firstOrNull { it.first == selectedLang }?.second ?: selectedLang,
                     onClick = { showLangDialog = true },
+                )
+            }
+
+            if (showThemeDialog) {
+                AlertDialog(
+                    onDismissRequest = { showThemeDialog = false },
+                    title = { Text("Theme") },
+                    text = {
+                        Column {
+                            listOf(
+                                com.holocall.design.theme.ThemeMode.SYSTEM to "System default — follows the phone",
+                                com.holocall.design.theme.ThemeMode.LIGHT to "Light mode",
+                                com.holocall.design.theme.ThemeMode.DARK to "Dark mode",
+                            ).forEach { (mode, label) ->
+                                TextButton(
+                                    onClick = {
+                                        com.holocall.design.theme.ThemePreference.setMode(appContext, mode)
+                                        showThemeDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (currentMode == mode) Icons.Default.RadioButtonChecked
+                                        else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (currentMode == mode) HolocallColors.PrimaryBlue
+                                        else HolocallColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(label, color = HolocallColors.TextPrimary)
+                                }
+                            }
+                            Text(
+                                "Every screen changes immediately — no restart needed.",
+                                fontSize = 11.sp,
+                                color = HolocallColors.TextSecondary,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showThemeDialog = false }) { Text("Done") }
+                    },
                 )
             }
 
@@ -161,6 +323,20 @@ fun SettingsScreen(
 
             // Avatar section
             SettingsSection(title = "Avatar") {
+                SettingsItem(
+                    icon = Icons.Default.ViewInAr,
+                    title = "Depth engine test",
+                    subtitle = "MiDaS · on-device · تحقق من خريطة العمق",
+                    onClick = {
+                        // A2: opens the internal proof screen (download, verify,
+                        // run inference and show the real depth map).
+                        val intent = android.content.Intent().setClassName(
+                            context,
+                            "com.holocall.app.depth.DepthDiagnosticsActivity",
+                        )
+                        runCatching { context.startActivity(intent) }
+                    },
+                )
                 SettingsItem(
                     icon = Icons.Default.ViewInAr,
                     title = "3D Appearance",
@@ -234,7 +410,8 @@ fun SettingsScreen(
                 SettingsItem(
                     icon = Icons.Default.Devices,
                     title = "Connected Devices",
-                    onClick = { /* Navigate */ },
+                    subtitle = "الأجهزة المسجّل دخولها بحسابك",
+                    onClick = onOpenDevices,
                 )
             }
 
@@ -243,17 +420,26 @@ fun SettingsScreen(
                 SettingsItem(
                     icon = Icons.Default.Help,
                     title = "Help & Support",
-                    onClick = { /* Navigate */ },
+                    subtitle = "أسئلة شائعة وطريقة التواصل معنا",
+                    onClick = onOpenHelp,
                 )
                 SettingsItem(
                     icon = Icons.Default.Description,
                     title = "Terms of Service",
-                    onClick = { /* Navigate */ },
+                    subtitle = "شروط الاستخدام — الإصدار 1.0",
+                    onClick = onOpenTerms,
                 )
                 SettingsItem(
                     icon = Icons.Default.Policy,
                     title = "Privacy Policy",
-                    onClick = { /* Navigate */ },
+                    subtitle = "سياسة الخصوصية — الإصدار 1.0",
+                    onClick = onOpenPrivacyPolicy,
+                )
+                SettingsItem(
+                    icon = Icons.Default.Info,
+                    title = "About HOLOCALL",
+                    subtitle = "الإصدار ومكوّنات العرض البشري",
+                    onClick = onOpenAbout,
                 )
             }
 
@@ -263,7 +449,11 @@ fun SettingsScreen(
                     icon = Icons.Default.Delete,
                     title = "Delete Account",
                     titleColor = HolocallColors.Error,
-                    onClick = onDeleteAccount,
+                    onClick = {
+                        viewModel?.resetAccountDeletionError()
+                        deleteDialogError = null
+                        showDeleteConfirmation = true
+                    },
                 )
                 SettingsItem(
                     icon = Icons.Default.Logout,

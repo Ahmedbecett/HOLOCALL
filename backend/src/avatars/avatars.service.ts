@@ -61,7 +61,11 @@ export class AvatarsService {
   }
 
   async createJob(userId: string, dto: CreateAvatarJobDto) {
-    const provider = this.configService.get<string>('AVATAR_RECON_PROVIDER', 'placeholder');
+    const configuredProvider = this.configService.get<string>(
+      'AVATAR_RECON_PROVIDER',
+      'parametric',
+    );
+    const provider = configuredProvider === 'placeholder' ? 'parametric' : configuredProvider;
 
     // Validate input files
     if (!dto.inputFileKeys || dto.inputFileKeys.length === 0) {

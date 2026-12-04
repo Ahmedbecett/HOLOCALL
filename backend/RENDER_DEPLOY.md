@@ -40,7 +40,7 @@ There is currently no `prisma/migrations` directory. Consequently there is no re
 ## Current feature gates
 
 - FCM environment variables are declared, but push delivery is still marked TODO in the notification service.
-- Avatar reconstruction is a placeholder provider; real reconstruction requires implementing and testing a selected provider.
+- The built-in avatar provider now generates a personalized low-poly GLB locally (skin weights, inverse-bind matrices, idle clip, colors and proportions); optional Gemini photo analysis only selects safe appearance presets. It is not photorealistic face reconstruction. A likeness-grade model still needs a separately configured and device-tested reconstruction service; no such provider credentials are committed.
 - TURN configuration is exposed, but deployment and two-device call testing are required before claiming reliable real-world calls.
 - Run a production dependency audit and resolve the current advisories before public launch.
 

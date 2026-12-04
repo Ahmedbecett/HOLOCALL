@@ -85,6 +85,16 @@ data class UserResponse(
     @SerializedName("avatar") val avatar: AvatarSummary?,
 )
 
+data class PublicUserResponse(
+    @SerializedName("id") val id: String,
+    @SerializedName("username") val username: String,
+    @SerializedName("displayName") val displayName: String?,
+    @SerializedName("profile") val profile: ProfileResponse?,
+    @SerializedName("avatar") val avatar: AvatarSummary?,
+    @SerializedName("isFriend") val isFriend: Boolean = false,
+    @SerializedName("isOnline") val isOnline: Boolean = false,
+)
+
 data class AvatarSummary(
     @SerializedName("previewStorageKey") val previewStorageKey: String?,
     @SerializedName("processingStatus") val processingStatus: String?,
@@ -346,7 +356,7 @@ data class ConversationResponse(
     @SerializedName("otherUser") val otherUser: ContactResponse?,
     @SerializedName("lastMessage") val lastMessage: LastMessage?,
     @SerializedName("unreadCount") val unreadCount: Int = 0,
-    @SerializedName("groupMembers") val groupMembers: List<ContactResponse> = emptyList(),
+    @SerializedName("groupMembers") val groupMembers: List<ContactResponse>? = emptyList(),
     @SerializedName("pinned") val pinned: Boolean = false,
 )
 
@@ -665,4 +675,23 @@ data class SimpleOkResponse(
 data class MuteRequest(
     @SerializedName("muted") val muted: Boolean = true,
     @SerializedName("targetUserId") val targetUserId: String? = null,
+)
+
+/**
+ * Ringing call addressed to me (GET /calls/incoming).
+ *
+ * Primary delivery is FCM push; this endpoint exists so the phone still rings
+ * while the app is open even when the server has no Firebase service account.
+ */
+data class IncomingCallResponse(
+    @SerializedName("call") val call: RingingCall? = null,
+)
+
+data class RingingCall(
+    @SerializedName("callId") val callId: String,
+    @SerializedName("callType") val callType: String,
+    @SerializedName("status") val status: String?,
+    @SerializedName("createdAt") val createdAt: String?,
+    @SerializedName("callerId") val callerId: String,
+    @SerializedName("callerName") val callerName: String?,
 )

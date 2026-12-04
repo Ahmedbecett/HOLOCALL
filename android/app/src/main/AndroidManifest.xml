@@ -12,7 +12,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
@@ -60,6 +59,14 @@
             android:showWhenLocked="true"
             android:theme="@style/Theme.HOLOCALL" />
 
+        <!-- A2: on-device depth engine self-test (MiDaS / TFLite).
+             Internal only — this screen is the proof that a real depth map is
+             extracted on the device, reachable from Settings > Avatar. -->
+        <activity
+            android:name=".depth.DepthDiagnosticsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HOLOCALL" />
+
         <!-- Call Activity -->
         <activity
             android:name=".presentation.call.CallActivity"
@@ -74,6 +81,17 @@
             android:authorities="${applicationId}.startup-catcher"
             android:exported="false"
             android:initOrder="100" />
+
+        <!-- Narrowly scoped temporary capture URI used by Avatar creation. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/avatar_capture_paths" />
+        </provider>
 
         <!-- Firebase's init provider forced to run AFTER ours. -->
         <provider
@@ -92,7 +110,7 @@
         <!-- Call Service (Foreground) -->
         <service
             android:name=".service.CallService"
-            android:foregroundServiceType="camera|microphone|phoneCall"
+            android:foregroundServiceType="camera|microphone"
             android:exported="false" />
 
         <!-- Firebase Messaging -->

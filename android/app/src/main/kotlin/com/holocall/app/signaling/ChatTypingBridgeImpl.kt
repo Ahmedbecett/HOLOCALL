@@ -27,9 +27,9 @@ class ChatTypingBridgeImpl @Inject constructor(
     )
 
     private var socket: Socket? = null
+    @Volatile
     private var joinedConversationId: String? = null
     private var lastPingAt = 0L
-    private var typingSent = false
     private var stopTimer: android.os.Handler? = null
     private var stopRunnable: Runnable? = null
 
@@ -101,6 +101,5 @@ class ChatTypingBridgeImpl @Inject constructor(
         socket?.emit("conversation:typing", org.json.JSONObject()
             .put("conversationId", id)
             .put("typing", true))
-        typingSent = true
     }
 }

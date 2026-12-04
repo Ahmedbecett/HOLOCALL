@@ -1,6 +1,9 @@
 package com.holocall.avatar
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -26,6 +29,13 @@ enum class HologramLoadState { LOADING, READY, FALLBACK }
 @Composable
 fun HologramAvatar(
     modelUrl: String?,
+    /** When set, the stage shows this AI companion's human body instead of a GLB. */
+    personaId: String? = null,
+    /**
+     * Bundled photogrammetry scan to render instead (APK asset path, e.g.
+     * "models/man-in-t-shirt-lite.glb"). Takes precedence over [personaId].
+     */
+    scanAsset: String? = null,
     modifier: Modifier = Modifier,
     speaking: Boolean = false,
     speakingLevel: Float = 0f,
@@ -34,18 +44,40 @@ fun HologramAvatar(
     presenceSmile: Float = 0f,
     viewMode: ViewMode = ViewMode.HALF_BODY,
     backgroundStyle: Int = 0,
+    /** Real person: natural colours + contact shadow instead of a blue hologram. */
+    photoreal: Boolean = true,
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
+    /** A2 — real depth map (grayscale, bright = near) for the live person. */
+    livePersonDepth: android.graphics.Bitmap? = null,
     autoRotate: Boolean = true,
+    effectsEnabled: Boolean = true,
     onSingleTap: (() -> Unit)? = null,
     onLoadState: ((HologramLoadState) -> Unit)? = null,
+    /** Called once when the GL stage cannot draw (with the driver reason). */
+    onStageFailure: ((String) -> Unit)? = null,
 ) {
     val currentOnTap by rememberUpdatedState(onSingleTap)
+    val currentOnStageFailure by rememberUpdatedState(onStageFailure)
+    val stageView = remember { mutableStateOf<HologramAvatarView?>(null) }
     val currentOnState by rememberUpdatedState(onLoadState)
+
+    // Surface a hard GL failure to the caller instead of a silent black stage.
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(700)
+            val reason = stageView.value?.stageFailure
+            if (!reason.isNullOrBlank()) {
+                currentOnStageFailure?.invoke(reason)
+                break
+            }
+        }
+    }
 
     AndroidView(
         factory = { context ->
             HologramAvatarView(context).apply {
+                stageView.value = this
                 listener = object : HologramLoadListener {
                     override fun onLoading(modelUrl: String?) {
                         currentOnState?.invoke(HologramLoadState.LOADING)
@@ -60,25 +92,37 @@ fun HologramAvatar(
                     }
                 }
                 setAutoRotate(autoRotate)
+                setEffectsEnabled(effectsEnabled)
                 setSpeaking(speaking)
                 setSpeakingLevel(speakingLevel)
                 setPresence(presenceYaw, presenceRoll, presenceSmile)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
-                setModelUrl(modelUrl)
+                when {
+                    scanAsset != null -> setScanAsset(scanAsset)
+                    personaId != null -> setPersona(personaId)
+                    else -> setModelUrl(modelUrl)
+                }
             }
         },
         onRelease = { it.dispose() },
         update = { view ->
             view.onSingleTap = { currentOnTap?.invoke() }
             view.setAutoRotate(autoRotate)
+            view.setEffectsEnabled(effectsEnabled)
             view.setSpeaking(speaking)
             view.setSpeakingLevel(speakingLevel)
             view.setPresence(presenceYaw, presenceRoll, presenceSmile)
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
+            view.setPhotorealPerson(photoreal)
             view.setLivePerson(livePerson, livePersonAspect)
-            if (view.currentUrl != modelUrl) {
+            view.setLivePersonDepth(livePersonDepth)
+            if (scanAsset != null) {
+                view.setScanAsset(scanAsset)
+            } else if (personaId != null) {
+                view.setPersona(personaId)
+            } else if (view.currentUrl != modelUrl) {
                 view.setModelUrl(modelUrl)
             }
         },

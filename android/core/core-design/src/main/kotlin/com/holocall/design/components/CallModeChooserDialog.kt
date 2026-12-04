@@ -29,7 +29,20 @@ fun CallModeChooserDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton(
-                    onClick = { onSelect("STANDARD") },
+                    onClick = { onSelect("AUDIO") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        Text("🎧  Voice Call", color = HolocallColors.TextPrimary)
+                        Text(
+                            "Microphone only — no camera needed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HolocallColors.TextSecondary,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { onSelect("VIDEO") },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {

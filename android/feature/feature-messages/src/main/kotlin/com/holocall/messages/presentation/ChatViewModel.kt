@@ -8,11 +8,13 @@ import android.location.LocationManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.holocall.common.util.Result
 import com.holocall.common.util.safeApiCall
+import com.holocall.network.data.local.AudioCaptureCoordinator
 import com.holocall.network.data.model.MessageResponse
 import com.holocall.network.data.model.AiSummarizeRequest
 import com.holocall.network.data.model.AiTranslateRequest
@@ -27,6 +29,7 @@ import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,11 +51,15 @@ data class ChatMessage(
     val mine: Boolean,
     val type: String, // TEXT | AUDIO | LOCATION | IMAGE | FILE | SYSTEM
     val text: String?,
-    val mediaStorageKey: String?, // "db:<uuid>" for voice notes
+    val mediaStorageKey: String?, // "db:<uuid>" for private uploaded media
+    val mediaMimeType: String? = null,
+    val mediaFileName: String? = null,
+    val mediaSizeBytes: Int? = null,
     val latitude: Double?,
     val longitude: Double?,
     val durationSec: Int?,
     val createdAt: String,
+    val readAt: String? = null,
     /** Sender display name (groups); null in 1:1 chats. */
     val senderName: String? = null,
     /** Quoted-message block (reply feature). */
@@ -68,9 +75,16 @@ data class ChatState(
     val messages: List<ChatMessage> = emptyList(),
     val error: String? = null,
     val sending: Boolean = false,
-    // Voice recording
+    // A WebRTC call and a voice-note MediaRecorder must never own the mic together.
+    val callActive: Boolean = false,
+    // Voice notes: capture, pause/resume, preview and waveform before upload.
     val recording: Boolean = false,
+    val recordingPaused: Boolean = false,
     val recordingMs: Long = 0,
+    val voiceLevels: List<Float> = emptyList(),
+    val voicePreviewAvailable: Boolean = false,
+    val voicePreviewDurationMs: Long = 0,
+    val voicePreviewPlaying: Boolean = false,
     val uploadingVoice: Boolean = false,
     // Playback
     val playingMessageId: String? = null,
@@ -119,8 +133,8 @@ data class VoiceToolResult(
 
 /**
  * Chat detail ViewModel: text + voice notes + location sharing.
- * Polls GET conversations/:id/messages every 3s (standard mode, zero-cost
- * realtime approximation) while the screen is active.
+ * Polls GET conversations/:id/messages every 5s only while the chat is visible;
+ * returning from another screen refreshes immediately.
  */
 @HiltViewModel
 class ChatViewModel @Inject constructor(
@@ -128,7 +142,13 @@ class ChatViewModel @Inject constructor(
     private val apiClient: HolocallApiClient,
     tokenManager: com.holocall.network.data.local.TokenManager,
     private val typingBridge: ChatTypingBridge,
+    private val audioCaptureCoordinator: AudioCaptureCoordinator,
 ) : ViewModel() {
+
+    private companion object {
+        const val MAX_VOICE_NOTE_MS = 120_000L
+        const val VOICE_PREVIEW_ID = "__voice_preview__"
+    }
 
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
@@ -145,6 +165,20 @@ class ChatViewModel @Inject constructor(
             _authHeader.value = "Bearer " + (tokenManager.getAccessToken() ?: "")
         }
         viewModelScope.launch {
+            audioCaptureCoordinator.callActive.collect { active ->
+                _state.value = _state.value.copy(callActive = active)
+                if (active && _state.value.recording) {
+                    cancelRecording()
+                    _state.value = _state.value.copy(
+                        error = "Voice-note recording was canceled because a call started and took the microphone.",
+                    )
+                }
+                if (active && (_state.value.voicePreviewPlaying || _state.value.playingMessageId != null)) {
+                    stopPlayback()
+                }
+            }
+        }
+        viewModelScope.launch {
             typingBridge.peerTyping.collect { typing ->
                 _state.value = _state.value.copy(peerTyping = typing)
             }
@@ -158,9 +192,18 @@ class ChatViewModel @Inject constructor(
 
     private var recorder: MediaRecorder? = null
     private var recordingFile: File? = null
+    private var previewFile: File? = null
     private var recordingStartMs: Long = 0
+    private var accumulatedRecordingMs: Long = 0
+    private var amplitudePollJob: Job? = null
+    private var previewDurationMs: Long = 0
     private var player: MediaPlayer? = null
     private var playingId: String? = null
+    private var chatVisible = false
+    private var messagePollJob: Job? = null
+    private var messageLoadJob: Job? = null
+    private var messageLoadConversationId: String? = null
+    private var messageLoadActive = false
 
 
     /** Real presence dot: peer's isOnline from the contacts list (<120s). */
@@ -171,7 +214,8 @@ class ChatViewModel @Inject constructor(
                 apiClient.getContacts(page = 1, limit = 100)
             }) {
                 is Result.Success -> {
-                    val body = r.data.body()?.items.orEmpty()
+                    if (this@ChatViewModel.peerId != peerId) return@launch
+                    val body = r.data.body()?.items.orEmpty().filterNotNull()
                     val peer = body.firstOrNull { it.id == peerId }
                     _state.value = _state.value.copy(
                         peerOnline = peer?.isOnline ?: false,
@@ -184,18 +228,53 @@ class ChatViewModel @Inject constructor(
     }
 
     fun start(conversationId: String, peerId: String) {
+        if (this.conversationId == conversationId && this.peerId == peerId) return
+        if (_state.value.recording) cancelRecording()
+        if (_state.value.voicePreviewAvailable) cancelVoicePreview()
+        messagePollJob?.cancel()
+        messagePollJob = null
+        messageLoadJob?.cancel()
+        messageLoadJob = null
+        messageLoadConversationId = null
+        messageLoadActive = false
+        typingBridge.stop()
+
         this.conversationId = conversationId
-        fetchPeerPresence(peerId)
         this.peerId = peerId
-        typingBridge.start(conversationId)
-        loadConversationMeta()
-        _state.value = _state.value.copy(hasLocationPermission = hasLocationPermission())
+        _state.value = ChatState(
+            hasLocationPermission = hasLocationPermission(),
+            callActive = audioCaptureCoordinator.callActive.value,
+        )
+        fetchPeerPresence(peerId)
+        loadConversationMeta(conversationId)
         refreshMe()
-        // Poll loop — stops when the ViewModel is cleared.
-        viewModelScope.launch {
-            while (isActive) {
-                loadMessages(showSpinner = false)
-                delay(3000)
+        if (chatVisible) startMessagePolling()
+    }
+
+    /** Poll only while the chat is visible; hidden chats do no background network work. */
+    fun setChatVisible(visible: Boolean) {
+        chatVisible = visible
+        if (!visible) {
+            messagePollJob?.cancel()
+            messagePollJob = null
+            typingBridge.stop()
+            if (_state.value.recording) cancelRecording()
+            if (_state.value.voicePreviewPlaying) stopPlayback()
+            return
+        }
+        startMessagePolling()
+    }
+
+    private fun startMessagePolling() {
+        if (!chatVisible || conversationId.isBlank() || messagePollJob?.isActive == true) return
+        typingBridge.start(conversationId)
+        val pollingConversationId = conversationId
+        messagePollJob = viewModelScope.launch {
+            while (isActive && chatVisible && conversationId == pollingConversationId) {
+                delay(2_000)
+                if (chatVisible && conversationId == pollingConversationId) {
+                    loadMessages(showSpinner = false)
+                }
             }
         }
     }
@@ -214,30 +293,50 @@ class ChatViewModel @Inject constructor(
     }
 
     fun loadMessages(showSpinner: Boolean) {
-        if (conversationId.isEmpty()) return
-        viewModelScope.launch {
-            if (showSpinner) _state.value = _state.value.copy(loading = true)
-            when (val result = safeApiCall { apiClient.getMessages(conversationId) }) {
-                is Result.Success -> {
-                    val body = result.data.body()
-                    val items = body?.items ?: emptyList()
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        error = null,
-                        messages = items.map { it.toChatMessage() },
-                    )
-                    // Messenger behavior: opening/refreshing the chat reads it.
-                    if (items.any { it.senderId != myUserId && it.readAt == null }) {
-                        safeApiCall { apiClient.markAllMessagesRead(conversationId) }
+        val requestedConversationId = conversationId
+        if (requestedConversationId.isBlank()) return
+        if (messageLoadActive) {
+            if (messageLoadConversationId == requestedConversationId) return
+            messageLoadJob?.cancel()
+        }
+        messageLoadActive = true
+        messageLoadConversationId = requestedConversationId
+        messageLoadJob = viewModelScope.launch {
+            if (showSpinner && conversationId == requestedConversationId) {
+                _state.value = _state.value.copy(loading = true)
+            }
+            try {
+                when (val result = safeApiCall { apiClient.getMessages(requestedConversationId) }) {
+                    is Result.Success -> {
+                        if (conversationId != requestedConversationId) return@launch
+                        val body = result.data.body()
+                        val items = body?.items.orEmpty().filterNotNull()
+                        _state.value = _state.value.copy(
+                            loading = false,
+                            error = null,
+                            messages = items.map { it.toChatMessage() },
+                        )
+                        // Messenger behavior: opening/refreshing the chat reads it.
+                        if (items.any { it.senderId != myUserId && it.readAt == null }) {
+                            safeApiCall { apiClient.markAllMessagesRead(requestedConversationId) }
+                        }
                     }
+                    is Result.Error -> {
+                        if (conversationId == requestedConversationId) {
+                            _state.value = _state.value.copy(
+                                loading = false,
+                                error = result.message ?: "Network error",
+                            )
+                        }
+                    }
+                    else -> Unit
                 }
-                is Result.Error -> {
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        error = result.message ?: "Network error",
-                    )
+            } finally {
+                if (messageLoadConversationId == requestedConversationId) {
+                    messageLoadActive = false
+                    messageLoadConversationId = null
+                    messageLoadJob = null
                 }
-                else -> {}
             }
         }
     }
@@ -261,10 +360,14 @@ class ChatViewModel @Inject constructor(
             type = messageType,
             text = payload["content"] as? String ?: (contentOrNull()),
             mediaStorageKey = mediaStorageKey,
+            mediaMimeType = payload["mediaMimeType"] as? String,
+            mediaFileName = payload["mediaFileName"] as? String,
+            mediaSizeBytes = (payload["mediaSizeBytes"] as? Number)?.toInt(),
             latitude = lat,
             longitude = lng,
             durationSec = duration,
             createdAt = createdAt,
+            readAt = readAt,
             senderName = sender?.displayName ?: sender?.username,
             replyToId = reply?.get("id") as? String,
             replyToPreview = reply?.get("preview") as? String,
@@ -400,31 +503,87 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Group metadata: title + isGroup from the real conversations list. */
-    private fun loadConversationMeta() {
+    private fun loadConversationMeta(requestedConversationId: String) {
+        if (requestedConversationId.isBlank()) return
         viewModelScope.launch {
             when (val r = safeApiCall { apiClient.getConversations() }) {
                 is Result.Success -> {
-                    val conv = r.data.body()?.firstOrNull { it.id == conversationId } ?: return@launch
-                    val isGroup = conv.conversationType.equals("GROUP", true)
-                    val others = conv.groupMembers.filter { it.id != myUserId }
+                    // Gson can deserialize explicit null collections/items despite non-null Kotlin types.
+                    val conv = r.data.body()
+                        .orEmpty()
+                        .filterNotNull()
+                        .firstOrNull { it.id == requestedConversationId }
+                        ?: return@launch
+                    if (conversationId != requestedConversationId) return@launch
+
+                    val isGroup = conv.conversationType.equals("GROUP", ignoreCase = true)
+                    val others = conv.groupMembers.orEmpty()
+                        .filterNotNull()
+                        .filter { it.id != myUserId }
                     val title = if (isGroup) {
                         others.take(2).joinToString(", ") { it.displayName ?: it.username }
                             .ifBlank { "Group chat" }
                     } else {
-                        conv.otherUser?.displayName ?: conv.otherUser?.username
+                        conv.otherUser?.displayName?.takeIf { it.isNotBlank() }
+                            ?: conv.otherUser?.username?.takeIf { it.isNotBlank() }
                     }
-                    _state.value = _state.value.copy(isGroup = isGroup, conversationTitle = title)
+                    val canonicalPeerId = if (isGroup) {
+                        peerId
+                    } else {
+                        conv.otherUser?.id?.takeIf { it.isNotBlank() } ?: peerId
+                    }
+                    val peerIdChanged = !isGroup && this@ChatViewModel.peerId != canonicalPeerId
+                    if (peerIdChanged) this@ChatViewModel.peerId = canonicalPeerId
+                    if (conversationId == requestedConversationId) {
+                        _state.value = _state.value.copy(
+                            isGroup = isGroup,
+                            conversationTitle = title,
+                            peerProfileImage = if (isGroup) null else conv.otherUser?.profile?.profileImageKey,
+                            peerOnline = if (isGroup) false else (conv.otherUser?.isOnline ?: _state.value.peerOnline),
+                        )
+                        if (peerIdChanged && canonicalPeerId.isNotBlank()) {
+                            fetchPeerPresence(canonicalPeerId)
+                        }
+                    }
                 }
-                else -> {}
+                else -> Unit
             }
         }
     }
 
+    /**
+     * Guards one-tap-one-message. A double tap used to fire two POSTs because
+     * the `sending` flag is only set inside the coroutine, so the second tap
+     * saw the old state and sent the same text again.
+     */
+    private val sendInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastSentText: String? = null
+    private var lastSentAtMs: Long = 0L
+
     fun sendText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || conversationId.isEmpty()) return
+        if (!sendInFlight.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis()
+        if (trimmed == lastSentText && now - lastSentAtMs < 2_000L) {
+            // Same text twice within 2s = double tap, not a real repeat.
+            sendInFlight.set(false)
+            return
+        }
+        lastSentText = trimmed
+        lastSentAtMs = now
         val replyTo = _state.value.replyTo
         viewModelScope.launch {
+            try {
+                sendTextInternal(trimmed, replyTo)
+            } finally {
+                sendInFlight.set(false)
+            }
+        }
+    }
+
+    private suspend fun sendTextInternal(trimmed: String, replyTo: ChatMessage?) {
+        run {
             _state.value = _state.value.copy(sending = true)
             val result = safeApiCall {
                 apiClient.sendMessage(
@@ -465,50 +624,288 @@ class ChatViewModel @Inject constructor(
 
     // ========================= IMAGES =========================
 
-    /** Photo picker result → POST /media → IMAGE message. */
-    fun sendImage(uri: android.net.Uri) {
+    /** Photo picker result → authenticated media storage → IMAGE message. */
+    fun sendImage(uri: android.net.Uri, onComplete: () -> Unit = {}) =
+        sendAttachment(uri, "IMAGE", "IMAGE", onComplete)
+
+    /** Short video clips use the existing FILE message type plus explicit MIME metadata. */
+    fun sendVideo(uri: android.net.Uri) = sendAttachment(uri, "FILE", "VIDEO")
+
+    fun sendFile(uri: android.net.Uri) = sendAttachment(uri, "FILE", "FILE")
+
+    private data class PreparedAttachment(
+        val file: File,
+        val mime: String,
+        val displayName: String,
+    )
+
+    private fun sendAttachment(
+        uri: android.net.Uri,
+        messageType: String,
+        mediaKind: String,
+        onComplete: () -> Unit = {},
+    ) {
+        val targetConversationId = conversationId
+        if (targetConversationId.isBlank() || _state.value.sending) {
+            onComplete()
+            return
+        }
         viewModelScope.launch {
-            _state.value = _state.value.copy(sending = true)
+            _state.value = _state.value.copy(sending = true, error = null)
+            var prepared: PreparedAttachment? = null
             try {
-                val file = withContext(Dispatchers.IO) {
-                    val f = File(appContext.cacheDir, "img_${System.currentTimeMillis()}.jpg")
-                    appContext.contentResolver.openInputStream(uri)?.use { input ->
-                        f.outputStream().use { output -> input.copyTo(output) }
-                    } ?: error("Cannot open image")
-                    f
+                val attachment = withContext(Dispatchers.IO) { prepareAttachment(uri, mediaKind) }
+                prepared = attachment
+                val file = attachment.file
+                val uploadResponse = withContext(Dispatchers.IO) {
+                    val body = file.asRequestBody(prepared.mime.toMediaType())
+                    val part = MultipartBody.Part.createFormData("file", file.name, body)
+                    apiClient.uploadMedia(part)
                 }
-                val uploaded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val body = file.asRequestBody("image/jpeg".toMediaType())
-                        val part = MultipartBody.Part.createFormData("file", file.name, body)
-                        apiClient.uploadMedia(part)
-                    }
+                if (!uploadResponse.isSuccessful) {
+                    val detail = uploadResponse.errorBody()?.string()?.take(160)
+                    throw java.io.IOException(detail?.takeIf { it.isNotBlank() }
+                        ?: "Upload failed (HTTP ${uploadResponse.code()})")
                 }
-                file.delete()
-                val response = uploaded.getOrNull()
-                val media = if (response?.isSuccessful == true) response.body() else null
-                if (media == null) {
-                    _state.value = _state.value.copy(sending = false, error = "Image upload failed")
-                    return@launch
-                }
+                val media = uploadResponse.body() ?: throw java.io.IOException("Upload returned no media record")
                 val sent = safeApiCall {
                     apiClient.sendMessage(
-                        conversationId,
+                        targetConversationId,
                         SendMessageRequest(
-                            messageType = "IMAGE",
+                            messageType = messageType,
                             content = null,
                             mediaStorageKey = "db:${media.mediaId}",
+                            metadata = mapOf(
+                                "mediaKind" to mediaKind,
+                                "mediaMimeType" to attachment.mime,
+                                "mediaFileName" to attachment.displayName,
+                                "mediaSizeBytes" to media.size,
+                            ),
                         ),
                     )
                 }
+                when (sent) {
+                    is Result.Success -> {
+                        if (!sent.data.isSuccessful) {
+                            val detail = sent.data.errorBody()?.string()?.take(160)
+                            throw java.io.IOException(detail?.takeIf { it.isNotBlank() }
+                                ?: "Message failed to send (HTTP ${sent.data.code()})")
+                        }
+                        _state.value = _state.value.copy(sending = false, error = null)
+                        loadMessages(showSpinner = false)
+                    }
+                    is Result.Error -> throw sent.exception
+                    is Result.Loading -> Unit
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.e(error, "Attachment upload/send failed: kind=$mediaKind")
                 _state.value = _state.value.copy(
                     sending = false,
-                    error = (sent as? Result.Error)?.message,
+                    error = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Couldn't send this attachment. Check your connection and try again.",
                 )
-                loadMessages(showSpinner = false)
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(sending = false, error = e.message ?: "Send failed")
+            } finally {
+                prepared?.file?.delete()
+                runCatching { onComplete() }
+                    .onFailure { Timber.w(it, "Attachment cleanup callback failed") }
             }
+        }
+    }
+
+    private fun prepareAttachment(uri: android.net.Uri, mediaKind: String): PreparedAttachment {
+        val resolver = appContext.contentResolver
+        val incomingMime = resolver.getType(uri)?.substringBefore(';')?.lowercase()
+            ?: throw java.io.IOException("The selected file type could not be identified")
+        val allowedMime = setOf(
+            "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif",
+            "video/mp4", "video/webm", "video/3gpp", "video/quicktime",
+            "application/pdf", "text/plain", "text/csv", "application/zip", "application/x-zip-compressed",
+            "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint", "application/rtf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        )
+        if (incomingMime !in allowedMime) {
+            throw java.io.IOException("This file type isn't supported yet ($incomingMime)")
+        }
+        if (mediaKind == "IMAGE" && !incomingMime.startsWith("image/")) {
+            throw java.io.IOException("Choose an image to send")
+        }
+        if (mediaKind == "VIDEO" && !incomingMime.startsWith("video/")) {
+            throw java.io.IOException("Choose a video to send")
+        }
+        if ((incomingMime == "image/heic" || incomingMime == "image/heif") &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+        ) {
+            throw java.io.IOException("HEIC photos need Android 9 or newer to prepare for sending")
+        }
+        if (incomingMime == "image/avif" && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            throw java.io.IOException("AVIF photos need Android 12 or newer to prepare for sending")
+        }
+
+        val rawName = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+            }
+            ?.substringAfterLast('/')
+            ?.take(120)
+            ?.takeIf { it.isNotBlank() }
+            ?: "attachment_${System.currentTimeMillis()}"
+
+        val directory = File(appContext.cacheDir, "chat_media")
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw java.io.IOException("Couldn't prepare private attachment storage")
+        }
+        if (incomingMime.startsWith("image/")) {
+            if (incomingMime in setOf("image/jpeg", "image/png", "image/webp")) {
+                copyOriginalImageIfFits(uri, rawName, incomingMime, directory)?.let { return it }
+            }
+            return compressImage(uri, rawName, directory)
+        }
+
+        val output = File(directory, "upload_${System.currentTimeMillis()}_${rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                output.outputStream().use { sink ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 3_500_000L) {
+                            throw java.io.IOException("Attachments are limited to 3.5 MB on this server")
+                        }
+                        sink.write(buffer, 0, count)
+                    }
+                    if (total == 0L) throw java.io.IOException("The selected attachment is empty")
+                }
+            } ?: throw java.io.IOException("Couldn't read the selected file")
+            return PreparedAttachment(output, incomingMime, rawName)
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        }
+    }
+
+    /** Preserve original bytes and full resolution whenever the server's size limit allows it. */
+    private fun copyOriginalImageIfFits(
+        uri: android.net.Uri,
+        displayName: String,
+        mime: String,
+        directory: File,
+    ): PreparedAttachment? {
+        val extension = when (mime) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            else -> "webp"
+        }
+        val output = File(directory, "image_${System.currentTimeMillis()}.$extension")
+        var totalBytes = 0L
+        var exceedsLimit = false
+        try {
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: throw java.io.IOException("Couldn't read the selected image")
+            input.use { source ->
+                output.outputStream().use { sink ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        if (totalBytes + count > 3_500_000L) {
+                            exceedsLimit = true
+                            break
+                        }
+                        totalBytes += count
+                        sink.write(buffer, 0, count)
+                    }
+                }
+            }
+            if (exceedsLimit) {
+                output.delete()
+                return null
+            }
+            if (totalBytes == 0L) throw java.io.IOException("The selected image is empty")
+            return PreparedAttachment(output, mime, displayName)
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        }
+    }
+
+    private fun compressImage(uri: android.net.Uri, displayName: String, directory: File): PreparedAttachment {
+        val resolver = appContext.contentResolver
+        val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = android.graphics.ImageDecoder.createSource(resolver, uri)
+            android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE)
+                val width = info.size.width
+                val height = info.size.height
+                val longestSide = maxOf(width, height)
+                if (longestSide > 4096) {
+                    val scale = 4096f / longestSide
+                    decoder.setTargetSize(
+                        (width * scale).toInt().coerceAtLeast(1),
+                        (height * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        } else {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                throw java.io.IOException("The selected image couldn't be decoded")
+            }
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 4096) sampleSize *= 2
+            resolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(
+                    it,
+                    null,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize },
+                )
+            } ?: throw java.io.IOException("The selected image couldn't be decoded")
+        }
+
+        val output = File(directory, "image_${System.currentTimeMillis()}.jpg")
+        var workingBitmap = bitmap
+        var quality = 90
+        var preparedSuccessfully = false
+        try {
+            repeat(7) {
+                output.outputStream().use { stream ->
+                    if (!workingBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, stream)) {
+                        throw java.io.IOException("Image compression failed")
+                    }
+                }
+                if (output.length() in 1..3_500_000L) {
+                    preparedSuccessfully = true
+                    return PreparedAttachment(
+                        output,
+                        "image/jpeg",
+                        displayName.substringBeforeLast('.', displayName).take(100) + ".jpg",
+                    )
+                }
+                if (quality > 60) {
+                    quality -= 10
+                } else if (maxOf(workingBitmap.width, workingBitmap.height) > 500) {
+                    val smaller = android.graphics.Bitmap.createScaledBitmap(
+                        workingBitmap,
+                        (workingBitmap.width * 0.9f).toInt().coerceAtLeast(1),
+                        (workingBitmap.height * 0.9f).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                    if (smaller !== workingBitmap) workingBitmap.recycle()
+                    workingBitmap = smaller
+                }
+            }
+            throw java.io.IOException("Image is too large to upload after compression")
+        } finally {
+            if (!workingBitmap.isRecycled) workingBitmap.recycle()
+            if (!preparedSuccessfully) output.delete()
         }
     }
 
@@ -649,75 +1046,346 @@ class ChatViewModel @Inject constructor(
 
     // ========================= VOICE NOTES =========================
 
+    fun onRecordingPermissionDenied() {
+        _state.value = _state.value.copy(error = "Microphone permission is required to record a voice message.")
+    }
+
     fun startRecording() {
-        if (_state.value.recording) return
+        val current = _state.value
+        if (current.recording || current.voicePreviewAvailable || current.uploadingVoice) return
+        if (audioCaptureCoordinator.callActive.value) {
+            _state.value = _state.value.copy(
+                error = "Voice-note recording is unavailable while a call is using the microphone.",
+            )
+            return
+        }
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            onRecordingPermissionDenied()
+            return
+        }
+        if (!audioCaptureCoordinator.tryBeginVoiceNote(this)) {
+            _state.value = _state.value.copy(
+                error = if (audioCaptureCoordinator.callActive.value) {
+                    "Voice-note recording is unavailable while a call is using the microphone."
+                } else {
+                    "Another voice-note recording is already using the microphone."
+                },
+            )
+            return
+        }
+
+        var createdRecorder: MediaRecorder? = null
+        var outputFile: File? = null
         try {
-            val dir = File(appContext.cacheDir, "voice").apply { mkdirs() }
-            val f = File(dir, "vn_${System.currentTimeMillis()}.m4a")
-            val mr: MediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val directory = File(appContext.cacheDir, "voice")
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw java.io.IOException("Could not create the private voice-note cache directory")
+            }
+            outputFile = File(directory, "vn_${System.currentTimeMillis()}.m4a")
+            val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(appContext)
             } else {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
             }
-            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            mr.setAudioEncodingBitRate(32000)
-            mr.setAudioSamplingRate(16000)
-            mr.setAudioChannels(1)
-            mr.setOutputFile(f.absolutePath)
-            mr.prepare()
-            mr.start()
-            recorder = mr
-            recordingFile = f
-            recordingStartMs = System.currentTimeMillis()
-            _state.value = _state.value.copy(recording = true, recordingMs = 0)
-            // Live recording timer
-            viewModelScope.launch {
-                while (_state.value.recording && isActive) {
-                    _state.value = _state.value.copy(recordingMs = System.currentTimeMillis() - recordingStartMs)
-                    delay(250)
+            createdRecorder = mediaRecorder
+            mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mediaRecorder.setAudioEncodingBitRate(32_000)
+            mediaRecorder.setAudioSamplingRate(16_000)
+            mediaRecorder.setAudioChannels(1)
+            mediaRecorder.setMaxDuration(MAX_VOICE_NOTE_MS.toInt())
+            mediaRecorder.setOutputFile(outputFile.absolutePath)
+            mediaRecorder.setOnInfoListener { _, what, _ ->
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                    finishRecording()
+                    _state.value = _state.value.copy(error = "Voice messages are limited to two minutes.")
                 }
             }
-        } catch (e: Exception) {
-            Timber.w(e, "startRecording failed")
-            _state.value = _state.value.copy(recording = false, error = "Recording failed")
+            mediaRecorder.setOnErrorListener { _, what, extra ->
+                Timber.e("MediaRecorder reported an error: what=$what extra=$extra")
+                viewModelScope.launch {
+                    discardActiveRecording()
+                    _state.value = _state.value.copy(
+                        recording = false,
+                        recordingPaused = false,
+                        error = "Recording stopped unexpectedly. Please try again.",
+                    )
+                }
+                true
+            }
+
+            mediaRecorder.prepare()
+            mediaRecorder.start()
+            recorder = mediaRecorder
+            recordingFile = outputFile
+            recordingStartMs = SystemClock.elapsedRealtime()
+            accumulatedRecordingMs = 0
+            _state.value = _state.value.copy(
+                error = null,
+                recording = true,
+                recordingPaused = false,
+                recordingMs = 0,
+                voiceLevels = emptyList(),
+                voicePreviewAvailable = false,
+                voicePreviewDurationMs = 0,
+                voicePreviewPlaying = false,
+            )
+
+            amplitudePollJob?.cancel()
+            amplitudePollJob = viewModelScope.launch {
+                while (isActive && recorder === mediaRecorder) {
+                    val paused = _state.value.recordingPaused
+                    val elapsed = if (paused) {
+                        accumulatedRecordingMs
+                    } else {
+                        accumulatedRecordingMs + (SystemClock.elapsedRealtime() - recordingStartMs)
+                    }
+                    val rawAmplitude = if (paused) 0 else {
+                        runCatching { mediaRecorder.maxAmplitude }.getOrDefault(0)
+                    }
+                    val normalized = if (rawAmplitude <= 300) 0.04f else {
+                        (rawAmplitude / 32_767f).coerceIn(0.04f, 1f)
+                    }
+                    val currentState = _state.value
+                    _state.value = currentState.copy(
+                        recordingMs = elapsed.coerceAtMost(MAX_VOICE_NOTE_MS),
+                        voiceLevels = (currentState.voiceLevels + normalized).takeLast(40),
+                    )
+                    delay(100)
+                }
+            }
+        } catch (error: Exception) {
+            Timber.e(error, "Voice-note recording could not start (permission, microphone, or codec failure)")
+            runCatching { createdRecorder?.release() }
+            audioCaptureCoordinator.endVoiceNote(this)
+            outputFile?.delete()
+            recorder = null
+            recordingFile = null
+            amplitudePollJob?.cancel()
+            amplitudePollJob = null
+            _state.value = _state.value.copy(
+                recording = false,
+                recordingPaused = false,
+                error = "Couldn't start recording. Check microphone access and try again.",
+            )
         }
     }
 
-    fun stopRecording(send: Boolean) {
-        val mr = recorder ?: return
+    fun pauseRecording() {
+        val activeRecorder = recorder ?: return
+        if (!_state.value.recording || _state.value.recordingPaused) return
+        try {
+            val accumulated = accumulatedRecordingMs + (SystemClock.elapsedRealtime() - recordingStartMs)
+            activeRecorder.pause()
+            accumulatedRecordingMs = accumulated
+            _state.value = _state.value.copy(recordingPaused = true, recordingMs = accumulatedRecordingMs)
+        } catch (error: Exception) {
+            Timber.e(error, "Pausing voice-note recording failed")
+            _state.value = _state.value.copy(error = "Couldn't pause recording. You can still stop or cancel it.")
+        }
+    }
+
+    fun resumeRecording() {
+        val activeRecorder = recorder ?: return
+        if (!_state.value.recording || !_state.value.recordingPaused) return
+        try {
+            activeRecorder.resume()
+            recordingStartMs = SystemClock.elapsedRealtime()
+            _state.value = _state.value.copy(recordingPaused = false, error = null)
+        } catch (error: Exception) {
+            Timber.e(error, "Resuming voice-note recording failed")
+            _state.value = _state.value.copy(error = "Couldn't resume recording. Stop and preview the saved audio.")
+        }
+    }
+
+    private fun currentRecordingDurationMs(): Long = (
+        if (_state.value.recordingPaused) {
+            accumulatedRecordingMs
+        } else {
+            accumulatedRecordingMs + (SystemClock.elapsedRealtime() - recordingStartMs)
+        }
+    ).coerceAtMost(MAX_VOICE_NOTE_MS)
+
+    fun finishRecording() {
+        val activeRecorder = recorder ?: return
+        val durationMs = currentRecordingDurationMs()
         recorder = null
-        val durationSec = ((System.currentTimeMillis() - recordingStartMs) / 1000).toInt()
-        _state.value = _state.value.copy(recording = false)
-        runCatching { mr.stop() }
-        runCatching { mr.release() }
-        val f = recordingFile
-        if (!send || f == null || !f.exists() || f.length() < 512) {
-            f?.delete()
+        amplitudePollJob?.cancel()
+        amplitudePollJob = null
+        _state.value = _state.value.copy(
+            recording = false,
+            recordingPaused = false,
+            recordingMs = durationMs,
+            voicePreviewPlaying = false,
+        )
+
+        val stopError = runCatching { activeRecorder.stop() }.exceptionOrNull()
+        runCatching { activeRecorder.release() }
+        audioCaptureCoordinator.endVoiceNote(this)
+        val file = recordingFile
+        recordingFile = null
+        if (stopError != null) {
+            Timber.e(stopError, "MediaRecorder failed to finalize the voice-note file")
+            file?.delete()
+            _state.value = _state.value.copy(
+                voicePreviewAvailable = false,
+                error = "The recording couldn't be saved. Please record again.",
+            )
             return
         }
-        uploadAndSendVoice(f, durationSec)
+        if (file == null || !file.exists() || file.length() < 512L || durationMs < 300L) {
+            file?.delete()
+            Timber.w("Voice note was too short or empty to preview")
+            _state.value = _state.value.copy(
+                voicePreviewAvailable = false,
+                error = "No audio was captured. Speak for a moment, then stop to preview.",
+            )
+            return
+        }
+
+        previewFile?.delete()
+        previewFile = file
+        previewDurationMs = durationMs
+        _state.value = _state.value.copy(
+            error = null,
+            voicePreviewAvailable = true,
+            voicePreviewDurationMs = durationMs,
+        )
     }
 
-    private fun uploadAndSendVoice(file: File, durationSec: Int) {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(uploadingVoice = true)
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val mime = "audio/mp4"
-                    val body = file.asRequestBody(mime.toMediaType())
-                    val part = MultipartBody.Part.createFormData("file", file.name, body)
-                    apiClient.uploadMedia(part)
+    fun cancelRecording() {
+        discardActiveRecording()
+        _state.value = _state.value.copy(
+            recording = false,
+            recordingPaused = false,
+            recordingMs = 0,
+            voiceLevels = emptyList(),
+        )
+    }
+
+    private fun discardActiveRecording() {
+        amplitudePollJob?.cancel()
+        amplitudePollJob = null
+        val activeRecorder = recorder
+        recorder = null
+        if (activeRecorder != null) {
+            runCatching { activeRecorder.stop() }
+            runCatching { activeRecorder.release() }
+        }
+        audioCaptureCoordinator.endVoiceNote(this)
+        recordingFile?.delete()
+        recordingFile = null
+        accumulatedRecordingMs = 0
+    }
+
+    /** Legacy convenience: stop and either send immediately or cancel. */
+    fun stopRecording(send: Boolean) {
+        if (send) {
+            finishRecording()
+            sendVoicePreview()
+        } else {
+            cancelRecording()
+        }
+    }
+
+    fun toggleVoicePreviewPlayback() {
+        val current = _state.value
+        if (!current.voicePreviewAvailable || _state.value.uploadingVoice) return
+        if (current.voicePreviewPlaying) {
+            stopPlayback()
+            return
+        }
+        val file = previewFile ?: run {
+            _state.value = _state.value.copy(error = "The preview file is no longer available. Record again.")
+            return
+        }
+        stopPlayback()
+        try {
+            val previewPlayer = MediaPlayer()
+            player = previewPlayer
+            playingId = VOICE_PREVIEW_ID
+            previewPlayer.setDataSource(file.absolutePath)
+            previewPlayer.setOnPreparedListener { prepared ->
+                if (player === prepared) {
+                    prepared.start()
+                    _state.value = _state.value.copy(voicePreviewPlaying = true)
                 }
             }
-            val response = result.getOrNull()
-            val media: MediaUploadResponse? = if (response?.isSuccessful == true) response.body() else null
-            if (media != null) {
+            previewPlayer.setOnCompletionListener {
+                if (player === it) {
+                    runCatching { it.release() }
+                    player = null
+                    playingId = null
+                    _state.value = _state.value.copy(voicePreviewPlaying = false)
+                }
+            }
+            previewPlayer.setOnErrorListener { failed, what, extra ->
+                Timber.e("Preview playback failed: what=$what extra=$extra")
+                runCatching { failed.release() }
+                if (player === failed) {
+                    player = null
+                    playingId = null
+                }
+                _state.value = _state.value.copy(
+                    voicePreviewPlaying = false,
+                    error = "Couldn't play the preview. Try recording again.",
+                )
+                true
+            }
+            previewPlayer.prepareAsync()
+        } catch (error: Exception) {
+            Timber.e(error, "Could not initialize voice-note preview")
+            stopPlayback()
+            _state.value = _state.value.copy(error = "Couldn't play the preview. Try recording again.")
+        }
+    }
+
+    fun cancelVoicePreview() {
+        if (_state.value.uploadingVoice) return
+        if (_state.value.voicePreviewPlaying) stopPlayback()
+        previewFile?.delete()
+        previewFile = null
+        previewDurationMs = 0
+        _state.value = _state.value.copy(
+            voicePreviewAvailable = false,
+            voicePreviewDurationMs = 0,
+            voicePreviewPlaying = false,
+            recordingMs = 0,
+            voiceLevels = emptyList(),
+            error = null,
+        )
+    }
+
+    fun sendVoicePreview() {
+        val file = previewFile ?: return
+        if (_state.value.uploadingVoice) return
+        if (_state.value.voicePreviewPlaying) stopPlayback()
+        val durationSec = ((previewDurationMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+        uploadAndSendVoice(file, durationSec, conversationId)
+    }
+
+    private fun uploadAndSendVoice(file: File, durationSec: Int, targetConversationId: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(uploadingVoice = true, error = null)
+            try {
+                val media: MediaUploadResponse = withContext(Dispatchers.IO) {
+                    val requestBody = file.asRequestBody("audio/mp4".toMediaType())
+                    val part = MultipartBody.Part.createFormData("file", file.name, requestBody)
+                    val response = apiClient.uploadMedia(part)
+                    if (!response.isSuccessful) {
+                        val detail = response.errorBody()?.string()?.take(160)
+                        throw java.io.IOException(detail?.takeIf { it.isNotBlank() }
+                            ?: "Media upload failed (HTTP ${response.code()})")
+                    }
+                    response.body() ?: throw java.io.IOException("Upload returned no media record")
+                }
                 val sent = safeApiCall {
                     apiClient.sendMessage(
-                        conversationId,
+                        targetConversationId,
                         SendMessageRequest(
                             messageType = "AUDIO",
                             content = null,
@@ -726,12 +1394,38 @@ class ChatViewModel @Inject constructor(
                         ),
                     )
                 }
-                _state.value = _state.value.copy(uploadingVoice = false, error = (sent as? Result.Error)?.message)
-                loadMessages(showSpinner = false)
-            } else {
-                _state.value = _state.value.copy(uploadingVoice = false, error = "Upload failed")
+                when (sent) {
+                    is Result.Success -> {
+                        if (!sent.data.isSuccessful) {
+                            val detail = sent.data.errorBody()?.string()?.take(160)
+                            throw java.io.IOException(detail?.takeIf { it.isNotBlank() }
+                                ?: "Voice message failed to send (HTTP ${sent.data.code()})")
+                        }
+                        previewFile = null
+                        file.delete()
+                        previewDurationMs = 0
+                        _state.value = _state.value.copy(
+                            uploadingVoice = false,
+                            voicePreviewAvailable = false,
+                            voicePreviewPlaying = false,
+                            voicePreviewDurationMs = 0,
+                            recordingMs = 0,
+                            voiceLevels = emptyList(),
+                            error = null,
+                        )
+                        loadMessages(showSpinner = false)
+                    }
+                    is Result.Error -> throw sent.exception
+                    is Result.Loading -> Unit
+                }
+            } catch (error: Exception) {
+                Timber.e(error, "Voice-note upload/send failed")
+                _state.value = _state.value.copy(
+                    uploadingVoice = false,
+                    error = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Couldn't send the voice message. Your preview is still saved; try again.",
+                )
             }
-            file.delete()
         }
     }
 
@@ -799,6 +1493,44 @@ class ChatViewModel @Inject constructor(
         return best
     }
 
+    // ========================= ATTACHMENT DOWNLOAD =========================
+
+    fun downloadAttachment(message: ChatMessage, onComplete: (File?, String?) -> Unit) {
+        val mediaId = message.mediaStorageKey?.removePrefix("db:")?.takeIf { it.isNotBlank() }
+        if (mediaId == null) {
+            onComplete(null, "This attachment has no media file")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val response = apiClient.fetchMedia(mediaId)
+                    if (!response.isSuccessful) throw java.io.IOException("Download failed (HTTP ${response.code()})")
+                    val body = response.body() ?: throw java.io.IOException("No media data was returned")
+                    val directory = File(appContext.cacheDir, "chat_media")
+                    if (!directory.exists() && !directory.mkdirs()) throw java.io.IOException("Couldn't prepare download storage")
+                    val name = (message.mediaFileName ?: "attachment")
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        .take(100)
+                    val output = File(directory, "received_${message.id}_$name")
+                    try {
+                        body.byteStream().use { input -> output.outputStream().use { sink -> input.copyTo(sink) } }
+                    } catch (error: Exception) {
+                        output.delete()
+                        throw error
+                    }
+                    output
+                }
+                onComplete(file, null)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.e(error, "Attachment download failed for message ${message.id}")
+                onComplete(null, error.message ?: "Couldn't download the attachment")
+            }
+        }
+    }
+
     // ========================= VOICE PLAYBACK =========================
 
     fun togglePlayback(message: ChatMessage) {
@@ -850,13 +1582,15 @@ class ChatViewModel @Inject constructor(
         }
         player = null
         playingId = null
-        _state.value = _state.value.copy(playingMessageId = null)
+        _state.value = _state.value.copy(playingMessageId = null, voicePreviewPlaying = false)
     }
 
     override fun onCleared() {
         typingBridge.stop()
-        if (_state.value.recording) stopRecording(send = false)
+        if (_state.value.recording) cancelRecording()
         stopPlayback()
+        previewFile?.delete()
+        previewFile = null
         super.onCleared()
     }
 }

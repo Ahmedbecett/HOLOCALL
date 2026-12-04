@@ -45,14 +45,15 @@ class MessagesViewModel @Inject constructor(
                 is Result.Success -> {
                     val data = result.data.body()
                     if (data != null) {
-                        val conversations = data.map { c ->
+                        val conversations = data.filterNotNull().map { c ->
+                            val groupMembers = c.groupMembers.orEmpty().filterNotNull()
                             val preview = when (c.lastMessage?.messageType) {
                                 "AUDIO" -> "🎤 Voice message"
                                 "LOCATION" -> "📍 Location"
                                 "IMAGE" -> "📷 Photo"
                                 "FILE" -> "📎 File"
                                 else -> c.lastMessage?.content?.takeIf { it.isNotBlank() }
-                                    ?: c.groupMembers.takeIf { it.isNotEmpty() }?.let { "Group · ${it.size + 1} members" }
+                                    ?: groupMembers.takeIf { it.isNotEmpty() }?.let { "Group · ${it.size + 1} members" }
                                     ?: "Tap to start chatting"
                             }
                             ConversationItem(
@@ -60,7 +61,7 @@ class MessagesViewModel @Inject constructor(
                                 otherUserId = c.otherUser?.id ?: "",
                                 otherUserName = c.otherUser?.displayName
                                     ?: c.otherUser?.username
-                                    ?: c.groupMembers.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.displayName ?: it.username }?.take(40)
+                                    ?: groupMembers.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.displayName ?: it.username }?.take(40)
                                     ?: "Group",
                                 otherUserProfileImage = c.otherUser?.profile?.profileImageKey,
                                 lastMessage = preview,

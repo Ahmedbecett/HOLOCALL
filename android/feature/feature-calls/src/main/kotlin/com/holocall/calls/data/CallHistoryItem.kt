@@ -5,7 +5,7 @@ data class CallHistoryItem(
     val contactId: String,
     val contactName: String,
     val callType: String, // AUDIO, VIDEO, HOLOGRAM
-    val direction: String, // incoming, outgoing, missed
+    val direction: String, // incoming, outgoing, missed, unknown
     val status: String,
     val timestamp: String,
     val duration: String? = null,

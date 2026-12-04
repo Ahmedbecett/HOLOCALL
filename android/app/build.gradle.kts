@@ -15,8 +15,8 @@ android {
         applicationId = "com.holocall.app"
         minSdk = 24  // Android 7.0+ — broadest device coverage (fixes "app not compatible")
         targetSdk = 34
-        versionCode = 23
-        versionName = "1.6.0"
+        versionCode = 24
+        versionName = "1.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -100,6 +100,7 @@ dependencies {
     implementation(project(":feature:feature-messages"))
     implementation(project(":feature:feature-profile"))
     implementation(project(":feature:feature-settings"))
+    implementation(project(":feature:feature-ai"))
     implementation(project(":avatar-sdk"))
 
     // MediaPipe Tasks Vision (Apache-2.0) — SelfieSegmenter for Holographic Presence (Phase C).
@@ -152,6 +153,9 @@ dependencies {
 
     // Direct HTTP for device token registration from the FCM service
     implementation(libs.okhttp)
+
+    // A2 real depth: TensorFlow Lite (MiDaS Small runs on-device, NNAPI -> CPU)
+    implementation(libs.tensorflow.lite)
 
     // WebRTC peer connections (org.webrtc namespace via stream-webrtc-android)
     implementation(libs.webrtc)

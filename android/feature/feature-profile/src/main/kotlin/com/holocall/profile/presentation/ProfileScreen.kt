@@ -19,11 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.holocall.design.theme.HolocallColors
 import com.holocall.network.BuildConfig
+import com.holocall.profile.R
 
 /**
  * Profile Screen - Shows user's profile, avatar, and actions.
@@ -33,7 +35,6 @@ import com.holocall.network.BuildConfig
 fun ProfileScreen(
     selectedTab: String = com.holocall.design.components.NavTabs.PROFILE,
     onNavigateTab: (String) -> Unit = {},
-    onEditProfile: () -> Unit,
     onNavigateToContacts: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onOpenAvatar: () -> Unit = {},
@@ -116,6 +117,8 @@ fun ProfileScreen(
                                 model = coil.request.ImageRequest.Builder(context)
                                     .data(mediaUrl)
                                     .addHeader("Authorization", authHeader)
+                                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                    .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                                     .build(),
                                 contentDescription = "Profile photo",
                                 contentScale = ContentScale.Crop,
@@ -132,14 +135,12 @@ fun ProfileScreen(
                                 shape = CircleShape,
                                 color = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Person,
-                                        contentDescription = "Avatar",
-                                        modifier = Modifier.size(50.dp),
-                                        tint = HolocallColors.PrimaryBlue,
-                                    )
-                                }
+                                androidx.compose.foundation.Image(
+                                    painter = painterResource(R.drawable.holo_presence_art),
+                                    contentDescription = "Holographic presence avatar",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                )
                             }
                         }
                         // Small camera badge
@@ -220,7 +221,16 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("3D Avatar", style = MaterialTheme.typography.bodyLarge, color = HolocallColors.TextPrimary)
-                                Text("Your 3D presence ready", style = MaterialTheme.typography.bodySmall, color = HolocallColors.TextSecondary)
+                                Text(
+                                    when (profile.avatarStatus) {
+                                        "COMPLETED" -> "Your 3D presence is ready"
+                                        "PENDING", "UPLOADING", "PROCESSING", "RIGGING", "OPTIMIZING" -> "Your 3D avatar is being prepared"
+                                        "FAILED" -> "Create your 3D presence"
+                                        else -> "Create your 3D presence"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HolocallColors.TextSecondary,
+                                )
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = HolocallColors.TextSecondary)
                         }
@@ -263,6 +273,9 @@ fun ProfileScreen(
                     if (showAbout) {
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = { showAbout = false },
+                            containerColor = HolocallColors.SurfaceCard,
+                            titleContentColor = HolocallColors.TextPrimary,
+                            textContentColor = HolocallColors.TextPrimary,
                             confirmButton = { androidx.compose.material3.TextButton(onClick = { showAbout = false }) { Text("OK") } },
                             title = { Text("HOLOCALL") },
                             text = {
@@ -336,6 +349,9 @@ fun ProfileScreen(
         if (showEditDialog) {
             AlertDialog(
                 onDismissRequest = { showEditDialog = false },
+                containerColor = HolocallColors.SurfaceCard,
+                titleContentColor = HolocallColors.TextPrimary,
+                textContentColor = HolocallColors.TextPrimary,
                 title = { Text("Edit Profile") },
                 text = {
                     Column {
@@ -360,6 +376,19 @@ fun ProfileScreen(
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = HolocallColors.TextPrimary,
+                                unfocusedTextColor = HolocallColors.TextPrimary,
+                                focusedContainerColor = HolocallColors.SecondaryBackground,
+                                unfocusedContainerColor = HolocallColors.SecondaryBackground,
+                                focusedBorderColor = HolocallColors.PrimaryBlue,
+                                unfocusedBorderColor = HolocallColors.Divider,
+                                focusedLabelColor = HolocallColors.PrimaryBlue,
+                                unfocusedLabelColor = HolocallColors.TextSecondary,
+                                focusedPlaceholderColor = HolocallColors.TextSecondary,
+                                unfocusedPlaceholderColor = HolocallColors.TextSecondary,
+                                cursorColor = HolocallColors.PrimaryBlue,
+                            ),
                         )
                         if (editState.error != null) {
                             Spacer(modifier = Modifier.height(6.dp))

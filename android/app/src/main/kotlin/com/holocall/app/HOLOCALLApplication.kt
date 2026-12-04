@@ -24,6 +24,10 @@ class HOLOCALLApplication : Application() {
             Timber.plant(Timber.DebugTree())
         }
 
+        // Appearance preference must be loaded before any activity composes
+        // (a call can open straight from a notification, without MainActivity).
+        runCatching { com.holocall.design.theme.ThemePreference.init(this) }
+
         CrashCatcher.launchReportIfPresent(this)
     }
 }

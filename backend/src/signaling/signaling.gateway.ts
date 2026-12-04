@@ -12,6 +12,7 @@ import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
+import { CallsService } from '../calls/calls.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 
 interface AuthenticatedSocket extends Socket {
@@ -44,6 +45,7 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
+    private readonly callsService: CallsService,
   ) {}
 
   afterInit() {
@@ -82,6 +84,11 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     );
   }
 
+  /** Only sockets admitted by join-room or holo-join may relay into a room. */
+  private isJoinedRoom(client: AuthenticatedSocket, roomId: unknown): roomId is string {
+    return typeof roomId === 'string' && roomId.length > 0 && client.rooms.has(roomId);
+  }
+
   /**
    * Join the signaling room of a call the user participates in.
    */
@@ -92,15 +99,30 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   ) {
     const userId = client.data.userId;
     if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (typeof data?.roomId !== 'string' || data.roomId.length === 0) {
+      return { event: 'error', data: { message: 'A call room ID is required' } };
+    }
 
     const call = await this.prisma.call.findUnique({
       where: { id: data.roomId },
-      select: { callerId: true, receiverId: true },
+      select: { callerId: true, receiverId: true, status: true },
     });
 
-    if (!call || (call.callerId !== userId && call.receiverId !== userId)) {
+    if (
+      !call ||
+      (call.callerId !== userId && call.receiverId !== userId) ||
+      !['INITIATED', 'RINGING', 'CONNECTED'].includes(call.status)
+    ) {
       this.logger.warn(`join-room denied: user=${userId} room=${data.roomId}`);
       return { event: 'error', data: { message: 'Not authorized to join this call room' } };
+    }
+
+    const roomSockets = await this.server.in(data.roomId).fetchSockets();
+    if (roomSockets.some((socket) => socket.data?.userId === userId && socket.id !== client.id)) {
+      return {
+        event: 'error',
+        data: { message: 'This account is already connected to this call' },
+      };
     }
 
     client.join(data.roomId);
@@ -170,9 +192,14 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() data: { roomId: string },
   ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return { event: 'error', data: { message: 'Join the signaling room before leaving it' } };
+    }
     client.leave(data.roomId);
     client.to(data.roomId).emit('peer-left', { from: client.data.userId });
     this.logger.log(`user=${client.data.userId} left room ${data.roomId}`);
+    return { event: 'room-left', data: { roomId: data.roomId } };
   }
 
   @SubscribeMessage('offer')
@@ -181,10 +208,17 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @MessageBody() data: { roomId: string; offer: { type: string; sdp: string } },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before sending an offer' },
+      };
+    }
     client.to(data.roomId).emit('offer', {
       offer: data.offer,
       from: client.data.userId,
     });
+    return { ok: true };
   }
 
   @SubscribeMessage('answer')
@@ -193,10 +227,17 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @MessageBody() data: { roomId: string; answer: { type: string; sdp: string } },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before sending an answer' },
+      };
+    }
     client.to(data.roomId).emit('answer', {
       answer: data.answer,
       from: client.data.userId,
     });
+    return { ok: true };
   }
 
   @SubscribeMessage('ice-candidate')
@@ -205,21 +246,38 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @MessageBody() data: { roomId: string; candidate: unknown },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return { event: 'error', data: { message: 'Join the signaling room before sending ICE' } };
+    }
     client.to(data.roomId).emit('ice-candidate', {
       candidate: data.candidate,
       from: client.data.userId,
     });
+    return { ok: true };
   }
 
   @SubscribeMessage('call-ended')
-  handleCallEnded(
+  async handleCallEnded(
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() data: { roomId: string },
   ) {
-    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
-    client.to(data.roomId).emit('call-ended', {
-      from: client.data.userId,
-    });
+    const userId = client.data.userId;
+    if (!userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return { event: 'error', data: { message: 'Join the call room before ending it' } };
+    }
+
+    try {
+      // Persist the terminal state and close sessions even if the HTTP request
+      // from a closing Android Activity is cancelled or the network drops.
+      await this.callsService.endCall(userId, data.roomId);
+    } catch (error) {
+      this.logger.warn(`call-ended persistence failed for ${data.roomId}: ${String(error)}`);
+      return { event: 'error', data: { message: 'Call end could not be saved' } };
+    }
+
+    client.to(data.roomId).emit('call-ended', { from: userId });
+    return { event: 'call-ended', data: { roomId: data.roomId } };
   }
 
   /**
@@ -236,6 +294,12 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @MessageBody() data: { roomId: string; device?: unknown },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before sharing device info' },
+      };
+    }
     const raw = (data?.device ?? {}) as Record<string, unknown>;
     const str = (v: unknown, max: number) =>
       typeof v === 'string' && v.trim().length > 0 ? v.trim().slice(0, max) : null;
@@ -307,6 +371,12 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @MessageBody() data: { roomId: string; level: number },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before sending presence' },
+      };
+    }
     const level = typeof data?.level === 'number' ? Math.max(0, Math.min(1, data.level)) : 0;
     client.to(data.roomId).emit('speaking-level', {
       level,
@@ -325,6 +395,12 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @MessageBody() data: { roomId: string; y: number; r: number; s: number },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before sending presence' },
+      };
+    }
     const clamp = (v: unknown, min: number, max: number) =>
       typeof v === 'number' ? Math.max(min, Math.min(max, v)) : 0;
     client.to(data.roomId).emit('presence', {
@@ -332,6 +408,46 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       r: clamp(data?.r, -45, 45),
       s: clamp(data?.s, 0, 1),
       from: client.data.userId,
+    });
+  }
+  /**
+   * REAL HUMAN 3D PRESENCE — consent handshake (SYSTEM B).
+   *
+   * The viewer asks the peer before the peer's real likeness is projected as a
+   * 3D hologram. Nothing is rendered until the peer explicitly answers, and a
+   * refusal falls back to the normal video call. Relayed inside the call room
+   * only; never stored.
+   */
+  @SubscribeMessage('presence-request')
+  handlePresenceRequest(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before requesting 3D presence' },
+      };
+    }
+    client.to(data.roomId).emit('presence-request', { from: client.data.userId });
+  }
+
+  @SubscribeMessage('presence-consent')
+  handlePresenceConsent(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; allowed: boolean },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return {
+        event: 'error',
+        data: { message: 'Join the signaling room before answering 3D presence' },
+      };
+    }
+    client.to(data.roomId).emit('presence-consent', {
+      from: client.data.userId,
+      allowed: data?.allowed === true,
     });
   }
 }

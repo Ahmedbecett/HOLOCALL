@@ -1,6 +1,8 @@
 package com.holocall.app.webrtc
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.webrtc.*
 import timber.log.Timber
@@ -33,6 +35,7 @@ class WebRtcManager @Inject constructor(
     private var videoSource: VideoSource? = null
     private var cameraEnumerator: CameraEnumerator? = null
     private var videoCapturer: VideoCapturer? = null
+    private var isCapturingVideo = false
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var eglBase: EglBase? = null
     private var localFrameSink: VideoSink? = null
@@ -40,11 +43,16 @@ class WebRtcManager @Inject constructor(
     private var isMuted = false
     private var isCameraEnabled = true
     private var isSpeakerOn = true
+    private var previousAudioMode: Int? = null
+    private var previousSpeakerphoneOn: Boolean? = null
+    private var previousCommunicationDevice: AudioDeviceInfo? = null
+    private var previousCommunicationDeviceCaptured = false
 
     interface Listener {
         fun onIceCandidate(candidate: IceCandidate)
         fun onTrackAdded(track: MediaStreamTrack)
         fun onConnectionStateChange(state: PeerConnection.PeerConnectionState)
+        fun onIceConnectionStateChange(state: PeerConnection.IceConnectionState) {}
         fun onCallEnded()
     }
 
@@ -78,7 +86,9 @@ class WebRtcManager @Inject constructor(
         peerConnection = peerConnectionFactory?.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(signalingState: PeerConnection.SignalingState?) {}
 
-            override fun onIceConnectionChange(iceConnectionState: PeerConnection.IceConnectionState?) {}
+            override fun onIceConnectionChange(iceConnectionState: PeerConnection.IceConnectionState?) {
+                iceConnectionState?.let { listener?.onIceConnectionStateChange(it) }
+            }
 
             override fun onIceConnectionReceivingChange(receiving: Boolean) {}
 
@@ -124,13 +134,18 @@ class WebRtcManager @Inject constructor(
         Timber.d("PeerConnection created")
     }
 
-    fun createLocalTracks() {
+    fun createLocalTracks(enableVideo: Boolean = true) {
         val factory = peerConnectionFactory ?: return
 
-        // Audio
+        // Audio is required for every call.
         audioSource = factory.createAudioSource(MediaConstraints())
         localAudioTrack = factory.createAudioTrack("audio0", audioSource)
         localAudioTrack?.setEnabled(!isMuted)
+        localAudioTrack?.let { track -> peerConnection?.addTrack(track, listOf("holocall-call")) }
+
+        // Voice calls must not request or open the camera.
+        localVideoTrack = null
+        if (!enableVideo) return
 
         // Video (front camera when available).
         // Camera1Enumerator delivers CPU I420 frames (Camera2 delivers GPU
@@ -142,22 +157,31 @@ class WebRtcManager @Inject constructor(
             ?: enumerator.deviceNames.firstOrNull()
 
         if (cameraName != null) {
+            var capturer: VideoCapturer? = null
             try {
                 val egl = eglBase ?: EglBase.create().also { eglBase = it }
                 val helper = SurfaceTextureHelper.create("CaptureThread", egl.eglBaseContext)
                 surfaceTextureHelper = helper
 
-                val capturer = enumerator.createCapturer(cameraName, null)
-                videoCapturer = capturer
+                val activeCapturer = enumerator.createCapturer(cameraName, null)
+                    ?: throw IllegalStateException("No camera capturer available for $cameraName")
+                capturer = activeCapturer
+                videoCapturer = activeCapturer
 
-                videoSource = factory.createVideoSource(capturer.isScreencast)
-                capturer.initialize(helper, context, videoSource?.capturerObserver)
-                capturer.startCapture(640, 480, 15)
+                videoSource = factory.createVideoSource(activeCapturer.isScreencast)
+                activeCapturer.initialize(helper, context, videoSource?.capturerObserver)
+                activeCapturer.startCapture(640, 480, 15)
+                isCapturingVideo = true
 
                 localVideoTrack = factory.createVideoTrack("video0", videoSource)
                 localVideoTrack?.setEnabled(isCameraEnabled)
+                localVideoTrack?.let { track -> peerConnection?.addTrack(track, listOf("holocall-call")) }
                 localFrameSink?.let { localVideoTrack?.addSink(it) }
             } catch (t: Throwable) {
+                runCatching { capturer?.stopCapture() }
+                runCatching { capturer?.dispose() }
+                videoCapturer = null
+                isCapturingVideo = false
                 Timber.e(t, "Failed to start camera capture — continuing audio-only")
                 // The call continues with audio only; the 3D avatar still renders.
             }
@@ -208,17 +232,98 @@ class WebRtcManager @Inject constructor(
         Timber.d("Mic ${if (muted) "muted" else "unmuted"}")
     }
 
-    fun toggleCamera(enabled: Boolean) {
+    fun toggleCamera(enabled: Boolean, onError: (String) -> Unit = {}) {
         isCameraEnabled = enabled
         localVideoTrack?.setEnabled(enabled)
-        Timber.d("Camera ${if (enabled) "enabled" else "disabled"}")
+        val capturer = videoCapturer
+        if (capturer == null) {
+            if (enabled) onError("Camera is not available for this call")
+            return
+        }
+        if (enabled == isCapturingVideo) return
+
+        try {
+            if (enabled) {
+                capturer.startCapture(640, 480, 15)
+                isCapturingVideo = true
+            } else {
+                capturer.stopCapture()
+                isCapturingVideo = false
+            }
+            Timber.d("Camera ${if (enabled) "enabled" else "disabled"}")
+        } catch (t: Throwable) {
+            if (enabled) {
+                isCameraEnabled = false
+                localVideoTrack?.setEnabled(false)
+            }
+            Timber.e(t, "Failed to ${if (enabled) "start" else "stop"} camera capture")
+            onError("Could not ${if (enabled) "start" else "stop"} camera capture")
+        }
+    }
+
+    fun switchCamera(onError: (String) -> Unit = {}) {
+        val capturer = videoCapturer as? CameraVideoCapturer
+        if (capturer == null) {
+            onError("Camera switching is not available on this device")
+            return
+        }
+        if (!isCapturingVideo) {
+            onError("Turn on your camera before switching")
+            return
+        }
+
+        try {
+            capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+                override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                    Timber.d("Switched to ${if (isFrontCamera) "front" else "back"} camera")
+                }
+
+                override fun onCameraSwitchError(errorDescription: String) {
+                    Timber.w("Camera switch failed: $errorDescription")
+                    onError(errorDescription.ifBlank { "Could not switch cameras" })
+                }
+            })
+        } catch (t: Throwable) {
+            Timber.w(t, "Camera switch failed")
+            onError(t.message?.takeIf { it.isNotBlank() } ?: "Could not switch cameras")
+        }
     }
 
     fun toggleSpeaker(speakerOn: Boolean) {
         isSpeakerOn = speakerOn
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        if (previousAudioMode == null) previousAudioMode = audioManager.mode
+        if (previousSpeakerphoneOn == null) previousSpeakerphoneOn = audioManager.isSpeakerphoneOn
         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isSpeakerphoneOn = speakerOn
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val routed = runCatching {
+                if (!previousCommunicationDeviceCaptured) {
+                    previousCommunicationDevice = audioManager.communicationDevice
+                    previousCommunicationDeviceCaptured = true
+                }
+                val preferredTypes = if (speakerOn) {
+                    listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                } else {
+                    listOf(
+                        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                        AudioDeviceInfo.TYPE_BLE_HEADSET,
+                        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+                    )
+                }
+                val target = audioManager.availableCommunicationDevices.firstOrNull { it.type in preferredTypes }
+                target != null && audioManager.setCommunicationDevice(target)
+            }.onFailure { Timber.w(it, "Could not select the requested call audio route") }
+                .getOrDefault(false)
+            if (!routed) {
+                @Suppress("DEPRECATION")
+                runCatching { audioManager.isSpeakerphoneOn = speakerOn }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = speakerOn
+        }
         Timber.d("Speaker ${if (speakerOn) "ON" else "OFF"}")
     }
 
@@ -232,22 +337,23 @@ class WebRtcManager @Inject constructor(
         val pc = peerConnection ?: run { onResult(null, null); return }
         try {
             pc.getStats { report ->
-                var rttMs: Int? = null
-                var isRelay: Boolean? = null
-                for ((_, stats) in report.statsMap) {
-                    if (stats.type == "candidate-pair" &&
-                        (stats.members["state"] == "succeeded" || stats.members["nominated"] == true)
-                    ) {
-                        val rtt = stats.members["currentRoundTripTime"] as? Number
-                        if (rtt != null) rttMs = (rtt.toDouble() * 1000).toInt()
+                val stats = report.statsMap.values
+                val localCandidateTypes = stats
+                    .filter { it.type == "local-candidate" }
+                    .mapNotNull { candidate ->
+                        (candidate.id to (candidate.members["candidateType"] as? String))
+                            .takeIf { (id, type) -> id.isNotBlank() && type != null }
                     }
-                    if (stats.type == "local-candidate" &&
-                        stats.members["candidateType"] == "relay"
-                    ) {
-                        // Any relay local-candidate exists; authoritative selection
-                        // comes from the pair's localCandidateId when present.
-                        isRelay = true
-                    }
+                    .toMap()
+                val selectedPair = stats.firstOrNull { pair ->
+                    pair.type == "candidate-pair" &&
+                        (pair.members["selected"] == true || pair.members["nominated"] == true)
+                }
+                val rttMs = (selectedPair?.members?.get("currentRoundTripTime") as? Number)
+                    ?.let { (it.toDouble() * 1000).toInt() }
+                val localCandidateId = selectedPair?.members?.get("localCandidateId") as? String
+                val isRelay = localCandidateId?.let { id ->
+                    localCandidateTypes[id]?.equals("relay", ignoreCase = true)
                 }
                 onResult(rttMs, isRelay)
             }
@@ -257,21 +363,59 @@ class WebRtcManager @Inject constructor(
         }
     }
 
+    /**
+     * Sample the already-running WebRTC capture graph for the local microphone
+     * level. This deliberately avoids opening a second AudioRecord against the
+     * same microphone, which can cause Android to mute one of the two clients.
+     */
+    fun sampleLocalAudioLevel(onResult: (Float) -> Unit) {
+        if (isMuted) {
+            onResult(0f)
+            return
+        }
+        val pc = peerConnection ?: run { onResult(0f); return }
+        try {
+            pc.getStats { report ->
+                val localAudioLevel = report.statsMap.values
+                    .asSequence()
+                    .filter { stats -> stats.type in setOf("media-source", "track", "outbound-rtp") }
+                    .filter { stats ->
+                        stats.members["kind"] == "audio" || stats.members["mediaType"] == "audio" ||
+                            stats.type == "media-source"
+                    }
+                    .mapNotNull { stats -> stats.members["audioLevel"] as? Number }
+                    .map { it.toFloat() }
+                    .firstOrNull { it.isFinite() }
+                    ?.coerceIn(0f, 1f)
+                    ?: 0f
+                onResult(localAudioLevel)
+            }
+        } catch (error: Throwable) {
+            Timber.v(error, "WebRTC local audio level is not available")
+            onResult(0f)
+        }
+    }
+
     fun close() {
         try {
-            videoCapturer?.stopCapture()
+            if (isCapturingVideo) videoCapturer?.stopCapture()
         } catch (t: Throwable) {
             Timber.w(t, "stopCapture failed")
         }
+        isCapturingVideo = false
         videoCapturer?.dispose()
         videoCapturer = null
         surfaceTextureHelper?.dispose()
         surfaceTextureHelper = null
 
         localAudioTrack?.dispose()
+        localAudioTrack = null
         localVideoTrack?.dispose()
+        localVideoTrack = null
         remoteAudioTrack?.dispose()
+        remoteAudioTrack = null
         remoteVideoTrack?.dispose()
+        remoteVideoTrack = null
         audioSource?.dispose()
         audioSource = null
         videoSource?.dispose()
@@ -282,6 +426,35 @@ class WebRtcManager @Inject constructor(
         peerConnectionFactory = null
         eglBase?.release()
         eglBase = null
+        localFrameSink = null
+        cameraEnumerator = null
+        listener = null
+        isMuted = false
+        isCameraEnabled = true
+        if (previousAudioMode != null || previousSpeakerphoneOn != null || previousCommunicationDeviceCaptured) {
+            runCatching {
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                val restoredCommunicationRoute =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && previousCommunicationDeviceCaptured) {
+                        val previousDevice = previousCommunicationDevice
+                        if (previousDevice != null) audioManager.setCommunicationDevice(previousDevice)
+                        else {
+                            audioManager.clearCommunicationDevice()
+                            true
+                        }
+                    } else false
+                if (!restoredCommunicationRoute) {
+                    @Suppress("DEPRECATION")
+                    previousSpeakerphoneOn?.let { audioManager.isSpeakerphoneOn = it }
+                }
+                audioManager.mode = previousAudioMode ?: android.media.AudioManager.MODE_NORMAL
+            }.onFailure { Timber.w(it, "Could not restore audio routing") }
+        }
+        previousAudioMode = null
+        previousSpeakerphoneOn = null
+        previousCommunicationDevice = null
+        previousCommunicationDeviceCaptured = false
+        isSpeakerOn = true
 
         Timber.d("WebRTC closed")
     }

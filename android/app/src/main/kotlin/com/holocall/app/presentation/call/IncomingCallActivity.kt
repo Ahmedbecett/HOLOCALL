@@ -46,8 +46,17 @@ class IncomingCallActivity : ComponentActivity() {
 
     @Inject lateinit var apiClient: HolocallApiClient
 
+    private val acceptingCall = mutableStateOf(false)
+    private val decliningCall = mutableStateOf(false)
+    private val callActionError = mutableStateOf<String?>(null)
+
     companion object {
         const val EXTRA_CALL_ID = "callId"
+        /** True while the ring screen is on screen (guards the poller). */
+        @Volatile
+        var isVisible: Boolean = false
+            private set
+
         const val EXTRA_CALLER_ID = "callerId"
         const val EXTRA_CALLER_NAME = "callerName"
         const val EXTRA_CALL_TYPE = "callType"
@@ -73,6 +82,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isVisible = true
 
         // Messenger-style incoming ringtone + vibration
         com.holocall.app.util.CallTonePlayer.playIncoming(this)
@@ -120,6 +130,9 @@ class IncomingCallActivity : ComponentActivity() {
                     onAccept = { handleAccept() },
                     onDecline = { handleDecline() },
                     onMuteRingtone = { com.holocall.app.util.CallTonePlayer.muteRingtone() },
+                    accepting = acceptingCall.value,
+                    declining = decliningCall.value,
+                    errorMessage = callActionError.value,
                 )
             }
         }
@@ -138,39 +151,90 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun handleAccept() {
-        com.holocall.app.util.CallTonePlayer.stopAll()
-        val callId = intent.getStringExtra(EXTRA_CALL_ID) ?: return
-        val callerId = intent.getStringExtra(EXTRA_CALLER_ID) ?: return
+        if (acceptingCall.value || decliningCall.value) return
+        val callId = intent.getStringExtra(EXTRA_CALL_ID).orEmpty()
+        val callerId = intent.getStringExtra(EXTRA_CALLER_ID).orEmpty()
+        if (callId.isBlank() || callerId.isBlank()) {
+            callActionError.value = "This call invite is incomplete. Close it and try again."
+            return
+        }
+
+        acceptingCall.value = true
+        callActionError.value = null
         val callerName = intent.getStringExtra(EXTRA_CALLER_NAME) ?: "Unknown"
         val callType = intent.getStringExtra(EXTRA_CALL_TYPE) ?: "HOLOGRAM"
 
-        // Tell the backend the call was answered (caller receives the signal),
-        // then open the active call screen as the answering side.
+        // Do not start WebRTC until the server has actually accepted the call.
+        // Starting both asynchronously allowed the callee to join a call that
+        // was still RINGING (or whose accept request had failed).
         lifecycleScope.launch {
-            runCatching { apiClient.acceptCall(callId) }
-                .onFailure { Timber.w(it, "acceptCall failed") }
+            val response = try {
+                kotlinx.coroutines.withTimeoutOrNull(12_000) { apiClient.acceptCall(callId) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.w(error, "acceptCall failed")
+                null
+            }
+            val accepted = response?.takeIf { it.isSuccessful }?.body()
+            if (accepted?.let { it.callId == callId && it.status == "CONNECTED" } == true) {
+                com.holocall.app.util.CallTonePlayer.stopAll()
+                val callIntent = CallActivity.createIntent(
+                    this@IncomingCallActivity,
+                    callId,
+                    callerId,
+                    callerName,
+                    callType,
+                    isCaller = false,
+                )
+                startActivity(callIntent)
+                finish()
+            } else {
+                acceptingCall.value = false
+                callActionError.value = if (response == null) {
+                    "Couldn't accept the call. Check your connection and retry."
+                } else {
+                    "This call is no longer available."
+                }
+            }
         }
-
-        // Start active call activity
-        val callIntent = CallActivity.createIntent(this, callId, callerId, callerName, callType, isCaller = false)
-        startActivity(callIntent)
-
-        finish()
     }
 
     private fun handleDecline() {
+        if (acceptingCall.value || decliningCall.value) return
+        val callId = intent.getStringExtra(EXTRA_CALL_ID).orEmpty()
+        if (callId.isBlank()) {
+            finish()
+            return
+        }
+
+        decliningCall.value = true
+        callActionError.value = null
         com.holocall.app.util.CallTonePlayer.stopAll()
-        val callId = intent.getStringExtra(EXTRA_CALL_ID)
-        if (callId != null) {
-            lifecycleScope.launch {
-                runCatching { apiClient.rejectCall(callId) }
-                    .onFailure { Timber.w(it, "rejectCall failed") }
+        lifecycleScope.launch {
+            val response = try {
+                kotlinx.coroutines.withTimeoutOrNull(12_000) { apiClient.rejectCall(callId) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.w(error, "rejectCall failed")
+                null
+            }
+            if (response?.isSuccessful == true) {
+                finish()
+            } else {
+                decliningCall.value = false
+                callActionError.value = if (response == null) {
+                    "Couldn't decline yet. Check your connection and retry."
+                } else {
+                    "The call couldn't be declined. Please try again."
+                }
             }
         }
-        finish()
     }
 
     override fun onDestroy() {
+        isVisible = false
         com.holocall.app.util.CallTonePlayer.stopAll()
         super.onDestroy()
     }

@@ -105,11 +105,41 @@ export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
   private readonly apiKey: string | undefined;
   private readonly model: string;
+  /** Tried in order when the primary model is not available for this key. */
+  private readonly fallbackModels: string[];
   private readonly baseUrl: string;
+  /** Model that answered successfully last time, so dead models are skipped. */
+  private resolvedModel: string | null = null;
+  /** Last provider failure, exposed so the API can explain a 503 truthfully. */
+  private lastFailure: { status: number; hint: string } | null = null;
+
+  /** The model actually in use (the one that answered, else the primary). */
+  get modelName(): string {
+    return this.resolvedModel ?? this.model;
+  }
+
+  /** Human-readable reason for the most recent AI failure (no secrets). */
+  get lastFailureReason(): { status: number; hint: string } | null {
+    return this.lastFailure;
+  }
 
   constructor(private readonly configService: ConfigService) {
     this.apiKey = this.configService.get<string>('GEMINI_API_KEY');
-    this.model = this.configService.get<string>('GEMINI_MODEL', 'gemini-2.0-flash');
+    // 'gemini-2.0-flash' was retired by Google (the API answers 404 "no longer
+    // available"), which surfaced to users as a generic AI 503. The -latest
+    // alias always resolves to the current flash model.
+    this.model = this.configService.get<string>('GEMINI_MODEL', 'gemini-flash-latest');
+    // A key can be valid while the requested model is not available to it
+    // (retired/inaccessible models answer 404). Falling back keeps the AI
+    // usable instead of reporting a misleading "key missing" error.
+    this.fallbackModels = this.configService
+      .get<string>(
+        'GEMINI_MODEL_FALLBACKS',
+        'gemini-3.8-flash',  // 2.5-flash / 2.0-flash-001 answer 404 for this key
+      )
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
     // Overridable for integration tests / self-hosted proxies.
     this.baseUrl = this.configService
       .get<string>('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta')
@@ -209,8 +239,128 @@ export class GeminiService {
   // internals
   // ------------------------------------------------------------------
 
+  /** Primary model first, then the model that worked last time, then fallbacks. */
+  private modelCandidates(): string[] {
+    const ordered = [this.resolvedModel, this.model, ...this.fallbackModels];
+    return ordered.filter((model, index): model is string =>
+      !!model && ordered.indexOf(model) === index);
+  }
+
   private async generate(parts: Record<string, unknown>[]): Promise<string | null> {
-    const url = `${this.baseUrl}/models/${this.model}:generateContent?key=${encodeURIComponent(this.apiKey!)}`;
+    for (const model of this.modelCandidates()) {
+      const attempt = await this.callModel(model, parts);
+      if (attempt.ok) {
+        this.lastFailure = null;
+        if (this.resolvedModel !== model) {
+          this.logger.log(`Gemini using model '${model}'`);
+          this.resolvedModel = model;
+        }
+        return attempt.text;
+      }
+      // A transient/auth failure will fail the same way on every model: stop
+      // at the first hard 401/403/429 and only fall back on "model" errors.
+      this.lastFailure = { status: attempt.status, hint: this.shortReason(attempt.status) };
+      if (!attempt.retryWithAnotherModel) return null;
+      this.logger.warn(
+        `Gemini model '${model}' unavailable (${attempt.status}) — trying the next one`,
+      );
+    }
+    return null;
+  }
+
+  /**
+   * Live health probe for the AI provider.
+   *
+   * Returns the provider's REAL HTTP status instead of a guess: a 503 shown to
+   * the user can then be traced to an invalid key (400/403), a missing model
+   * (404), a quota (429) or a timeout — never hidden behind "service
+   * unavailable". The API key is never echoed; only status + a short reason.
+   */
+  async probe(): Promise<{
+    configured: boolean;
+    model: string;
+    reachable: boolean;
+    status: number;
+    detail: string;
+  }> {
+    if (!this.apiKey) {
+      return {
+        configured: false,
+        model: this.model,
+        reachable: false,
+        status: 0,
+        detail: 'GEMINI_API_KEY is not set at runtime',
+      };
+    }
+    const failures: string[] = [];
+    for (const model of this.modelCandidates()) {
+      const attempt = await this.callModel(model, [{ text: 'ping' }]);
+      if (attempt.ok) {
+        this.resolvedModel = model;
+        return {
+          configured: true,
+          model,
+          reachable: true,
+          status: attempt.status,
+          detail: failures.length ? `ok (fallbacks skipped: ${failures.join('; ')})` : 'ok',
+        };
+      }
+      failures.push(`${model}=${attempt.status}`);
+      // A rejected key (400/403) fails identically on every model: stop early.
+      if (attempt.status === 400 || attempt.status === 403) {
+        return {
+          configured: true,
+          model,
+          reachable: false,
+          status: attempt.status,
+          detail: this.shortReason(attempt.status),
+        };
+      }
+    }
+    // Nothing answered: report the status that best explains why, and keep the
+    // per-model trail so the cause is never guessed.
+    const statuses = failures.map((entry) => Number(entry.split('=')[1] ?? 0));
+    const finalStatus = statuses.includes(429)
+      ? 429
+      : statuses.includes(503)
+        ? 503
+        : (statuses[statuses.length - 1] ?? 0);
+    return {
+      configured: true,
+      model: this.modelCandidates()[0] ?? this.model,
+      reachable: false,
+      status: finalStatus,
+      detail: `${this.shortReason(finalStatus)} [${failures.join('; ')}]`,
+    };
+  }
+
+  /** Actionable one-liner for a provider status (never includes the key). */
+  private shortReason(status: number): string {
+    switch (status) {
+      case 400:
+      case 403:
+        return 'API key rejected by Google (invalid, revoked, or missing AI Studio access)';
+      case 404:
+        return 'model not available for this key (retired or renamed)';
+      case 429:
+        return 'quota exhausted for this key (wait and retry, or raise the limit)';
+      case 0:
+        return 'request failed before reaching Google (network, DNS or timeout)';
+      case 500:
+      case 502:
+      case 503:
+        return 'Google reported a temporary outage — retry shortly';
+      default:
+        return `provider answered HTTP ${status}`;
+    }
+  }
+
+  /** One request against one model; never throws. */
+  private async callModel(
+    model: string,
+    parts: Record<string, unknown>[],
+  ): Promise<{ ok: boolean; text: string | null; status: number; retryWithAnotherModel: boolean }> {
+    const url = `${this.baseUrl}/models/${model}:generateContent?key=${encodeURIComponent(this.apiKey!)}`;
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30_000);
@@ -227,20 +377,39 @@ export class GeminiService {
 
       if (!response.ok) {
         const body = await response.text().catch(() => '');
-        this.logger.warn(`Gemini HTTP ${response.status}: ${body.slice(0, 300)}`);
-        return null;
+        this.logger.warn(`Gemini HTTP ${response.status} (model ${model}): ${body.slice(0, 300)}`);
+        return {
+          ok: false,
+          text: null,
+          status: response.status,
+          // 404/400 → this model is not available to this key.
+          // 503 → this particular model is overloaded; a sibling model can still
+          // answer, so falling through is what turns an outage into a reply.
+          // 429 → Google's free-tier quota is per model, so a sibling model may
+          // still have credit; the last one tried decides the reported reason.
+          retryWithAnotherModel:
+            response.status === 404 ||
+            response.status === 400 ||
+            response.status === 503 ||
+            response.status === 429,
+        };
       }
 
       const data = (await response.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
       };
       const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-      return text || null;
+      return {
+        ok: true,
+        text: text || null,
+        status: response.status,
+        retryWithAnotherModel: false,
+      };
     } catch (err) {
       this.logger.warn(
-        `Gemini request failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Gemini request failed (model ${model}): ${err instanceof Error ? err.message : String(err)}`,
       );
-      return null;
+      return { ok: false, text: null, status: 0, retryWithAnotherModel: false };
     }
   }
 

@@ -1,6 +1,9 @@
 package com.holocall.avatar
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.opengl.GLSurfaceView
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -10,11 +13,16 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+private const val FRAME_INTERVAL_MS = 34L // ~29fps cap for the animated hologram stage.
+
 /** Loading lifecycle reported back to the UI. */
 interface HologramLoadListener {
     fun onLoading(modelUrl: String?) {}
     fun onReady(usedRealModel: Boolean) {}
     fun onFallback(reason: String) {}
+
+    /** The GL stage could not draw at all (shader rejected / no GL context). */
+    fun onStageFailure(reason: String) {}
 }
 
 /**
@@ -35,6 +43,15 @@ interface HologramLoadListener {
 class HologramAvatarView(context: Context) : GLSurfaceView(context) {
 
     private val renderer = HologramRenderer()
+    private val frameHandler = Handler(Looper.getMainLooper())
+    private var frameTickerRunning = false
+    private val frameTicker = object : Runnable {
+        override fun run() {
+            if (!frameTickerRunning || !isAttachedToWindow || windowVisibility != View.VISIBLE) return
+            requestRender()
+            frameHandler.postDelayed(this, FRAME_INTERVAL_MS)
+        }
+    }
 
     /** Currently loaded URL (used by the Compose wrapper to avoid re-fetches). */
     var currentUrl: String? = null
@@ -70,8 +87,50 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
 
     init {
         setEGLContextClientVersion(2)
+        // A depth buffer is required for a SOLID body: without it every part of
+        // the mesh painted over the others, so arms, legs and hair showed as
+        // z-fighting stripes and the figure looked broken.
+        runCatching { setEGLConfigChooser(8, 8, 8, 8, 16, 0) }
         setRenderer(renderer)
-        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        // Render at the target rate instead of waking the GL thread at display refresh (often 60–120 Hz).
+        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        startFrameTicker()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopFrameTicker()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) startFrameTicker() else stopFrameTicker()
+    }
+
+    override fun onPause() {
+        stopFrameTicker()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isAttachedToWindow && windowVisibility == View.VISIBLE) startFrameTicker()
+    }
+
+    private fun startFrameTicker() {
+        if (frameTickerRunning || !isAttachedToWindow || windowVisibility != View.VISIBLE) return
+        frameTickerRunning = true
+        frameHandler.removeCallbacks(frameTicker)
+        frameHandler.post(frameTicker)
+    }
+
+    private fun stopFrameTicker() {
+        frameTickerRunning = false
+        frameHandler.removeCallbacks(frameTicker)
     }
 
     // ------------------------------------------------------------------
@@ -82,12 +141,85 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
      * Load the avatar mesh from a (signed) URL. Pass null to reset to the
      * procedural fallback humanoid. Same-URL calls are ignored (cheap).
      */
+    /** Which companion body is currently built (null = GLB / generic). */
+    @Volatile
+    var currentPersona: String? = null
+        private set
+
+    /** Build and show the AI companion body (NOVA / ATLAS / LUMI). */
+    /** Currently loaded bundled scan asset (empty when none). */
+    var currentScanAsset: String? = null
+
+    /**
+     * Load a REAL scanned person from the APK assets (e.g.
+     * "models/man-in-t-shirt-lite.glb") instead of the procedural body.
+     *
+     * Parsing 45k vertices + a 1 MB GLB on the UI thread would jank the whole
+     * screen, so it happens on a worker thread; the GL thread only uploads.
+     * Any failure is reported to [listener] and the stage keeps the procedural
+     * body — it never goes blank.
+     */
+    fun setScanAsset(assetPath: String?) {
+        if (assetPath == currentScanAsset) return
+        // Remembered before anything is cleared, so a failed load can put the
+        // companion that WAS on stage back instead of a hard-coded default.
+        val fallbackPersona = currentPersona
+        currentScanAsset = assetPath
+        if (assetPath.isNullOrBlank()) {
+            renderer.setScan(null)
+            return
+        }
+        currentPersona = null
+        currentUrl = null
+        fetchThread?.interrupt()
+        val thread = Thread({
+            try {
+                val bytes = getContext().assets.open(assetPath).use { it.readBytes() }
+                val scan = GlbParser.parseScan(bytes)
+                queueEvent { renderer.setScan(scan) }
+                listener?.onReady(true)
+                Timber.i("Scan asset loaded: %s (%d triangles)", assetPath, scan.triangleCount)
+            } catch (error: Throwable) {
+                Timber.e(error, "Scan asset failed: %s — falling back to the procedural body", assetPath)
+                queueEvent {
+                    renderer.setScan(null)
+                    renderer.setPersona(fallbackPersona ?: "NOVA")
+                }
+                listener?.onFallback("scan load failed: ${error.message}")
+            }
+        }, "holocall-scan-loader")
+        thread.isDaemon = true
+        fetchThread = thread
+        thread.start()
+    }
+
+    /**
+     * true = draw the peer as a real person in a room (what an ordinary call
+     * wants), false = the blue hologram look.
+     */
+    fun setPhotorealPerson(enabled: Boolean) {
+        renderer.photorealPerson = enabled
+    }
+
+    fun setPersona(personaId: String?) {
+        if (personaId == currentPersona) return
+        fetchThread?.interrupt()
+        fetchThread = null
+        currentUrl = null
+        currentScanAsset = null
+        currentPersona = personaId
+        renderer.setPersona(personaId)
+        listener?.onReady(true)
+    }
+
     fun setModelUrl(url: String?) {
         if (url == currentUrl) return
         currentUrl = url
         fetchThread?.interrupt()
         fetchThread = null
 
+        currentPersona = null
+        currentScanAsset = null
         if (url.isNullOrBlank()) {
             renderer.setModel(null)
             listener?.onFallback("no avatar url")
@@ -146,6 +278,23 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.setLivePerson(bitmap, sourceAspect)
     }
 
+    /**
+     * A2 — real depth map of the live person (MiDaS Small, on-device).
+     * Grayscale, bright = near; null clears the depth mesh.
+     */
+    fun setLivePersonDepth(depth: android.graphics.Bitmap?) {
+        renderer.setPersonDepth(depth)
+    }
+
+    /** "mesh" | "parallax" | "off" — what the GPU is actually doing with depth. */
+    val depthRenderMode: String get() = renderer.depthRenderMode
+
+    /**
+     * Non-null when the GL stage failed to initialise on this device.
+     * The UI surfaces it instead of showing an unexplained black box.
+     */
+    val stageFailure: String? get() = renderer.glFailure
+
     /** Live mouth amplitude 0..1 — drives the hologram's lip-sync. */
     fun setSpeakingLevel(level: Float) {
         renderer.setSpeakingLevel(level)
@@ -168,7 +317,12 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.autoRotate = enabled
     }
 
+    fun setEffectsEnabled(enabled: Boolean) {
+        renderer.effectsEnabled = enabled
+    }
+
     fun dispose() {
+        stopFrameTicker()
         fetchThread?.interrupt()
         fetchThread = null
     }

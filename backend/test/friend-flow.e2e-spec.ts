@@ -76,7 +76,14 @@ async function registerAccount(label: string) {
   const id: string = me.body.id;
   if (!id) throw new Error(`users/me ${label}: no id — ${JSON.stringify(me.body).slice(0, 200)}`);
 
-  return { id, token, username: dto.username };
+  return {
+    id,
+    token,
+    username: dto.username,
+    email: dto.email,
+    password: dto.password,
+    refreshToken: reg.body.refreshToken as string | undefined,
+  };
 }
 
 /** Labeled equality — mismatches surface as annotations. */
@@ -344,6 +351,83 @@ describe('Friend request system (e2e, two real accounts)', () => {
     }
     console.log('::notice::FRN T3 PASS — sent endpoint verified');
   });
+
+  /**
+   * The Android app keeps users signed in by refreshing the 15-minute access
+   * token with the 7-day refresh token. When that endpoint answers 401 the app
+   * (correctly) signs the user out — which is the "session expired" the user
+   * reported. This proves the endpoint itself with two real accounts.
+   */
+  it('refresh keeps a real account signed in (and rejects wrong tokens)', async () => {
+    try {
+      await refreshFlow();
+    } catch (err) {
+      // Re-throwing loses the reason ("thrown: undefined" from jest-circus),
+      // so turn the cause into an assertion that prints it.
+      const reason = `T4 refresh flow failed: ${(err as Error)?.message ?? String(err)}`;
+      console.log(`::error::FRN ${reason.slice(0, 280)}`);
+      expect(reason).toBe('T4 refresh flow ok');
+    }
+    console.log('::notice::FRN T4 PASS — token refresh verified');
+  });
+
+  async function refreshFlow() {
+    const G = await registerAccount('G');
+    if (!G.refreshToken) throw new Error('register returned no refreshToken');
+
+    // 1. The refresh token really refreshes.
+    const refreshed = await call('refresh G', 'post', '/api/v1/auth/refresh', {
+      body: { refreshToken: G.refreshToken },
+      ok: [200, 201],
+    });
+    if (refreshed.status >= 300) {
+      throw new Error(
+        `POST /auth/refresh answered HTTP ${refreshed.status}: ` +
+          JSON.stringify(refreshed.body ?? {}).slice(0, 200),
+      );
+    }
+    const newAccess: string = refreshed.body.accessToken;
+    const newRefresh: string = refreshed.body.refreshToken;
+    if (!newAccess) throw new Error(`refresh returned no accessToken: ${JSON.stringify(refreshed.body)}`);
+    if (!newRefresh) throw new Error('refresh returned no refreshToken (rotation)');
+    // NOTE: JWTs signed with an identical payload inside the same second are
+    // byte-identical (iat has 1s resolution), so "different string" is NOT a
+    // valid expectation — what must hold is that the token is accepted.
+
+    // 2. The refreshed access token is accepted by a protected route.
+    const me = await call('users/me with refreshed token', 'get', '/api/v1/users/me', {
+      token: newAccess,
+      ok: [200],
+    });
+    eq('refreshed token identity', me.body.id, G.id);
+
+    // 3. The rotated refresh token still works; the old one keeps working too
+    //    (stateless JWTs), so a crash mid-rotation cannot lock the user out.
+    const again = await call('refresh G (rotated)', 'post', '/api/v1/auth/refresh', {
+      body: { refreshToken: newRefresh },
+      ok: [200, 201],
+    });
+    if (!again.body.accessToken) throw new Error('second refresh returned no accessToken');
+
+    // 4. Garbage and an ACCESS token must both be rejected (type claim guard).
+    const garbage = await call('refresh garbage', 'post', '/api/v1/auth/refresh', {
+      body: { refreshToken: 'not-a-jwt' },
+      ok: [400, 401],
+    });
+    // 400 = rejected by the DTO, 401 = rejected by the token check. Both are
+    // definitive rejections (the app signs out on either), 2xx never is.
+    if (garbage.status !== 400 && garbage.status !== 401) {
+      throw new Error(`garbage refresh answered HTTP ${garbage.status}`);
+    }
+
+    const wrongType = await call('refresh with access token', 'post', '/api/v1/auth/refresh', {
+      body: { refreshToken: G.token },
+      ok: [400, 401],
+    });
+    if (wrongType.status !== 400 && wrongType.status !== 401) {
+      throw new Error(`access-token refresh answered HTTP ${wrongType.status}`);
+    }
+  }
 
   async function sentFlow() {
     const E = await registerAccount('E');

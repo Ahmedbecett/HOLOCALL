@@ -81,14 +81,19 @@ jobs:
           # Gate on REAL results, not jest's exit code: the app-wide Bull/Redis
           # wiring emits a post-run unhandled rejection ("thrown: undefined")
           # that jest-circus counts as a suite failure AFTER all tests pass.
-          # The step is green iff 3/3 tests passed AND no ::error::FRN diagnostic
+          # The step is green iff 4/4 tests passed AND no ::error::FRN diagnostic
           # (HTTP mismatch / assertion failure) was emitted by the spec.
-          if grep -qE "Tests: +3 passed, 3 total" /tmp/frn-jest.log && ! grep -q "::error::FRN" /tmp/frn-jest.log; then
-            echo "::notice::FRN suite green: 3/3 tests passed with zero error diagnostics — ignoring post-run Bull teardown noise (jest exit was $CODE)"
+          if grep -qE "Tests: +4 passed, 4 total" /tmp/frn-jest.log && ! grep -q "::error::FRN" /tmp/frn-jest.log; then
+            echo "::notice::FRN suite green: 4/4 tests passed with zero error diagnostics — ignoring post-run Bull teardown noise (jest exit was $CODE)"
             exit 0
           fi
-          SEG=$(awk '/Test suite failed to run/{f=1} f' /tmp/frn-jest.log | head -c 2000 | tr '\n' '~')
-          echo "::error::FRN suite-fail: $SEG"
+          # One consolidated annotation with the real cause (Actions caps
+          # annotations at ~10, so per-line notices get dropped).
+          DETAIL=$(grep -aE "::error::FRN|Expected|Received|UNEXPECTED HTTP" /tmp/frn-jest.log \
+            | head -12 | tr '\n' '~')
+          echo "::error::FRN detail: ${DETAIL:0:2500}"
+          SEG=$(awk '/Test suite failed to run/{f=1} f' /tmp/frn-jest.log | head -c 800 | tr '\n' '~')
+          echo "::notice::FRN suite-fail: $SEG"
           TAIL=$(tail -c 800 /tmp/frn-jest.log | tr '\n' '~')
           echo "::error::FRN tail: $TAIL"
           exit 1
@@ -119,6 +124,8 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: Audit GLSL precision (3D stage)
+        run: python3 tools/check_shader_precision.py
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
       # ubuntu-latest (24.04) images no longer ship the Android SDK.
@@ -139,6 +146,14 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+      - name: Unit tests (persona 3D mesh + real scan)
+        working-directory: android
+        # tee into the same log the failure-diagnostics step reads, so a compile
+        # error arrives as a readable annotation instead of "step failed".
+        run: |
+          set -o pipefail
+          ./gradlew :avatar-sdk:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
+
       - name: Build debug APK
         working-directory: android
         run: |
@@ -159,6 +174,11 @@ jobs:
             echo "::error::log-lines=$(wc -l < "$LOG") grepP=$(grep -oP "Execution failed for task '\K[^']+" "$LOG" | head -1)"
             # 1) Kotlin compiler error lines (any prefix/anchor)
             grep -nE "e: file|error: " "$LOG" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            # 3) failing unit tests, with the assertion message
+            for f in $(find . -path '*test-results*' -name 'TEST-*.xml' 2>/dev/null | head -5); do
+              echo "::error::=== results: $f ==="
+              head -c 1800 "$f" | tr '\n' ' ' | fold -w 900 | while IFS= read -r line; do echo "::error::$line"; done
+            done
             # 2) Kotlin daemon logs (hold real compiler output when workers hide it)
             for f in $(find "$HOME/.kotlin" /tmp -type f \( -iname "*daemon*.log" -o -iname "kotlin-daemon*" \) 2>/dev/null | sort -u | head -2); do
               echo "::error::=== kotlin-daemon-log: $f ==="

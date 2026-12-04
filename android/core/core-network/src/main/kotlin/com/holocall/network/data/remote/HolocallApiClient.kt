@@ -41,7 +41,7 @@ interface HolocallApiClient {
     suspend fun deleteAccount(): Response<Unit>
 
     @GET("users/{id}")
-    suspend fun getUserById(@Path("id") id: String): Response<UserResponse>
+    suspend fun getUserById(@Path("id") id: String): Response<PublicUserResponse>
 
     @GET("users/search")
     suspend fun searchUsers(@Query("q") query: String): Response<List<UserSearchResult>>
@@ -88,6 +88,13 @@ interface HolocallApiClient {
 
     @POST("ai/summarize")
     suspend fun aiSummarize(@Body body: AiSummarizeRequest): Response<AiResultResponse>
+
+    // ---- SYSTEM A: AI 3D companion (digital human, Gemini via backend) ----
+    @GET("ai/companion/personas")
+    suspend fun getCompanionPersonas(): Response<AiCompanionPersonasResponse>
+
+    @POST("ai/companion/chat")
+    suspend fun companionChat(@Body body: AiCompanionChatRequest): Response<AiCompanionChatResponse>
 
     @GET("contacts")
     suspend fun getContacts(
@@ -160,6 +167,9 @@ interface HolocallApiClient {
 
     @POST("calls/{id}/end")
     suspend fun endCall(@Path("id") id: String): Response<Unit>
+
+    @GET("calls/incoming")
+    suspend fun getIncomingCall(): Response<IncomingCallResponse>
 
     @GET("calls/history")
     suspend fun getCallHistory(
