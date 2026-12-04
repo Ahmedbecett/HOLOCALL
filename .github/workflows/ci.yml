@@ -84,8 +84,8 @@ jobs:
             echo "::notice::MSG suite green: 1/1 passed with zero diagnostics"
             exit 0
           fi
-          DETAIL=$(grep -aE "::error::MSG|Expected|Received|UNEXPECTED HTTP|●" /tmp/msg-jest.log | head -12 | tr '\n' '~')
-          echo "::error::MSG detail: ${DETAIL:0:2500}"
+          DETAIL=$(grep -aE "::error::MSG|UNEXPECTED HTTP|●|Expected|Received|expect\(|Timeout|Cannot read|is not a function" -A 3 /tmp/msg-jest.log | head -40 | tr '\n' '~')
+          echo "::error::MSG detail: ${DETAIL:0:2400}"
           exit 1
 
       - name: Friend-flow e2e (two real accounts)
