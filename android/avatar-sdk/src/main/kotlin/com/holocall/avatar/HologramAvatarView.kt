@@ -161,6 +161,9 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
      */
     fun setScanAsset(assetPath: String?) {
         if (assetPath == currentScanAsset) return
+        // Remembered before anything is cleared, so a failed load can put the
+        // companion that WAS on stage back instead of a hard-coded default.
+        val fallbackPersona = currentPersona
         currentScanAsset = assetPath
         if (assetPath.isNullOrBlank()) {
             renderer.setScan(null)
@@ -180,7 +183,7 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
                 Timber.e(error, "Scan asset failed: %s — falling back to the procedural body", assetPath)
                 queueEvent {
                     renderer.setScan(null)
-                    renderer.setPersona(currentPersona ?: "NOVA")
+                    renderer.setPersona(fallbackPersona ?: "NOVA")
                 }
                 listener?.onFallback("scan load failed: ${error.message}")
             }
@@ -216,6 +219,7 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         fetchThread = null
 
         currentPersona = null
+        currentScanAsset = null
         if (url.isNullOrBlank()) {
             renderer.setModel(null)
             listener?.onFallback("no avatar url")

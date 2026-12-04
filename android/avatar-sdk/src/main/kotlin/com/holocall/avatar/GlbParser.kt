@@ -38,7 +38,12 @@ object GlbParser {
     private const val MAX_TRIANGLES = 40_000
     private const val MAX_ACCESSOR_ELEMENTS = 250_000
     /** A photogrammetry scan is bigger than an avatar: allow it, but bounded. */
-    private const val MAX_SCAN_VERTICES = 90_000
+    /**
+     * GLES2 only guarantees UNSIGNED_SHORT indices, so a scan must fit in
+     * 16 bits. The old cap of 90 000 let a larger asset through and its
+     * indices wrapped silently into a mangled mesh.
+     */
+    private const val MAX_SCAN_VERTICES = 65_000
     private const val MAX_SCAN_TRIANGLES = 150_000
 
     private const val GLB_MAGIC = 0x46546C67 // 'glTF'
