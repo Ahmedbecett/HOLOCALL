@@ -267,6 +267,14 @@ export class MessagesService {
   }
 
   async getMessages(userId: string, conversationId: string, page: number = 1, limit: number = 50) {
+    // Query parameters arrive as strings: "abc" used to reach Prisma as NaN and
+    // "100000" let a client pull the whole table in one request.
+    const pageNum = Number.isFinite(Number(page)) ? Math.max(1, Math.trunc(Number(page))) : 1;
+    const limitNum = Number.isFinite(Number(limit))
+      ? Math.min(100, Math.max(1, Math.trunc(Number(limit))))
+      : 50;
+    page = pageNum;
+    limit = limitNum;
     await this.flushDue(userId, conversationId);
     // Verify membership
     const membership = await this.prisma.conversationMember.findFirst({
@@ -329,18 +337,30 @@ export class MessagesService {
     if (!message) {
       throw new NotFoundException('Message not found');
     }
-    const payload = { ...(message.encryptedPayload as Record<string, unknown>) };
-    const reactions = { ...((payload.reactions || {}) as Record<string, string>) };
-    if (reactions[userId] === emoji) {
-      delete reactions[userId];
-    } else {
-      reactions[userId] = emoji;
-    }
-    const updated = await this.prisma.message.update({
-      where: { id: messageId },
-      data: { encryptedPayload: { ...payload, reactions } },
-    });
-    return { id: updated.id, reactions };
+    // Read-modify-write on a JSON column loses reactions when two people tap at
+    // the same moment; a serialisable transaction serialises those updates.
+    return this.prisma.$transaction(
+      async (tx) => {
+        const fresh = await tx.message.findFirst({
+          where: { id: messageId, conversationId, deletedAt: null },
+          select: { encryptedPayload: true },
+        });
+        if (!fresh) throw new NotFoundException('Message not found');
+        const payload = { ...(fresh.encryptedPayload as Record<string, unknown>) };
+        const reactions = { ...((payload.reactions || {}) as Record<string, string>) };
+        if (reactions[userId] === emoji) {
+          delete reactions[userId];
+        } else {
+          reactions[userId] = emoji;
+        }
+        const updated = await tx.message.update({
+          where: { id: messageId },
+          data: { encryptedPayload: { ...payload, reactions } },
+        });
+        return { id: updated.id, reactions };
+      },
+      { isolationLevel: 'Serializable' },
+    );
   }
 
   /** Messenger-style: opening a chat marks every incoming message read. */
@@ -443,10 +463,17 @@ export class MessagesService {
       }
     }
 
-    // Build message payload (encrypted in production)
+    // Message bodies are bounded: an unbounded TEXT row is a cheap way to fill
+    // the database from a single account.
+    const MAX_CONTENT = 8000;
+    if (typeof dto.content === 'string' && dto.content.length > MAX_CONTENT) {
+      throw new BadRequestException(`Message is longer than ${MAX_CONTENT} characters`);
+    }
+    // Build message payload (encrypted in production). Metadata is spread FIRST
+    // so a client cannot overwrite `content` or forge `reactions`.
     const encryptedPayload = {
-      content: dto.content || null,
       ...(dto.metadata || {}),
+      content: dto.content || null,
     };
 
     // Scheduled messages: stored with status 'scheduled'; flushDue() promotes
@@ -531,10 +558,18 @@ export class MessagesService {
       throw new ForbiddenException('Not a member of this conversation');
     }
 
-    const message = await this.prisma.message.update({
-      where: { id: messageId },
-      data: { readAt: new Date() },
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId, deletedAt: null },
+      select: { id: true, readAt: true },
     });
+    if (!message) throw new NotFoundException('Message not found');
+    // A read receipt is idempotent: keep the first read time.
+    const updated = message.readAt
+      ? await this.prisma.message.findUnique({ where: { id: messageId } })
+      : await this.prisma.message.update({
+          where: { id: messageId },
+          data: { readAt: new Date() },
+        });
 
     // Update member's last read position
     await this.prisma.conversationMember.update({
@@ -544,7 +579,7 @@ export class MessagesService {
       data: { lastReadAt: new Date() },
     });
 
-    return message;
+    return updated ?? message;
   }
 
   async deleteMessage(userId: string, conversationId: string, messageId: string) {
@@ -581,7 +616,10 @@ export class MessagesService {
     });
     if (!due.length) return 0;
     const ids = due.map((d) => d.id);
-    await this.prisma.message.updateMany({ where: { id: { in: ids } }, data: { status: 'sent' } });
+    const promoted = await this.prisma.message.updateMany({
+      where: { id: { in: ids }, status: 'scheduled' },
+      data: { status: 'sent' },
+    });
     for (const d of due) {
       await this.prisma.conversation
         .update({
@@ -590,7 +628,7 @@ export class MessagesService {
         })
         .catch(() => undefined);
     }
-    return ids.length;
+    return promoted.count;
   }
 
   /** Cross-conversation delta sync since a timestamp (F: offline catch-up). */
@@ -620,13 +658,19 @@ export class MessagesService {
         select: { id: true, updatedAt: true },
       }),
     ]);
+    // If the page was truncated the client must resume from the newest message
+    // it actually received, otherwise advancing `now` silently loses the rest.
+    const hasMore = messages.length >= 300;
+    const newest = messages.length
+      ? new Date(messages[messages.length - 1].createdAt).toISOString()
+      : null;
     return {
       since: sinceIso,
-      now: new Date().toISOString(),
+      now: hasMore && newest ? newest : new Date().toISOString(),
       conversationCount: convIds.length,
       changedConversations: convUpdates,
       messages,
-      hasMore: messages.length >= 300,
+      hasMore,
     };
   }
 

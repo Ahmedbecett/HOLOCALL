@@ -69,6 +69,21 @@ jobs:
       # FRIEND SYSTEM E2E: two real accounts through the full HTTP pipeline
       # (send → direction search → accept → contacts → DM + message; reject
       # + re-send). Runs against the throwaway CI Postgres only.
+      - name: Messages hardening e2e
+        # Guards the audit fixes: pagination clamping, read-receipt scoping,
+        # body size cap, UUID validation and reaction toggling.
+        run: |
+          set +e
+          npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 messages-hardening > /tmp/msg-jest.log 2>&1
+          CODE=$?
+          echo "::notice::MSG jest exit=$CODE"
+          if [ "$CODE" -ne 0 ]; then
+            grep -E "✕|●|error::MSG|expect|received|at " /tmp/msg-jest.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+
       - name: Friend-flow e2e (two real accounts)
         # Only the friend-flow spec — the legacy app.e2e-spec.ts is stale (no
         # global prefix) and out of scope for this job. Jest's own exit code and

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsObject } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsObject, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class SendMessageDto {
@@ -6,8 +6,9 @@ export class SendMessageDto {
   @IsEnum(['TEXT', 'IMAGE', 'FILE', 'AUDIO', 'LOCATION', 'SYSTEM'])
   messageType: 'TEXT' | 'IMAGE' | 'FILE' | 'AUDIO' | 'LOCATION' | 'SYSTEM';
 
-  @ApiPropertyOptional({ description: 'Text content of the message' })
+  @ApiPropertyOptional({ description: 'Text content of the message (max 8000 chars)' })
   @IsString()
+  @MaxLength(8000)
   @IsOptional()
   content?: string;
 
