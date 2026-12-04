@@ -18,6 +18,12 @@ interface HolocallApiClient {
     @POST("auth/register")
     suspend fun register(@Body request: RegisterRequest): Response<AuthResponse>
 
+    @POST("auth/phone/request")
+    suspend fun requestPhoneCode(@Body body: PhoneOtpRequest): Response<PhoneOtpSentResponse>
+
+    @POST("auth/phone/verify")
+    suspend fun verifyPhoneCode(@Body body: PhoneOtpVerifyRequest): Response<PhoneOtpAccountResponse>
+
     @POST("auth/login")
     suspend fun login(@Body request: LoginRequest): Response<AuthResponse>
 

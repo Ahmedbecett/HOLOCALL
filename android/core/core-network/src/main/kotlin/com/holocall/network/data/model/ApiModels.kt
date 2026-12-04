@@ -714,3 +714,27 @@ data class NicknameResultResponse(
     val targetId: String = "",
     val nickname: String? = null,
 )
+
+// ============================================
+// Phone login (OTP)
+// ============================================
+
+data class PhoneOtpRequest(val phone: String)
+
+data class PhoneOtpVerifyRequest(val phone: String, val code: String)
+
+data class PhoneOtpSentResponse(
+    val phone: String = "",
+    val sent: Boolean = false,
+    val expiresInSeconds: Int = 300,
+    /** Present only on a development server without an SMS provider. */
+    val devCode: String? = null,
+)
+
+data class PhoneOtpAccountResponse(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresIn: String = "",
+    val created: Boolean = false,
+    val userId: String = "",
+)
