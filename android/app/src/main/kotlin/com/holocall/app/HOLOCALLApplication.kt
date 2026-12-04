@@ -26,7 +26,8 @@ class HOLOCALLApplication : Application() {
 
         // Appearance preference must be loaded before any activity composes
         // (a call can open straight from a notification, without MainActivity).
-        runCatching { com.holocall.design.theme.ThemePreference.init(this) }
+        runCatching { com.holocall.design.theme.ThemePreference.init(this)
+        runCatching { com.holocall.design.theme.AppearancePreference.init(this) } }
 
         CrashCatcher.launchReportIfPresent(this)
     }

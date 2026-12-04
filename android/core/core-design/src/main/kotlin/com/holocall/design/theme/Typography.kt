@@ -94,3 +94,42 @@ val HolocallTypography = Typography(
         lineHeight = 16.sp,
     ),
 )
+
+
+/**
+ * The type scale for the user's chosen font personality.
+ *
+ * Only the family and the tracking change: sizes, weights and line heights stay
+ * on one scale so layouts never reflow when the font changes, and Arabic keeps
+ * its natural joining because the families are the platform's own.
+ */
+fun holocallTypographyFor(style: AppFontStyle): Typography {
+    if (style == AppFontStyle.SYSTEM) return HolocallTypography
+    val family = when (style) {
+        AppFontStyle.SERIF -> FontFamily.Serif
+        AppFontStyle.MONO -> FontFamily.Monospace
+        else -> FontFamily.SansSerif
+    }
+    val extraTracking = if (style == AppFontStyle.WIDE) 0.6.sp else 0.sp
+    fun TextStyle.restyled(): TextStyle = copy(
+        fontFamily = family,
+        letterSpacing = letterSpacing + extraTracking,
+    )
+    return Typography(
+        displayLarge = HolocallTypography.displayLarge.restyled(),
+        displayMedium = HolocallTypography.displayMedium.restyled(),
+        displaySmall = HolocallTypography.displaySmall.restyled(),
+        headlineLarge = HolocallTypography.headlineLarge.restyled(),
+        headlineMedium = HolocallTypography.headlineMedium.restyled(),
+        headlineSmall = HolocallTypography.headlineSmall.restyled(),
+        titleLarge = HolocallTypography.titleLarge.restyled(),
+        titleMedium = HolocallTypography.titleMedium.restyled(),
+        titleSmall = HolocallTypography.titleSmall.restyled(),
+        bodyLarge = HolocallTypography.bodyLarge.restyled(),
+        bodyMedium = HolocallTypography.bodyMedium.restyled(),
+        bodySmall = HolocallTypography.bodySmall.restyled(),
+        labelLarge = HolocallTypography.labelLarge.restyled(),
+        labelMedium = HolocallTypography.labelMedium.restyled(),
+        labelSmall = HolocallTypography.labelSmall.restyled(),
+    )
+}

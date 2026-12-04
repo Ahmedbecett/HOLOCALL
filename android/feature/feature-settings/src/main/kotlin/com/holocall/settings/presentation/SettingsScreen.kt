@@ -220,6 +220,137 @@ fun SettingsScreen(
                 )
             }
 
+            // ===== Accent, font and avatar shape (Messenger-style "make it mine") =====
+            var showAccentDialog by remember { mutableStateOf(false) }
+            var showFontDialog by remember { mutableStateOf(false) }
+            var showAvatarDialog by remember { mutableStateOf(false) }
+            val accent = com.holocall.design.theme.AppearancePreference.accent
+            val fontStyle = com.holocall.design.theme.AppearancePreference.fontStyle
+            val avatarShape = com.holocall.design.theme.AppearancePreference.avatarShape
+
+            SettingsSection(title = "Style / التنسيق") {
+                SettingsItem(
+                    icon = Icons.Default.Palette,
+                    title = "Accent colour",
+                    subtitle = accent.label,
+                    onClick = { showAccentDialog = true },
+                )
+                SettingsItem(
+                    icon = Icons.Default.TextFields,
+                    title = "Font",
+                    subtitle = fontStyle.label,
+                    onClick = { showFontDialog = true },
+                )
+                SettingsItem(
+                    icon = Icons.Default.Face,
+                    title = "Avatar shape",
+                    subtitle = avatarShape.label,
+                    onClick = { showAvatarDialog = true },
+                )
+            }
+
+            if (showAccentDialog) {
+                AlertDialog(
+                    onDismissRequest = { showAccentDialog = false },
+                    title = { Text("Accent colour") },
+                    text = {
+                        Column {
+                            com.holocall.design.theme.AccentTheme.entries.forEach { option ->
+                                TextButton(
+                                    onClick = {
+                                        com.holocall.design.theme.AppearancePreference
+                                            .setAccent(appContext, option)
+                                        showAccentDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (accent == option) Icons.Default.RadioButtonChecked
+                                        else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (accent == option) HolocallColors.PrimaryBlue
+                                        else HolocallColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(option.label, color = HolocallColors.TextPrimary)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showAccentDialog = false }) { Text("Done") }
+                    },
+                )
+            }
+
+            if (showFontDialog) {
+                AlertDialog(
+                    onDismissRequest = { showFontDialog = false },
+                    title = { Text("Font") },
+                    text = {
+                        Column {
+                            com.holocall.design.theme.AppFontStyle.entries.forEach { option ->
+                                TextButton(
+                                    onClick = {
+                                        com.holocall.design.theme.AppearancePreference
+                                            .setFontStyle(appContext, option)
+                                        showFontDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (fontStyle == option) Icons.Default.RadioButtonChecked
+                                        else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (fontStyle == option) HolocallColors.PrimaryBlue
+                                        else HolocallColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(option.label, color = HolocallColors.TextPrimary)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showFontDialog = false }) { Text("Done") }
+                    },
+                )
+            }
+
+            if (showAvatarDialog) {
+                AlertDialog(
+                    onDismissRequest = { showAvatarDialog = false },
+                    title = { Text("Avatar shape") },
+                    text = {
+                        Column {
+                            com.holocall.design.theme.AvatarShape.entries.forEach { option ->
+                                TextButton(
+                                    onClick = {
+                                        com.holocall.design.theme.AppearancePreference
+                                            .setAvatarShape(appContext, option)
+                                        showAvatarDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (avatarShape == option) Icons.Default.RadioButtonChecked
+                                        else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (avatarShape == option) HolocallColors.PrimaryBlue
+                                        else HolocallColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(option.label, color = HolocallColors.TextPrimary)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showAvatarDialog = false }) { Text("Done") }
+                    },
+                )
+            }
+
             if (showThemeDialog) {
                 AlertDialog(
                     onDismissRequest = { showThemeDialog = false },

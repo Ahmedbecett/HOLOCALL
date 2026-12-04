@@ -201,6 +201,15 @@ interface HolocallApiClient {
         @Body body: ReactMessageRequest,
     ): Response<Map<String, Any>>
 
+    @GET("conversations/{id}/nicknames")
+    suspend fun getNicknames(@Path("id") id: String): Response<NicknamesResponse>
+
+    @PUT("conversations/{id}/nicknames")
+    suspend fun setNickname(
+        @Path("id") id: String,
+        @Body request: SetNicknameRequest,
+    ): Response<NicknameResultResponse>
+
     @POST("conversations/{id}/read-all")
     suspend fun markAllMessagesRead(@Path("id") id: String): Response<Map<String, Int>>
 

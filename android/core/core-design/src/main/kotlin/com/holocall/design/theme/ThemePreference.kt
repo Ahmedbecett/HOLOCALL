@@ -25,7 +25,7 @@ enum class ThemeMode {
 }
 
 object ThemePreference {
-    private const val PREFS_NAME = "holocall_appearance"
+    internal const val PREFS_NAME = "holocall_appearance"
     private const val KEY_MODE = "theme_mode"
 
     /** Compose-observable current mode: changing it re-themes every screen live. */
@@ -58,4 +58,93 @@ object ThemePreference {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+}
+
+
+/**
+ * Messenger-style accents. One selection re-tints every screen (buttons,
+ * bubbles, badges) because [HolocallColors] reads this snapshot state.
+ */
+enum class AccentTheme(val label: String) {
+    BLUE("Blue"),
+    PURPLE("Purple"),
+    TEAL("Teal"),
+    ROSE("Rose"),
+    AMBER("Amber"),
+    GREEN("Green");
+
+    companion object {
+        fun fromStored(raw: String?): AccentTheme =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: BLUE
+    }
+}
+
+/**
+ * Type personality. Android's families fall back per-script, so Arabic stays
+ * legible in every option; only the Latin face and the tracking change.
+ */
+enum class AppFontStyle(val label: String) {
+    SYSTEM("Default"),
+    SERIF("Serif"),
+    MONO("Mono"),
+    WIDE("Wide tracking");
+
+    companion object {
+        fun fromStored(raw: String?): AppFontStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+/** Avatar silhouette used across lists, chat headers and contact rows. */
+enum class AvatarShape(val label: String) {
+    CIRCLE("Circle"),
+    ROUNDED("Rounded square"),
+    SQUIRCLE("Squircle");
+
+    companion object {
+        fun fromStored(raw: String?): AvatarShape =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CIRCLE
+    }
+}
+
+/** Accent, font and avatar shape — the rest of the "make it mine" surface. */
+object AppearancePreference {
+    private const val KEY_ACCENT = "accent_theme"
+    private const val KEY_FONT = "font_style"
+    private const val KEY_AVATAR = "avatar_shape"
+
+    var accent: AccentTheme by mutableStateOf(AccentTheme.BLUE)
+        private set
+
+    var fontStyle: AppFontStyle by mutableStateOf(AppFontStyle.SYSTEM)
+        private set
+
+    var avatarShape: AvatarShape by mutableStateOf(AvatarShape.CIRCLE)
+        private set
+
+    fun init(context: Context) {
+        val prefs = context.applicationContext
+            .getSharedPreferences(ThemePreference.PREFS_NAME, Context.MODE_PRIVATE)
+        accent = AccentTheme.fromStored(prefs.getString(KEY_ACCENT, null))
+        fontStyle = AppFontStyle.fromStored(prefs.getString(KEY_FONT, null))
+        avatarShape = AvatarShape.fromStored(prefs.getString(KEY_AVATAR, null))
+    }
+
+    fun setAccent(context: Context, value: AccentTheme) {
+        accent = value
+        prefs(context).edit().putString(KEY_ACCENT, value.name).apply()
+    }
+
+    fun setFontStyle(context: Context, value: AppFontStyle) {
+        fontStyle = value
+        prefs(context).edit().putString(KEY_FONT, value.name).apply()
+    }
+
+    fun setAvatarShape(context: Context, value: AvatarShape) {
+        avatarShape = value
+        prefs(context).edit().putString(KEY_AVATAR, value.name).apply()
+    }
+
+    private fun prefs(context: Context) = context.applicationContext
+        .getSharedPreferences(ThemePreference.PREFS_NAME, Context.MODE_PRIVATE)
 }

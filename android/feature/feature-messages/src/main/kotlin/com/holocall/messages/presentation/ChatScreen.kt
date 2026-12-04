@@ -160,7 +160,8 @@ private fun ChatScreenContent(
     var imageViewerMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var videoViewerFile by remember { mutableStateOf<java.io.File?>(null) }
     var videoViewerTitle by remember { mutableStateOf("Video") }
-    val displayPeerName = state.conversationTitle
+    val displayPeerName = state.peerNickname?.takeIf { it.isNotBlank() }
+        ?: state.conversationTitle
         ?: peerName.takeIf { it.isNotBlank() }
         ?: "Conversation"
     val listState = rememberLazyListState()
@@ -171,6 +172,8 @@ private fun ChatScreenContent(
         mutableStateOf(themePreferences.getString("conversation:$conversationId", "midnight") ?: "midnight")
     }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showNicknameDialog by remember { mutableStateOf(false) }
+    var nicknameDraft by remember { mutableStateOf("") }
     val wallpaperResource = when (selectedTheme) {
         "nebula" -> R.drawable.chat_wallpaper_nebula
         "orbit" -> R.drawable.chat_wallpaper_orbit
@@ -283,11 +286,12 @@ private fun ChatScreenContent(
                                         .build(),
                                     contentDescription = null,
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    modifier = Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                                    modifier = Modifier.size(38.dp)
+                                        .clip(com.holocall.design.theme.avatarShape()),
                                 )
                             } else {
                                 Surface(
-                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    shape = com.holocall.design.theme.avatarShape(),
                                     color = palette.accent.copy(alpha = 0.25f),
                                 ) {
                                     Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
@@ -364,6 +368,17 @@ private fun ChatScreenContent(
                                 onClick = { moreActionsOpen = false; showThemeDialog = true },
                                 leadingIcon = { Icon(Icons.Default.Palette, null, tint = palette.accent) },
                             )
+                            if (!state.isGroup) {
+                                DropdownMenuItem(
+                                    text = { Text("Nickname", color = palette.primaryText) },
+                                    onClick = {
+                                        moreActionsOpen = false
+                                        nicknameDraft = state.peerNickname.orEmpty()
+                                        showNicknameDialog = true
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = palette.accent) },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("AI summary", color = palette.primaryText) },
                                 onClick = { moreActionsOpen = false; vm.summarize() },
@@ -941,6 +956,51 @@ private fun ChatScreenContent(
                                 },
                             ) {}
                         }
+                    }
+                }
+            },
+        )
+    }
+
+    // ===== Messenger nickname: rename the other person for yourself =====
+    if (showNicknameDialog) {
+        AlertDialog(
+            onDismissRequest = { showNicknameDialog = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.primaryText,
+            textContentColor = palette.secondaryText,
+            title = { Text("Nickname") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Only you will see this name. The other person is never notified.",
+                        fontSize = 12.sp,
+                    )
+                    OutlinedTextField(
+                        value = nicknameDraft,
+                        onValueChange = { if (it.length <= 60) nicknameDraft = it },
+                        singleLine = true,
+                        label = { Text("Name for ${state.conversationTitle ?: peerName}") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("${nicknameDraft.length}/60", fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setPeerNickname(nicknameDraft)
+                    showNicknameDialog = false
+                }) { Text("Save", color = palette.accent) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        nicknameDraft = ""
+                        vm.setPeerNickname("")
+                        showNicknameDialog = false
+                    }) { Text("Remove", color = palette.secondaryText) }
+                    TextButton(onClick = { showNicknameDialog = false }) {
+                        Text("Cancel", color = palette.secondaryText)
                     }
                 }
             },

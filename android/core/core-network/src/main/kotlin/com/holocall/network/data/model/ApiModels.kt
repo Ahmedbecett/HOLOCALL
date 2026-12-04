@@ -695,3 +695,20 @@ data class RingingCall(
     @SerializedName("callerId") val callerId: String,
     @SerializedName("callerName") val callerName: String?,
 )
+
+/** Messengers nicknames: what *this* user calls the other members. */
+data class NicknamesResponse(
+    val conversationId: String = "",
+    val nicknames: Map<String, String> = emptyMap(),
+)
+
+data class SetNicknameRequest(
+    val targetUserId: String,
+    val nickname: String,
+)
+
+data class NicknameResultResponse(
+    val conversationId: String = "",
+    val targetId: String = "",
+    val nickname: String? = null,
+)

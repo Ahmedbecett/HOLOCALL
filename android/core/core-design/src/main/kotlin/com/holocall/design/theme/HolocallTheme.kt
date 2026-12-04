@@ -2,6 +2,7 @@ package com.holocall.design.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -36,13 +37,24 @@ object HolocallColors {
     }
 
     // Accents are identical in both modes (brand colours).
-    val PrimaryBlue = Color(0xFF397BFF)
-    val PrimaryPurple = Color(0xFF875BFF)
+    /** Accent pair (primary, secondary) for the selected accent theme. */
+    private fun accentPair(theme: AccentTheme): Pair<Color, Color> = when (theme) {
+        AccentTheme.BLUE -> Color(0xFF397BFF) to Color(0xFF875BFF)
+        AccentTheme.PURPLE -> Color(0xFF875BFF) to Color(0xFFB36BFF)
+        AccentTheme.TEAL -> Color(0xFF12B5A5) to Color(0xFF3FA9F5)
+        AccentTheme.ROSE -> Color(0xFFFF5A7E) to Color(0xFFFF8A5B)
+        AccentTheme.AMBER -> Color(0xFFFFB547) to Color(0xFFFF8A3D)
+        AccentTheme.GREEN -> Color(0xFF28C98A) to Color(0xFF7ED957)
+    }
+
+    // Snapshot-backed: picking an accent re-tints every screen live.
+    val PrimaryBlue: Color get() = accentPair(AppearancePreference.accent).first
+    val PrimaryPurple: Color get() = accentPair(AppearancePreference.accent).second
     val Success = Color(0xFF28C98A)
     val Warning = Color(0xFFFFB547)
     val Error = Color(0xFFF05C69)
-    val GradientBlue = Color(0xFF397BFF)
-    val GradientPurple = Color(0xFF875BFF)
+    val GradientBlue: Color get() = accentPair(AppearancePreference.accent).first
+    val GradientPurple: Color get() = accentPair(AppearancePreference.accent).second
 
     // Primary Colors
     val PrimaryBackground: Color get() = if (dark) Color(0xFF090B12) else Color(0xFFF6F7FB)
@@ -66,7 +78,7 @@ object HolocallColors {
 /**
  * Dark color scheme for HOLOCALL - the primary theme.
  */
-private val DarkColorScheme = darkColorScheme(
+private fun darkColorScheme(): ColorScheme = androidx.compose.material3.darkColorScheme(
     primary = HolocallColors.PrimaryBlue,
     onPrimary = Color.White,
     primaryContainer = HolocallColors.PrimaryBlue.copy(alpha = 0.2f),
@@ -91,7 +103,7 @@ private val DarkColorScheme = darkColorScheme(
  * HOLOCALL adapts to the device theme (user request: do NOT force dark mode;
  * follow the phone).
  */
-private val LightColorScheme = lightColorScheme(
+private fun lightColorScheme(): ColorScheme = androidx.compose.material3.lightColorScheme(
     primary = HolocallColors.PrimaryBlue,
     onPrimary = Color.White,
     primaryContainer = HolocallColors.PrimaryBlue.copy(alpha = 0.15f),
@@ -112,6 +124,16 @@ private val LightColorScheme = lightColorScheme(
 )
 
 /**
+ * Silhouette for avatars, from the user's appearance choice. Rounded values are
+ * percentages so a 38dp avatar and a 96dp profile picture keep the same look.
+ */
+fun avatarShape(): androidx.compose.ui.graphics.Shape = when (AppearancePreference.avatarShape) {
+    AvatarShape.CIRCLE -> androidx.compose.foundation.shape.CircleShape
+    AvatarShape.ROUNDED -> androidx.compose.foundation.shape.RoundedCornerShape(28)
+    AvatarShape.SQUIRCLE -> androidx.compose.foundation.shape.RoundedCornerShape(38)
+}
+
+/**
  * HOLOCALL Material theme.
  *
  * @param useDarkTheme explicit override; when [null] (the default) the theme
@@ -126,7 +148,7 @@ fun HolocallTheme(
     val darkTheme = useDarkTheme
         ?: ThemePreference.isDark(ThemePreference.mode, isSystemInDarkTheme())
     HolocallColors.setDark(darkTheme)
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -153,7 +175,7 @@ fun HolocallTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = HolocallTypography,
+        typography = holocallTypographyFor(AppearancePreference.fontStyle),
         content = content,
     )
 }
