@@ -31,6 +31,11 @@ sealed class MainRoutes(val route: String) {
     data object Settings : MainRoutes("settings")
     data object Devices : MainRoutes("devices")
     data object Blocked : MainRoutes("blocked")
+    // Legal / informational pages (real screens, not placeholders).
+    data object PrivacyPolicy : MainRoutes("privacy_policy")
+    data object Terms : MainRoutes("terms")
+    data object Help : MainRoutes("help")
+    data object About : MainRoutes("about")
     data object AvatarCreation : MainRoutes("avatar_creation")
     data object AvatarCustomization : MainRoutes("avatar_customization")
     data object AvatarPreview : MainRoutes("avatar_preview")

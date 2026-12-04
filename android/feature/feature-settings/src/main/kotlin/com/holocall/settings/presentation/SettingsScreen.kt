@@ -2,8 +2,11 @@
 
 package com.holocall.settings.presentation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,6 +30,15 @@ fun SettingsScreen(
     onDeleteAccount: () -> Unit,
     onOpenDevices: () -> Unit = {},
     onOpenBlocked: () -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    /** Messenger-style account switcher (multi-account on this device). */
+    onSwitchAccount: () -> Unit = {},
+    /** Signed-in account label shown in the header, when available. */
+    accountLabel: String? = null,
+    accountHandle: String? = null,
     viewModel: SettingsViewModel? = null,
 ) {
     val settingsState by viewModel?.settingsState?.collectAsState() ?: remember {
@@ -105,6 +117,47 @@ fun SettingsScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // ===== Account card: who is signed in + switch account =====
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSwitchAccount() }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(HolocallColors.PrimaryBlue.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        (accountLabel ?: accountHandle ?: "H").trimStart('@').take(1).uppercase(),
+                        color = HolocallColors.PrimaryBlue,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        accountLabel ?: "حسابي",
+                        color = HolocallColors.TextPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        accountHandle ?: "اضغط لإدارة الحسابات والتبديل بينها",
+                        color = HolocallColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    "تبديل",
+                    color = HolocallColors.PrimaryBlue,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
             // ===== Appearance: System / Light / Dark (applies instantly) =====
             val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
             val currentMode = com.holocall.design.theme.ThemePreference.mode
@@ -357,7 +410,8 @@ fun SettingsScreen(
                 SettingsItem(
                     icon = Icons.Default.Devices,
                     title = "Connected Devices",
-                    onClick = { /* Navigate */ },
+                    subtitle = "الأجهزة المسجّل دخولها بحسابك",
+                    onClick = onOpenDevices,
                 )
             }
 
@@ -366,17 +420,26 @@ fun SettingsScreen(
                 SettingsItem(
                     icon = Icons.Default.Help,
                     title = "Help & Support",
-                    onClick = { /* Navigate */ },
+                    subtitle = "أسئلة شائعة وطريقة التواصل معنا",
+                    onClick = onOpenHelp,
                 )
                 SettingsItem(
                     icon = Icons.Default.Description,
                     title = "Terms of Service",
-                    onClick = { /* Navigate */ },
+                    subtitle = "شروط الاستخدام — الإصدار 1.0",
+                    onClick = onOpenTerms,
                 )
                 SettingsItem(
                     icon = Icons.Default.Policy,
                     title = "Privacy Policy",
-                    onClick = { /* Navigate */ },
+                    subtitle = "سياسة الخصوصية — الإصدار 1.0",
+                    onClick = onOpenPrivacyPolicy,
+                )
+                SettingsItem(
+                    icon = Icons.Default.Info,
+                    title = "About HOLOCALL",
+                    subtitle = "الإصدار ومكوّنات العرض البشري",
+                    onClick = onOpenAbout,
                 )
             }
 

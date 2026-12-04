@@ -3,6 +3,11 @@ package com.holocall.app.presentation.navigation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -409,8 +414,44 @@ fun navigateToTab(
         }
 
         composable(MainRoutes.Settings.route) {
+            // Account switcher (multi-account, Messenger-style) lives here: the
+            // sheet lists the accounts kept on this device and swaps the live
+            // session through POST /auth/refresh.
+            var showAccounts by remember { mutableStateOf(false) }
+            val switcherViewModel: com.holocall.settings.presentation.AccountSwitcherViewModel = hiltViewModel()
+            val switcherState by switcherViewModel.state.collectAsState()
+            val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+            if (showAccounts) {
+                com.holocall.settings.presentation.AccountSwitcherSheet(
+                    viewModel = switcherViewModel,
+                    onDismiss = { showAccounts = false },
+                    onAddAccount = {
+                        showAccounts = false
+                        navController.navigate(AuthRoutes.Login.route) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onSwitched = {
+                        showAccounts = false
+                        // Recreate the activity so every screen re-reads the new
+                        // session instead of half the app using the old tokens.
+                        activity?.recreate()
+                    },
+                )
+            }
             SettingsScreen(
                 viewModel = hiltViewModel(),
+                accountLabel = switcherState.accounts
+                    .firstOrNull { it.userId == switcherState.activeUserId }
+                    ?.label,
+                accountHandle = switcherState.accounts
+                    .firstOrNull { it.userId == switcherState.activeUserId }
+                    ?.handle,
+                onSwitchAccount = { showAccounts = true },
+                onOpenPrivacyPolicy = { navController.navigate(MainRoutes.PrivacyPolicy.route) },
+                onOpenTerms = { navController.navigate(MainRoutes.Terms.route) },
+                onOpenHelp = { navController.navigate(MainRoutes.Help.route) },
+                onOpenAbout = { navController.navigate(MainRoutes.About.route) },
                 onBack = {
                     navController.popBackStack()
                 },
@@ -448,6 +489,20 @@ fun navigateToTab(
             com.holocall.settings.presentation.BlockedScreen(
                 onBack = { navController.popBackStack() },
             )
+        }
+
+        // Legal / informational pages — real content, no dead buttons.
+        composable(MainRoutes.PrivacyPolicy.route) {
+            com.holocall.settings.presentation.PrivacyPolicyScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MainRoutes.Terms.route) {
+            com.holocall.settings.presentation.TermsOfServiceScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MainRoutes.Help.route) {
+            com.holocall.settings.presentation.HelpScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MainRoutes.About.route) {
+            com.holocall.settings.presentation.AboutScreen(onBack = { navController.popBackStack() })
         }
 
         // Add Friend: search ALL users + send requests
