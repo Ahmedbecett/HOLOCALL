@@ -146,9 +146,13 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-      - name: Unit tests (persona 3D mesh)
+      - name: Unit tests (persona 3D mesh + real scan)
         working-directory: android
-        run: ./gradlew :avatar-sdk:testDebugUnitTest --no-daemon --stacktrace
+        # tee into the same log the failure-diagnostics step reads, so a compile
+        # error arrives as a readable annotation instead of "step failed".
+        run: |
+          set -o pipefail
+          ./gradlew :avatar-sdk:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
 
       - name: Build debug APK
         working-directory: android
@@ -170,6 +174,11 @@ jobs:
             echo "::error::log-lines=$(wc -l < "$LOG") grepP=$(grep -oP "Execution failed for task '\K[^']+" "$LOG" | head -1)"
             # 1) Kotlin compiler error lines (any prefix/anchor)
             grep -nE "e: file|error: " "$LOG" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            # 3) failing unit tests, with the assertion message
+            for f in $(find . -path '*test-results*' -name 'TEST-*.xml' 2>/dev/null | head -5); do
+              echo "::error::=== results: $f ==="
+              head -c 1800 "$f" | tr '\n' ' ' | fold -w 900 | while IFS= read -r line; do echo "::error::$line"; done
+            done
             # 2) Kotlin daemon logs (hold real compiler output when workers hide it)
             for f in $(find "$HOME/.kotlin" /tmp -type f \( -iname "*daemon*.log" -o -iname "kotlin-daemon*" \) 2>/dev/null | sort -u | head -2); do
               echo "::error::=== kotlin-daemon-log: $f ==="

@@ -147,11 +147,55 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         private set
 
     /** Build and show the AI companion body (NOVA / ATLAS / LUMI). */
+    /** Currently loaded bundled scan asset (empty when none). */
+    var currentScanAsset: String? = null
+
+    /**
+     * Load a REAL scanned person from the APK assets (e.g.
+     * "models/man-in-t-shirt-lite.glb") instead of the procedural body.
+     *
+     * Parsing 45k vertices + a 1 MB GLB on the UI thread would jank the whole
+     * screen, so it happens on a worker thread; the GL thread only uploads.
+     * Any failure is reported to [listener] and the stage keeps the procedural
+     * body — it never goes blank.
+     */
+    fun setScanAsset(assetPath: String?) {
+        if (assetPath == currentScanAsset) return
+        currentScanAsset = assetPath
+        if (assetPath.isNullOrBlank()) {
+            renderer.setScan(null)
+            return
+        }
+        currentPersona = null
+        currentUrl = null
+        fetchThread?.interrupt()
+        val thread = Thread({
+            try {
+                val bytes = getContext().assets.open(assetPath).use { it.readBytes() }
+                val scan = GlbParser.parseScan(bytes)
+                queueEvent { renderer.setScan(scan) }
+                listener?.onReady(true)
+                Timber.i("Scan asset loaded: %s (%d triangles)", assetPath, scan.triangleCount)
+            } catch (error: Throwable) {
+                Timber.e(error, "Scan asset failed: %s — falling back to the procedural body", assetPath)
+                queueEvent {
+                    renderer.setScan(null)
+                    renderer.setPersona(currentPersona ?: "NOVA")
+                }
+                listener?.onFallback("scan load failed: ${error.message}")
+            }
+        }, "holocall-scan-loader")
+        thread.isDaemon = true
+        fetchThread = thread
+        thread.start()
+    }
+
     fun setPersona(personaId: String?) {
         if (personaId == currentPersona) return
         fetchThread?.interrupt()
         fetchThread = null
         currentUrl = null
+        currentScanAsset = null
         currentPersona = personaId
         renderer.setPersona(personaId)
         listener?.onReady(true)
