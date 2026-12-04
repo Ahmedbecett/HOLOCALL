@@ -90,7 +90,10 @@ object MotionRetargeter {
         val magB = hypot(cbx, cby)
         if (magA < 1e-5f || magB < 1e-5f) return 180f
         val cosine = (dot / (magA * magB)).coerceIn(-1f, 1f)
-        return Math.toDegrees(kotlin.math.acos(cosine).toDouble()).toFloat()
+        // `acos` gives the angle BETWEEN the two segments (0° when they are in a
+        // line). Anatomical flexion is the interior joint angle, so a straight
+        // limb is 180° and a fully folded one is 0°.
+        return 180f - Math.toDegrees(kotlin.math.acos(cosine).toDouble()).toFloat()
     }
 
     /** Elevation of the upper arm away from the torso, in degrees. */
