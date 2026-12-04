@@ -59,9 +59,9 @@ class MotionPacket(
         val size = 15 + poseCount * 6 + 1 + handList.size * (1 + HAND_POINT_COUNT * 6)
         val out = ByteArray(size)
         var i = 0
-        out[i++] = VERSION
-        out[i++] = (if (poseCount > 0) FLAG_POSE else 0) or
-            (if (handList.isNotEmpty()) FLAG_HANDS else 0) or FLAG_FACE
+        out[i++] = VERSION.toByte()
+        out[i++] = ((if (poseCount > 0) FLAG_POSE else 0) or
+            (if (handList.isNotEmpty()) FLAG_HANDS else 0) or FLAG_FACE).toByte()
         putInt(out, i, (timestampMs and 0xFFFFFFFFL).toInt()); i += 4
         out[i++] = clamp(headYaw, -127f, 127f).toInt().toByte()
         out[i++] = clamp(headPitch, -127f, 127f).toInt().toByte()
