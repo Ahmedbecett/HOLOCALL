@@ -8,23 +8,28 @@ import org.junit.Test
 
 class MotionPacketTest {
 
-    private fun fullPacket(): MotionPacket {
+    private fun fullPacket(
+        jaw: Float = 0.62f,
+        yaw: Float = -27.4f,
+        blinkRight: Float = 0.05f,
+        withHands: Boolean = true,
+    ): MotionPacket {
         val pose = FloatArray(MotionPacket.POSE_POINT_COUNT * 3) { it * 0.01f }
         val hand = FloatArray(MotionPacket.HAND_POINT_COUNT * 3) { 0.5f - it * 0.001f }
         return MotionPacket(
             timestampMs = 123_456L,
-            headYaw = -27.4f,
+            headYaw = yaw,
             headPitch = 12.2f,
             headRoll = 4.5f,
-            jawOpen = 0.62f,
+            jawOpen = jaw,
             mouthSmile = 0.31f,
             eyeBlinkLeft = 0.9f,
-            eyeBlinkRight = 0.05f,
+            eyeBlinkRight = blinkRight,
             browRaise = 0.44f,
             pose = pose,
             poseConfidence = 0.88f,
-            hands = listOf(hand, hand),
-            handSides = listOf(0, 1),
+            hands = if (withHands) listOf(hand, hand) else emptyList(),
+            handSides = if (withHands) listOf(0, 1) else emptyList(),
         )
     }
 
@@ -71,7 +76,7 @@ class MotionPacketTest {
 
     @Test
     fun `a packet without hands still decodes`() {
-        val packet = fullPacket().copy(hands = emptyList(), handSides = emptyList())
+        val packet = fullPacket(withHands = false)
         val back = MotionPacket.decode(packet.encode())
         assertNotNull(back)
         assertEquals(0, back!!.hands.size)
@@ -79,7 +84,7 @@ class MotionPacketTest {
 
     @Test
     fun `values are clamped before they leave the device`() {
-        val wild = fullPacket().copy(jawOpen = 9f, headYaw = 400f, eyeBlinkRight = -3f)
+        val wild = fullPacket(jaw = 9f, yaw = 400f, blinkRight = -3f)
         val back = MotionPacket.decode(wild.copyNormalised().encode())!!
         assertEquals(1f, back.jawOpen, 0.01f)
         assertEquals(0f, back.eyeBlinkRight, 0.01f)
