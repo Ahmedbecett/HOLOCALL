@@ -113,7 +113,13 @@ fun holocallTypographyFor(style: AppFontStyle): Typography {
     val extraTracking = if (style == AppFontStyle.WIDE) 0.6.sp else 0.sp
     fun TextStyle.restyled(): TextStyle = copy(
         fontFamily = family,
-        letterSpacing = letterSpacing + extraTracking,
+        // TextUnit has no `+` operator in this Compose version, and Unspecified
+        // must stay unspecified so Material keeps its per-style default.
+        letterSpacing = if (letterSpacing.isUnspecified || extraTracking.value == 0f) {
+            letterSpacing
+        } else {
+            (letterSpacing.value + extraTracking.value).sp
+        },
     )
     return Typography(
         displayLarge = HolocallTypography.displayLarge.restyled(),
