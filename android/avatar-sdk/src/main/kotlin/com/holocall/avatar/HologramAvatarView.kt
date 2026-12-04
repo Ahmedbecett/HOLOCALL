@@ -190,6 +190,14 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         thread.start()
     }
 
+    /**
+     * true = draw the peer as a real person in a room (what an ordinary call
+     * wants), false = the blue hologram look.
+     */
+    fun setPhotorealPerson(enabled: Boolean) {
+        renderer.photorealPerson = enabled
+    }
+
     fun setPersona(personaId: String?) {
         if (personaId == currentPersona) return
         fetchThread?.interrupt()

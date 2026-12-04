@@ -680,7 +680,10 @@ class CallActivity : ComponentActivity() {
         // SYSTEM B: hologram/AR calls project the REAL person, so they need the
         // peer's consent before anything is rendered. Until it arrives the call
         // stays on the normal video path (no silent projection).
-        val wantsHologramCall = callType !in setOf("STANDARD", "VIDEO", "AUDIO")
+        // Human telepresence is the product, so every call with video asks the
+        // peer for presence consent. Until they answer, the call runs on the
+        // real video feed — asking never blocks or delays the connection.
+        val wantsHologramCall = callType != "AUDIO"
         if (wantsHologramCall) presenceConsentState.value = "waiting"
 
         webrtcManager.initialize(object : WebRtcManager.Listener {
