@@ -322,11 +322,10 @@ object MotionRetargeter {
         )
     }
 
-    private companion object {
-        /** 21 landmarks x 3 components. */
-        const val HAND_POINT_COUNT_3 = 63
-        val FINGER_NAMES = listOf("thumb", "index", "middle", "ring", "little")
-    }
+    /** 21 landmarks x 3 components. */
+    private const val HAND_POINT_COUNT_3 = 63
+
+    private val FINGER_NAMES = listOf("thumb", "index", "middle", "ring", "little")
 
     private fun clamp(value: Float, min: Float, max: Float): Float =
         if (value.isFinite()) value.coerceIn(min, max) else 0f
