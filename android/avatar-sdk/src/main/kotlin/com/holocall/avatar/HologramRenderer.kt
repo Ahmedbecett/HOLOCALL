@@ -13,6 +13,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.sin
+import com.holocall.avatar.motion.MotionPacket
+import com.holocall.avatar.motion.MotionRetargeter
 import timber.log.Timber
 
 /**
@@ -61,6 +63,25 @@ class HologramRenderer : GLSurfaceView.Renderer {
      * Facial presence from the peer's real face (Phase B2): head yaw/roll in
      * degrees and smile intensity 0..1. Smoothed on the GL thread.
      */
+    /**
+     * Full motion frame from the peer: head, face and body.
+     *
+     * The body is applied to the persona rig as joint rotations; the head and
+     * mouth are applied to every stage (mesh, scan and AR).
+     */
+    fun setPeerMotion(packet: MotionPacket?) {
+        if (packet == null) {
+            peerRigRotations = null
+            peerMouthOpen = 0f
+            return
+        }
+        peerMouthOpen = packet.jawOpen
+        targetHeadYaw = if (packet.headYaw.isFinite()) packet.headYaw.coerceIn(-60f, 60f) else 0f
+        targetHeadRoll = if (packet.headRoll.isFinite()) packet.headRoll.coerceIn(-45f, 45f) else 0f
+        smileLevel = packet.mouthSmile.coerceIn(0f, 1f)
+        peerRigRotations = MotionRetargeter.rigRotations(packet)
+    }
+
     /** Mouth opening from the peer's tracked face (0..1). */
     fun setPeerMouthOpen(open: Float) {
         peerMouthOpen = if (open.isFinite()) open.coerceIn(0f, 1f) else 0f
@@ -146,6 +167,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
      * mesh/scan stages; for the real-video stage the lips are already real.
      */
     @Volatile private var peerMouthOpen = 0f
+
+    /**
+     * The peer's tracked skeleton, already converted to per-joint quaternions
+     * (see MotionRetargeter.rigRotations). Computed once per packet on the
+     * calling thread so the GL thread only reads it.
+     */
+    @Volatile private var peerRigRotations: Map<String, FloatArray>? = null
 
     @Volatile private var targetHeadYaw = 0f
     @Volatile private var targetHeadRoll = 0f
@@ -911,6 +939,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
                 headYaw,
                 headRoll,
                 modelVertexData,
+                peerRigRotations,
             )
             buf.clear()
             buf.put(modelVertexData)

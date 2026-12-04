@@ -194,6 +194,7 @@ class CallActivity : ComponentActivity() {
     // Motion engine (3D video call): the peer's measured face/body motion arrives
     // as motion packets; the mouth opening is applied to the 3D stage.
     private val peerMouthState = mutableStateOf(0f)
+    private val peerMotionState = mutableStateOf<com.holocall.avatar.motion.MotionPacket?>(null)
     private val motionStatusState = mutableStateOf("off")
     @Volatile private var motionTracker: com.holocall.app.webrtc.HumanMotionTracker? = null
     @Volatile private var lastMotionSentMs = 0L
@@ -380,6 +381,7 @@ class CallActivity : ComponentActivity() {
                             presenceRoll = peerPresenceRoll.value,
                             presenceSmile = peerPresenceSmile.value,
                             peerMouthOpen = peerMouthState.value,
+                            peerMotion = peerMotionState.value,
                             livePerson = livePersonState.value,
                             livePersonAspect = livePersonAspectState.value,
                             livePersonDepth = livePersonDepthState.value,
@@ -431,12 +433,14 @@ class CallActivity : ComponentActivity() {
                                             setModelUrl(callData.remoteAvatarUrl)
                                             setSpeakingLevel(peerSpeakingLevel.value)
                                             setPresence(peerPresenceYaw.value, peerPresenceRoll.value)
+                                            setPeerMouthOpen(peerMouthState.value)
                                         }
                                     },
                                     update = { view ->
                                         view.setModelUrl(callData.remoteAvatarUrl)
                                         view.setSpeakingLevel(peerSpeakingLevel.value)
                                         view.setPresence(peerPresenceYaw.value, peerPresenceRoll.value)
+                                        view.setPeerMouthOpen(peerMouthState.value)
                                     },
                                 )
                             } } else null,
@@ -800,6 +804,7 @@ class CallActivity : ComponentActivity() {
                 // Untrusted input from the network: decode failure is silent.
                 val packet = com.holocall.avatar.motion.MotionPacket.decode(encoded) ?: return
                 runOnUiThread {
+                    peerMotionState.value = packet
                     peerMouthState.value = packet.jawOpen
                     peerPresenceYaw.value = packet.headYaw
                     peerPresenceRoll.value = packet.headRoll

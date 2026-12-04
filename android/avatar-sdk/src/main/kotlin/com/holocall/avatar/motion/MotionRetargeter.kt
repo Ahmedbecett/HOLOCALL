@@ -47,11 +47,18 @@ object MotionRetargeter {
         val eyeMidX = (leftEye[0] + rightEye[0]) * 0.5f
         val eyeMidY = (leftEye[1] + rightEye[1]) * 0.5f
         val eyeSpan = max(hypot(leftEye[0] - rightEye[0], leftEye[1] - rightEye[1]), 1e-4f)
-        val faceHeight = max(hypot(forehead[0] - chin[0], forehead[1] - chin[1]), 1e-4f)
+        // Neutral pitch is defined against the eye-line→chin span (a real nose
+        // tip sits ~0.30 of that span below the eyes), not the whole face.
+        val faceHeight = max(abs(chin[1] - eyeMidY) + abs(forehead[1] - eyeMidY) * 0.15f, 1e-4f)
 
-        // Roll: the line between the eyes tilts with the head.
+        // Roll: the line between the eyes tilts with the head. The horizontal
+        // span is taken as a distance (|dx|), otherwise a face whose "left eye"
+        // sits left of the "right eye" in image space reads as a 180° roll.
         val roll = Math.toDegrees(
-            atan2((leftEye[1] - rightEye[1]).toDouble(), (leftEye[0] - rightEye[0]).toDouble()),
+            atan2(
+                (leftEye[1] - rightEye[1]).toDouble(),
+                (abs(leftEye[0] - rightEye[0]) + 1e-4f).toDouble(),
+            ),
         ).toFloat()
 
         // Yaw: the nose slides sideways relative to the eye line. ±0.5 eye-span
@@ -83,7 +90,10 @@ object MotionRetargeter {
         val magB = hypot(cbx, cby)
         if (magA < 1e-5f || magB < 1e-5f) return 180f
         val cosine = (dot / (magA * magB)).coerceIn(-1f, 1f)
-        return Math.toDegrees(kotlin.math.acos(cosine).toDouble()).toFloat()
+        // `acos` gives the angle BETWEEN the two segments (0° when they are in a
+        // line). Anatomical flexion is the interior joint angle, so a straight
+        // limb is 180° and a fully folded one is 0°.
+        return 180f - Math.toDegrees(kotlin.math.acos(cosine).toDouble()).toFloat()
     }
 
     /** Elevation of the upper arm away from the torso, in degrees. */
@@ -159,6 +169,120 @@ object MotionRetargeter {
         val ratio = (lidGap / eyeWidth).coerceIn(0f, 1f)
         val faceForward = 1f - min(abs(headYawDegrees) / 70f, 1f) * 0.6f
         return (ratio / 0.28f * faceForward).coerceIn(0f, 1f)
+    }
+
+
+    /**
+     * Retarget a tracked skeleton onto the persona rig's joint names.
+     *
+     * The persona body is rigid-skinned (one joint per limb segment), so a
+     * limb is moved by rotating its joint — no IK solver needed and nothing to
+     * diverge. Angles come from the tracked landmarks, not from guesses:
+     *
+     *  * shoulder: sideways raise (about Z) from the shoulder→elbow vector, and
+     *    forward swing (about X) from the landmark depth difference;
+     *  * elbow/knee: flexion from the three-point angle (180° = straight);
+     *  * hip: abduction from the hip→knee vector.
+     *
+     * Everything is clamped to human ranges, and any non-finite input yields an
+     * empty map so a corrupt packet can never turn the avatar inside out.
+     */
+    fun rigRotations(packet: MotionPacket): Map<String, FloatArray> {
+        if (!packet.hasPose()) return emptyMap()
+        val points = packet.pose
+        fun point(index: Int): FloatArray =
+            floatArrayOf(points[index * 3], points[index * 3 + 1], points[index * 3 + 2])
+
+        val leftShoulder = point(MotionPacket.LEFT_SHOULDER)
+        val rightShoulder = point(MotionPacket.RIGHT_SHOULDER)
+        val leftElbow = point(MotionPacket.LEFT_ELBOW)
+        val rightElbow = point(MotionPacket.RIGHT_ELBOW)
+        val leftWrist = point(MotionPacket.LEFT_WRIST)
+        val rightWrist = point(MotionPacket.RIGHT_WRIST)
+        val leftHip = point(MotionPacket.LEFT_HIP)
+        val rightHip = point(MotionPacket.RIGHT_HIP)
+        val leftKnee = point(MotionPacket.LEFT_KNEE)
+        val rightKnee = point(MotionPacket.RIGHT_KNEE)
+        val leftAnkle = point(MotionPacket.LEFT_ANKLE)
+        val rightAnkle = point(MotionPacket.RIGHT_ANKLE)
+
+        val rotations = LinkedHashMap<String, FloatArray>(8)
+
+        // ---- arms ----------------------------------------------------------
+        rotations["shoulderL"] = armQuaternion(leftShoulder, leftElbow, mirror = 1f)
+        rotations["shoulderR"] = armQuaternion(rightShoulder, rightElbow, mirror = -1f)
+        // The rig bends the forearm at the elbow; a straight arm = no rotation.
+        rotations["elbowL"] = axisAngle(
+            1f, 0f, 0f,
+            -Math.toRadians(((180f - flexionDegrees(leftShoulder, leftElbow, leftWrist, 1f)).coerceIn(0f, 150f)).toDouble()).toFloat(),
+        )
+        rotations["elbowR"] = axisAngle(
+            1f, 0f, 0f,
+            -Math.toRadians(((180f - flexionDegrees(rightShoulder, rightElbow, rightWrist, 1f)).coerceIn(0f, 150f)).toDouble()).toFloat(),
+        )
+
+        // ---- legs ----------------------------------------------------------
+        rotations["hipL"] = legQuaternion(leftHip, leftKnee, mirror = 1f)
+        rotations["hipR"] = legQuaternion(rightHip, rightKnee, mirror = -1f)
+        rotations["kneeL"] = axisAngle(
+            1f, 0f, 0f,
+            Math.toRadians((180f - flexionDegrees(leftHip, leftKnee, leftAnkle, 1f)).coerceIn(0f, 120f).toDouble()).toFloat(),
+        )
+        rotations["kneeR"] = axisAngle(
+            1f, 0f, 0f,
+            Math.toRadians((180f - flexionDegrees(rightHip, rightKnee, rightAnkle, 1f)).coerceIn(0f, 120f).toDouble()).toFloat(),
+        )
+
+        return rotations.filterValues { quaternion -> quaternion.all { it.isFinite() } }
+    }
+
+    /** Raise (Z) + swing (X) of one upper arm, from the tracked shoulder/elbow. */
+    private fun armQuaternion(shoulder: FloatArray, elbow: FloatArray, mirror: Float): FloatArray {
+        val dx = (elbow[0] - shoulder[0]) * mirror
+        val dy = elbow[1] - shoulder[1]
+        val dz = elbow[2] - shoulder[2]
+        // Away from the body: atan2 of the horizontal offset vs the downward one.
+        val raise = Math.toDegrees(atan2(dx.toDouble(), max(-dy, 1e-4f).toDouble())).toFloat()
+        // Towards/away from the camera: depth of the elbow relative to the arm length.
+        val length = hypot(hypot(dx, dy), dz).coerceAtLeast(1e-4f)
+        val swing = Math.toDegrees(kotlin.math.asin((dz / length).coerceIn(-1f, 1f).toDouble())).toFloat()
+        return multiply(
+            axisAngle(0f, 0f, 1f, Math.toRadians(clampIfFinite(raise, -10f, 110f).toDouble()).toFloat()),
+            axisAngle(1f, 0f, 0f, Math.toRadians(clampIfFinite(swing, -45f, 45f).toDouble()).toFloat()),
+        )
+    }
+
+    /** Abduction of one leg from the tracked hip/knee vector. */
+    private fun legQuaternion(hip: FloatArray, knee: FloatArray, mirror: Float): FloatArray {
+        val dx = (knee[0] - hip[0]) * mirror
+        val dy = knee[1] - hip[1]
+        val abduction = Math.toDegrees(atan2(dx.toDouble(), max(dy, 1e-4f).toDouble())).toFloat()
+        return axisAngle(0f, 0f, 1f, Math.toRadians(clampIfFinite(abduction, -35f, 35f).toDouble()).toFloat())
+    }
+
+    private fun clampIfFinite(value: Float, min: Float, max: Float): Float =
+        if (value.isFinite()) value.coerceIn(min, max) else 0f
+
+    /** Quaternion (xyzw) for a rotation of [radians] around the given axis. */
+    fun axisAngle(x: Float, y: Float, z: Float, radians: Float): FloatArray {
+        if (!radians.isFinite()) return floatArrayOf(0f, 0f, 0f, 1f)
+        val magnitude = hypot(hypot(x, y), z)
+        if (magnitude < 1e-6f) return floatArrayOf(0f, 0f, 0f, 1f)
+        val half = radians * 0.5f
+        val sin = kotlin.math.sin(half) / magnitude
+        return floatArrayOf(x * sin, y * sin, z * sin, kotlin.math.cos(half))
+    }
+
+    /** Hamilton product (xyzw), matching the renderer's convention. */
+    fun multiply(a: FloatArray, b: FloatArray): FloatArray {
+        val ax = a[0]; val ay = a[1]; val az = a[2]; val aw = a[3]
+        val bx = b[0]; val by = b[1]; val bz = b[2]; val bw = b[3]
+        return floatArrayOf(
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz,
+        )
     }
 
     private fun clamp(value: Float, min: Float, max: Float): Float =

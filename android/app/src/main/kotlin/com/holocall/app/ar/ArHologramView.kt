@@ -57,6 +57,11 @@ class ArHologramView(
     fun setSpeakingLevel(level: Float) = renderer.setSpeakingLevel(level)
 
     /** Mirror the peer's detected head yaw and roll on the rigged head joint. */
+    /** Mouth opening measured on the peer (motion tracking), 0..1. */
+    fun setPeerMouthOpen(open: Float) {
+        renderer.setPeerMouthOpen(open)
+    }
+
     fun setPresence(yaw: Float, roll: Float) = renderer.setPresence(yaw, roll)
 
     /** Honest AR status for the call HUD ("Tap a surface...", "Anchored"...). */
@@ -284,8 +289,21 @@ class ArHologramView(
         @Volatile
         private var disposed = false
 
+        @Volatile
+        private var peerMouth = 0f
+
         fun setSpeakingLevel(level: Float) {
             speakingLevel = if (level.isFinite()) level.coerceIn(0f, 1f) else 0f
+        }
+
+        /**
+         * Mouth opening measured on the peer. The AR stage folds it into the
+         * speaking level so the rig's jaw follows the real mouth, not only the
+         * audio envelope.
+         */
+        fun setPeerMouthOpen(open: Float) {
+            val measured = if (open.isFinite()) open.coerceIn(0f, 1f) else 0f
+            peerMouth = measured
         }
 
         fun setPresence(yaw: Float, roll: Float) {
@@ -585,7 +603,7 @@ class ArHologramView(
             GlbParser.writePoseInterleaved(
                 parsed,
                 arTimeSeconds,
-                speakingLevel,
+                maxOf(speakingLevel, peerMouth),
                 smoothedPresenceYawDegrees,
                 smoothedPresenceRollDegrees,
                 modelVertexData,
@@ -627,7 +645,7 @@ class ArHologramView(
                 GlbParser.writePoseInterleaved(
                     parsedModel,
                     arTimeSeconds,
-                    speakingLevel,
+                    maxOf(speakingLevel, peerMouth),
                     smoothedPresenceYawDegrees,
                     smoothedPresenceRollDegrees,
                     modelVertexData,
@@ -676,7 +694,10 @@ class ArHologramView(
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(modelProgram, "uModelView"), 1, false, modelView, 0)
             GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(modelProgram, "uNormalMatrix"), 1, false, normalMatrix, 0)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uTime"), arTimeSeconds)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uSpeaking"), speakingLevel)
+            GLES20.glUniform1f(
+                    GLES20.glGetUniformLocation(modelProgram, "uSpeaking"),
+                    maxOf(speakingLevel, peerMouth),
+                )
             GLES20.glUniformMatrix3fv(
                 GLES20.glGetUniformLocation(modelProgram, "uDepthUvTransform"),
                 1,

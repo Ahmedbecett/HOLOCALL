@@ -197,6 +197,11 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
      * true = draw the peer as a real person in a room (what an ordinary call
      * wants), false = the blue hologram look.
      */
+    /** Full motion frame of the peer (head + face + skeleton). */
+    fun setPeerMotion(packet: com.holocall.avatar.motion.MotionPacket?) {
+        renderer.setPeerMotion(packet)
+    }
+
     /** Mouth opening measured on the peer (motion tracking), 0..1. */
     fun setPeerMouthOpen(open: Float) {
         renderer.setPeerMouthOpen(open)

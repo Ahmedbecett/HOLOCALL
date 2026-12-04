@@ -44,6 +44,11 @@ fun HologramAvatar(
     presenceSmile: Float = 0f,
     /** Peer's measured mouth opening (0..1) from on-device face tracking. */
     peerMouthOpen: Float = 0f,
+    /**
+     * Full motion frame from the peer (face + skeleton). When present it drives
+     * the body joints as well as the head and mouth.
+     */
+    peerMotion: com.holocall.avatar.motion.MotionPacket? = null,
     viewMode: ViewMode = ViewMode.HALF_BODY,
     backgroundStyle: Int = 0,
     /** Real person: natural colours + contact shadow instead of a blue hologram. */
@@ -99,6 +104,7 @@ fun HologramAvatar(
                 setSpeakingLevel(speakingLevel)
                 setPresence(presenceYaw, presenceRoll, presenceSmile)
                 setPeerMouthOpen(peerMouthOpen)
+                setPeerMotion(peerMotion)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
                 when {
@@ -117,6 +123,7 @@ fun HologramAvatar(
             view.setSpeakingLevel(speakingLevel)
             view.setPresence(presenceYaw, presenceRoll, presenceSmile)
             view.setPeerMouthOpen(peerMouthOpen)
+            view.setPeerMotion(peerMotion)
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
             view.setPhotorealPerson(photoreal)
