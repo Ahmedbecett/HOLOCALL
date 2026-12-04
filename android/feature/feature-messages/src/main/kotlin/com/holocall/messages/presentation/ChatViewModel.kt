@@ -103,6 +103,8 @@ data class ChatState(
     /** Peer presence dot in the header (from real contacts list). */
     val peerOnline: Boolean = false,
     val peerProfileImage: String? = null,
+    /** Nickname this user gave the peer (Messenger "nicknames"). */
+    val peerNickname: String? = null,
     /** HOLOCALL AI: result dialog text / loading. */
     val aiLoading: Boolean = false,
     val aiResult: String? = null,
@@ -502,6 +504,56 @@ class ChatViewModel @Inject constructor(
         _state.value = _state.value.copy(aiResult = null)
     }
 
+    /** Pulls the nickname this user set for the peer, if any. */
+    fun loadNicknames(forConversation: String = conversationId) {
+        if (forConversation.isBlank()) return
+        viewModelScope.launch {
+            when (val r = safeApiCall { apiClient.getNicknames(forConversation) }) {
+                is Result.Success -> {
+                    val map = r.data.body()?.nicknames.orEmpty()
+                    val mine = map[peerId]
+                    if (conversationId == forConversation) {
+                        _state.value = _state.value.copy(peerNickname = mine?.takeIf { it.isNotBlank() })
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * Sets (or clears, with a blank name) the nickname for the peer.
+     * The server enforces membership, 60-char limit and that you cannot rename
+     * yourself; failures surface in the existing error channel.
+     */
+    fun setPeerNickname(name: String) {
+        val target = peerId
+        if (target.isBlank() || conversationId.isBlank()) return
+        viewModelScope.launch {
+            val trimmed = name.trim()
+            when (
+                val r = safeApiCall {
+                    apiClient.setNickname(
+                        conversationId,
+                        com.holocall.network.data.model.SetNicknameRequest(
+                            targetUserId = target,
+                            nickname = trimmed,
+                        ),
+                    )
+                }
+            ) {
+                is Result.Success -> {
+                    val saved = r.data.body()?.nickname?.takeIf { it.isNotBlank() }
+                    _state.value = _state.value.copy(peerNickname = saved)
+                }
+                is Result.Error -> {
+                    _state.value = _state.value.copy(error = r.message ?: "Could not save the nickname")
+                }
+                else -> Unit
+            }
+        }
+    }
+
     /** Group metadata: title + isGroup from the real conversations list. */
     private fun loadConversationMeta(requestedConversationId: String) {
         if (requestedConversationId.isBlank()) return
@@ -534,6 +586,7 @@ class ChatViewModel @Inject constructor(
                     }
                     val peerIdChanged = !isGroup && this@ChatViewModel.peerId != canonicalPeerId
                     if (peerIdChanged) this@ChatViewModel.peerId = canonicalPeerId
+                    if (!isGroup) loadNicknames(requestedConversationId)
                     if (conversationId == requestedConversationId) {
                         _state.value = _state.value.copy(
                             isGroup = isGroup,

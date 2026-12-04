@@ -10,6 +10,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { SendMessageDto } from './dto/send-message.dto';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 
+/** Conversation ids from a list payload (typed loosely: Prisma rows). */
+function convIdsOf(rows: Array<{ id: string }>): string[] {
+  return rows.map((row) => row.id);
+}
+
 @Injectable()
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
@@ -61,6 +66,20 @@ export class MessagesService {
       select: { conversationId: true, pinnedAt: true },
     });
     const pinnedMap = new Map(pinnedRows.map((r) => [r.conversationId, r.pinnedAt as Date]));
+
+    // Nicknames this user set for other members (per conversation).
+    const nicknameRowsForList = convIdsOf(conversations).length
+      ? await this.prisma.memberNickname.findMany({
+          where: { setterId: userId, conversationId: { in: convIdsOf(conversations) } },
+          select: { conversationId: true, targetId: true, nickname: true },
+        })
+      : [];
+    const nicknamesByConversation = new Map<string, Record<string, string>>();
+    for (const row of nicknameRowsForList) {
+      const bucket = nicknamesByConversation.get(row.conversationId) ?? {};
+      bucket[row.targetId] = row.nickname;
+      nicknamesByConversation.set(row.conversationId, bucket);
+    }
     conversations.sort((a: any, b: any) => {
       const pa = pinnedMap.has(a.id) ? 1 : 0;
       const pb = pinnedMap.has(b.id) ? 1 : 0;
@@ -112,6 +131,7 @@ export class MessagesService {
               createdAt: lastMessage.createdAt,
             }
           : null,
+        nicknames: nicknamesByConversation.get(conv.id) ?? {},
         unreadCount: unreadByConv.get(conv.id) ?? 0,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
@@ -672,6 +692,72 @@ export class MessagesService {
       messages,
       hasMore,
     };
+  }
+
+  /** Every nickname this user has set inside one conversation. */
+  async getNicknames(userId: string, conversationId: string) {
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: { conversationId, userId },
+      select: { id: true },
+    });
+    if (!membership) throw new ForbiddenException('Not a member of this conversation');
+    const rows = await this.prisma.memberNickname.findMany({
+      where: { conversationId, setterId: userId },
+      select: { targetId: true, nickname: true, updatedAt: true },
+    });
+    const nicknames: Record<string, string> = {};
+    for (const row of rows) nicknames[row.targetId] = row.nickname;
+    return { conversationId, nicknames };
+  }
+
+  /**
+   * Messenger nickname: rename another member for yourself only.
+   *
+   * Rules enforced server-side (the client cannot bypass them):
+   *  * both users must belong to the conversation;
+   *  * you cannot rename yourself (that is the profile display name);
+   *  * 1..60 visible characters, trimmed, control characters rejected;
+   *  * an empty nickname clears the alias.
+   */
+  async setNickname(
+    userId: string,
+    conversationId: string,
+    targetId: string,
+    rawNickname: string,
+  ) {
+    const members = await this.prisma.conversationMember.findMany({
+      where: { conversationId, userId: { in: [userId, targetId] } },
+      select: { userId: true },
+    });
+    const ids = new Set(members.map((m) => m.userId));
+    if (!ids.has(userId)) throw new ForbiddenException('Not a member of this conversation');
+    if (!ids.has(targetId)) throw new NotFoundException('That user is not in this conversation');
+    if (targetId === userId) {
+      throw new BadRequestException('You cannot set a nickname for yourself');
+    }
+
+    const nickname = typeof rawNickname === 'string' ? rawNickname.trim() : '';
+    if (nickname.length === 0) {
+      await this.prisma.memberNickname.deleteMany({
+        where: { conversationId, setterId: userId, targetId },
+      });
+      return { conversationId, targetId, nickname: null };
+    }
+    if (nickname.length > 60) throw new BadRequestException('Nickname is too long (60 max)');
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f]/.test(nickname)) {
+      throw new BadRequestException('Nickname contains invalid characters');
+    }
+
+    const saved = await this.prisma.memberNickname.upsert({
+      where: {
+        conversationId_setterId_targetId: { conversationId, setterId: userId, targetId },
+      },
+      create: { conversationId, setterId: userId, targetId, nickname },
+      update: { nickname },
+      select: { nickname: true, updatedAt: true },
+    });
+    return { conversationId, targetId, nickname: saved.nickname, updatedAt: saved.updatedAt };
   }
 
   /** Pin / unpin a conversation for the current user (A: pin chats). */

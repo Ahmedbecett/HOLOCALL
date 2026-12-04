@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         // Appearance (System / Light / Dark) is read before the first frame so
         // no screen can paint the wrong palette at startup.
         com.holocall.design.theme.ThemePreference.init(this)
+        runCatching { com.holocall.design.theme.AppearancePreference.init(this) }
 
         setContent {
             HolocallTheme {

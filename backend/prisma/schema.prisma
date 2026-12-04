@@ -351,8 +351,9 @@ model Conversation {
   createdAt         DateTime         @default(now()) @map("created_at")
   updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  messages Message[]
-  members  ConversationMember[]
+  messages  Message[]
+  members   ConversationMember[]
+  nicknames MemberNickname[]
 
   @@map("conversations")
 }
@@ -370,6 +371,24 @@ model ConversationMember {
 
   @@unique([conversationId, userId])
   @@map("conversation_members")
+}
+
+/// Messenger-style nicknames: each member may rename any other member inside a
+/// conversation. The row belongs to the SETTER, so two people can call the same
+/// friend different names without overwriting each other.
+model MemberNickname {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  setterId       String   @map("setter_id") @db.Uuid
+  targetId       String   @map("target_id") @db.Uuid
+  nickname       String   @db.VarChar(60)
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, setterId, targetId])
+  @@index([conversationId])
+  @@map("member_nicknames")
 }
 
 model Message {

@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Delete,
   Body,
   Param,
@@ -14,6 +15,7 @@ import { MessagesService } from './messages.service';
 import { SendMessageDto } from './dto/send-message.dto';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { CreateConversationDto } from './dto/create-conversation.dto';
+import { SetNicknameDto } from './dto/nickname.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 
@@ -63,6 +65,26 @@ export class MessagesController {
     @Query('limit') limit?: number,
   ) {
     return this.messagesService.getMessages(userId, id, page || 1, limit || 50);
+  }
+
+  @Get(':id/nicknames')
+  @ApiOperation({ summary: 'Nicknames this user set inside a conversation' })
+  async getNicknames(
+    @CurrentUser('id') userId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.messagesService.getNicknames(userId, id);
+  }
+
+  @Put(':id/nicknames')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Set or clear your nickname for another member' })
+  async setNickname(
+    @CurrentUser('id') userId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SetNicknameDto,
+  ) {
+    return this.messagesService.setNickname(userId, id, dto.targetUserId, dto.nickname ?? '');
   }
 
   @Post(':id/messages')
