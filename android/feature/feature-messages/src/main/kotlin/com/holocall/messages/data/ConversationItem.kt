@@ -11,4 +11,6 @@ data class ConversationItem(
     val unreadCount: Int,
     val pinned: Boolean = false,
     val isOnline: Boolean = false,
+    /** True when [otherUserName] is a nickname the user set, not the real name. */
+    val nameIsNickname: Boolean = false,
 )

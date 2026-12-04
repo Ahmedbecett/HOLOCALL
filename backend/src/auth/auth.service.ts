@@ -201,7 +201,8 @@ export class AuthService {
     };
   }
 
-  private async generateTokens(user: any): Promise<AuthTokens> {
+  /** Public so the phone/OTP flow issues exactly the same token pair. */
+  async generateTokens(user: any): Promise<AuthTokens> {
     const payload: UserPayload = {
       id: user.id,
       email: user.email,

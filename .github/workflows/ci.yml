@@ -69,6 +69,25 @@ jobs:
       # FRIEND SYSTEM E2E: two real accounts through the full HTTP pipeline
       # (send → direction search → accept → contacts → DM + message; reject
       # + re-send). Runs against the throwaway CI Postgres only.
+      - name: Phone login e2e
+        run: |
+          set +e
+          npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testTimeout=120000 phone-auth > /tmp/phone-jest.log 2>&1
+          CODE=$?
+          echo "::notice::PHONE jest exit=$CODE"
+          if grep -qE "Tests: +1 passed, 1 total" /tmp/phone-jest.log && ! grep -q "::error::PHONE" /tmp/phone-jest.log; then
+            echo "::notice::PHONE suite green"
+            exit 0
+          fi
+          DETAIL=$(grep -aE "::error::PHONE|UNEXPECTED HTTP|●|Expected|Received" -A 3 /tmp/phone-jest.log | head -30 | tr '\n' '~')
+          echo "::error::PHONE detail: ${DETAIL:0:2000}"
+          exit 1
+        env:
+          DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
+          JWT_SECRET: ci-phone-secret
+          JWT_REFRESH_SECRET: ci-phone-refresh
+          NODE_ENV: test
+
       - name: Messages hardening e2e
         # Guards the audit fixes: pagination clamping, read-receipt scoping,
         # body size cap, UUID validation and reaction toggling.

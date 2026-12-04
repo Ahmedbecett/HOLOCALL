@@ -56,13 +56,18 @@ class MessagesViewModel @Inject constructor(
                                     ?: groupMembers.takeIf { it.isNotEmpty() }?.let { "Group · ${it.size + 1} members" }
                                     ?: "Tap to start chatting"
                             }
+                            val alias = c.otherUser?.id
+                                ?.let { id -> c.nicknames?.get(id) }
+                                ?.takeIf { it.isNotBlank() }
                             ConversationItem(
                                 id = c.id,
                                 otherUserId = c.otherUser?.id ?: "",
-                                otherUserName = c.otherUser?.displayName
+                                otherUserName = alias
+                                    ?: c.otherUser?.displayName
                                     ?: c.otherUser?.username
                                     ?: groupMembers.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.displayName ?: it.username }?.take(40)
                                     ?: "Group",
+                                nameIsNickname = alias != null,
                                 otherUserProfileImage = c.otherUser?.profile?.profileImageKey,
                                 lastMessage = preview,
                                 lastMessageTime = c.lastMessage?.createdAt,
