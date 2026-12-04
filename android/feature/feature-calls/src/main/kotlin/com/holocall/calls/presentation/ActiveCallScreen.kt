@@ -191,7 +191,6 @@ fun ActiveCallScreen(
         // on video: if segmentation is unavailable the call keeps the real
         // video, full-screen and uncropped.
         val presenceStage = !audioOnly && hologramVisible && livePerson != null
-        val rawVideoStage = !audioOnly && !presenceStage && remoteVideoTrack != null && eglContext != null
 
         when {
             presenceStage -> HologramAvatar(
@@ -213,7 +212,7 @@ fun ActiveCallScreen(
                 modifier = Modifier.fillMaxSize(),
                 onSingleTap = { showControls = !showControls },
             )
-            rawVideoStage -> {
+            !audioOnly && !presenceStage && remoteVideoTrack != null && eglContext != null -> {
                 // Fallback of the fallback: real video, full-screen, aspect FIT
                 // so a head or a foot is never cut off.
                 RemoteVideoPip(
