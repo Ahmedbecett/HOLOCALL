@@ -78,6 +78,9 @@ class LivePersonSegmenter(
     @Volatile
     private var lastVideoTsMs = 0L
 
+    /** Reused pixel buffer for the HD cut-out (see segmentToCutout). */
+    private var sourcePixels = IntArray(0)
+
     /** Only one decoded/segmented frame may be queued or running at a time. */
     private val processing = AtomicBoolean(false)
 
@@ -275,7 +278,7 @@ class LivePersonSegmenter(
      * aspect ratio that box has in the ORIGINAL (un-stretched) frame, because
      * the work buffer is a 256x144 stretch of the video frame:
      *
-     *   trueAspect = (cropW / cropH) * srcAspect / (WORK_W / WORK_H)
+     *   aspect = cropW / cropH  (the crop is cut from the REAL frame)
      *
      * Cropping is what makes the hologram read as a standing person: the feet
      * of the figure land exactly on the quad's bottom edge (the projection
@@ -350,7 +353,10 @@ class LivePersonSegmenter(
 
         // Alpha = bilinear-upsampled person confidence, applied to the REAL
         // pixels of this frame (original resolution, original colours).
-        val source = IntArray(hw * hh)
+        // The pixel array is reused: at 720p a fresh IntArray is 1.2 MB per
+        // frame, i.e. 6 MB/s of garbage at the 5 fps cap.
+        if (sourcePixels.size < hw * hh) sourcePixels = IntArray(hw * hh)
+        val source = sourcePixels
         hd.getPixels(source, 0, hw, 0, 0, hw, hh)
         val out = IntArray(cw * ch)
         val fx = mw - 1

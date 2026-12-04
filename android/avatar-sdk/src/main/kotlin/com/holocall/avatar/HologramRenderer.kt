@@ -90,8 +90,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     // ---- photogrammetry scan (indexed + textured) --------------------------
     private var scanProgram = 0
+    // Written from the UI/worker thread, read on the GL thread: both need
+    // @Volatile, otherwise a scan can sit "pending" forever on some CPUs.
+    @Volatile
     private var scanPending: GlbParser.ScanMesh? = null
+    @Volatile
     private var scanDirty = false
+    @Volatile
     private var scanMesh: GlbParser.ScanMesh? = null
     private var scanVertexBuffer: FloatBuffer? = null
     private var scanIndexBuffer: ShortBuffer? = null
@@ -214,6 +219,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     fun setModel(model: GlbParser.Model?) {
         // A raw GLB keeps the hologram look; only personas switch to solid.
+        // A scan and a rigged model are different stages: the newest call wins,
+        // otherwise switching companion while a scan is loaded looks broken.
+        if (scanMesh != null || scanPending != null) {
+            scanPending = null
+            scanMesh = null
+            scanDirty = true
+        }
         realisticMode = false
         pendingModel = model ?: GlbParser.buildFallbackHumanoid()
         hasRealModel = model != null
@@ -677,15 +689,16 @@ class HologramRenderer : GLSurfaceView.Renderer {
      * a standing 3D person above the projection base — using the peer's REAL
      * face/body colours, not a stylised avatar.
      */
-    private fun drawPersonQuad() {
-        if (personTexture <= 0 || personProgram <= 0) return
-        val bmp = personBitmap ?: return
-        val bmpW = bmp.width
-        val bmpH = bmp.height
-        if (bmpW <= 0 || bmpH <= 0) return
-
-        // Geometry is cached and rebuilt only when the source aspect changes
-        // (a per-frame FloatBuffer allocation would churn the GL thread).
+    /**
+     * Build (or reuse) the subdivided quad the peer cut-out is mapped onto.
+     *
+     * BOTH render paths need it: the hologram pass and the photoreal pass. It
+     * used to be built inside the hologram drawer only, so the photoreal stage
+     * had no geometry at all and the person never appeared.
+     * Returns the world height of the figure (0 = nothing to draw).
+     */
+    private fun ensurePersonQuad(): Float {
+        if (personSourceAspect <= 0.05f) return 0f
         val srcAspect = personSourceAspect.coerceIn(0.30f, 2.40f)
         // A tightly cropped full body is tall and narrow; a head-and-shoulders
         // crop is wide. Fit BOTH inside the stage so the figure never becomes a
@@ -730,6 +743,19 @@ class HologramRenderer : GLSurfaceView.Renderer {
             personQuadAspect = srcAspect
             personQuadHeight = quadH
         }
+
+        return quadH
+    }
+
+    private fun drawPersonQuad() {
+        if (personTexture <= 0 || personProgram <= 0) return
+        val bmp = personBitmap ?: return
+        val bmpW = bmp.width
+        val bmpH = bmp.height
+        if (bmpW <= 0 || bmpH <= 0) return
+
+        val quadH = ensurePersonQuad()
+        if (quadH <= 0f) return
 
         GLES20.glUseProgram(personProgram)
         personQuadBuffer?.let { buf ->
@@ -1161,9 +1187,12 @@ class HologramRenderer : GLSurfaceView.Renderer {
      */
     private fun drawPersonPhotoreal() {
         if (personRealProgram <= 0 || personTexture <= 0) return
-        val buf = personQuadBuffer ?: return
         val bmp = personBitmap ?: return
         if (bmp.isRecycled) return
+        // The geometry used to be built only by the hologram pass, so the
+        // photoreal stage drew nothing at all. Build it here too.
+        if (ensurePersonQuad() <= 0f) return
+        val buf = personQuadBuffer ?: return
 
         GLES20.glUseProgram(personRealProgram)
         val posLoc = attribute(personRealProgram, "aPos")
