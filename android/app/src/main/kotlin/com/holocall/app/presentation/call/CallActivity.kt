@@ -885,7 +885,12 @@ class CallActivity : ComponentActivity() {
 
         // Facial presence (Phase B2): the local face (from the very frames
         // the call sends) drives the peer's hologram head + smile.
-        faceSink = FaceTrackingSink { yaw, roll, smile -> client.sendPresence(id, yaw, roll, smile) }
+        // When the motion engine is running it carries the same head/face data in
+        // a richer packet, so the older presence stream is muted to avoid two
+        // sources fighting over the peer's head on every frame.
+        faceSink = FaceTrackingSink { yaw, roll, smile ->
+            if (motionStatusState.value != "ready") client.sendPresence(id, yaw, roll, smile)
+        }
         webrtcManager.addLocalFrameSink(faceSink!!)
 
         // Digital glass mirror (Phase C): send THIS device's info every 60 s

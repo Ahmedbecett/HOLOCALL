@@ -214,58 +214,62 @@ class HumanMotionTracker(
         }
         lastVideoTsMs = tsMs
 
-        val bitmap = try {
-            decode(frame)
+        // Copy the planes on the callback thread (the buffer is only valid
+        // there), then do JPEG/rotate/inference on the worker: decoding inline
+        // used to stall the WebRTC video pipeline for ~20 ms per sample.
+        val nv21 = try {
+            frame.buffer.toI420()?.let { buffer ->
+                try {
+                    yuv420ToNv21(buffer)
+                } finally {
+                    buffer.release()
+                }
+            }
         } catch (t: Throwable) {
-            Timber.w(t, "Motion frame decode failed")
+            Timber.w(t, "Motion: plane copy failed")
             null
         }
-        if (bitmap == null) {
+        val width = frame.buffer.width
+        val height = frame.buffer.height
+        val rotation = frame.rotation
+        if (nv21 == null) {
             processing.set(false)
             return
         }
 
         runCatching {
             executor.execute {
+                var bitmap: Bitmap? = null
                 try {
-                    if (!closed) process(bitmap, tsMs)
+                    bitmap = decodeNv21(nv21, width, height, rotation)
+                    if (bitmap != null && !closed) process(bitmap, tsMs)
                 } catch (t: Throwable) {
                     Timber.w(t, "Motion frame processing failed")
                 } finally {
-                    if (!bitmap.isRecycled) bitmap.recycle()
+                    bitmap?.takeIf { !it.isRecycled }?.recycle()
                     processing.set(false)
                 }
             }
-        }.onFailure {
-            processing.set(false)
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
+        }.onFailure { processing.set(false) }
     }
 
-    private fun decode(frame: VideoFrame): Bitmap? {
-        val i420 = frame.buffer.toI420() ?: return null
-        val width = i420.width
-        val height = i420.height
-        val rotation = frame.rotation
-        try {
-            val nv21 = yuv420ToNv21(i420)
-            val jpeg = ByteArrayOutputStream()
-            YuvImage(nv21, ImageFormat.NV21, width, height, null)
-                .compressToJpeg(Rect(0, 0, width, height), 80, jpeg)
-            val bytes = jpeg.toByteArray()
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-            val scaled = scaleForModel(bitmap)
-            return if (rotation == 0) {
-                scaled
-            } else {
-                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, true)
-                    .also { rotated ->
-                        if (rotated !== scaled && !scaled.isRecycled) scaled.recycle()
-                    }
-            }
-        } finally {
-            i420.release()
+    /** NV21 planes -> JPEG -> Bitmap -> rotated -> bounded size (worker thread). */
+    private fun decodeNv21(nv21: ByteArray, width: Int, height: Int, rotation: Int): Bitmap? {
+        if (width <= 0 || height <= 0) return null
+        val jpeg = ByteArrayOutputStream()
+        YuvImage(nv21, ImageFormat.NV21, width, height, null)
+            .compressToJpeg(Rect(0, 0, width, height), 80, jpeg)
+        val bytes = jpeg.toByteArray()
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val scaled = scaleForModel(bitmap)
+        return if (rotation == 0) {
+            scaled
+        } else {
+            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+            Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, true)
+                .also { rotated ->
+                    if (rotated !== scaled && !scaled.isRecycled) scaled.recycle()
+                }
         }
     }
 
