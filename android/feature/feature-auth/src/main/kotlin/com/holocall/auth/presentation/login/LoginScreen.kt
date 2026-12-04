@@ -35,6 +35,7 @@ fun LoginScreen(
     onLoginSuccess: () -> Unit,
     onNavigateToRegister: () -> Unit,
     onForgotPassword: () -> Unit,
+    onPhoneLogin: () -> Unit = {},
     viewModel: LoginViewModel? = null,
 ) {
     var email by remember { mutableStateOf("") }
@@ -162,15 +163,17 @@ fun LoginScreen(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Forgot Password
-        TextButton(
-            onClick = onForgotPassword,
-            modifier = Modifier.align(Alignment.End),
+        // Forgot Password / phone sign-in
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Forgot Password?",
-                color = HolocallColors.PrimaryBlue,
-            )
+            TextButton(onClick = onPhoneLogin) {
+                Text("Use my number", color = HolocallColors.PrimaryBlue)
+            }
+            TextButton(onClick = onForgotPassword) {
+                Text("Forgot Password?", color = HolocallColors.PrimaryBlue)
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))

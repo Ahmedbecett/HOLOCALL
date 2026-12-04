@@ -162,6 +162,20 @@ fun HolocallNavHost(
                 onForgotPassword = {
                     navController.navigate(AuthRoutes.ForgotPassword.route)
                 },
+                onPhoneLogin = {
+                    navController.navigate(AuthRoutes.PhoneLogin.route)
+                },
+            )
+        }
+
+        composable(AuthRoutes.PhoneLogin.route) {
+            com.holocall.auth.presentation.login.PhoneLoginScreen(
+                onSignedIn = {
+                    navController.navigate(MainRoutes.Home.route) {
+                        popUpTo(AuthRoutes.Welcome.route) { inclusive = true }
+                    }
+                },
+                onBack = { navController.popBackStack() },
             )
         }
 

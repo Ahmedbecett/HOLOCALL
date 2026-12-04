@@ -9,4 +9,5 @@ sealed class AuthRoutes(val route: String) {
     data object Register : AuthRoutes("register")
     data object Login : AuthRoutes("login")
     data object ForgotPassword : AuthRoutes("forgot_password")
+    data object PhoneLogin : AuthRoutes("phone_login")
 }
