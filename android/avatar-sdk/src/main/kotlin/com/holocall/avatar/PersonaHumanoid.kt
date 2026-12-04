@@ -94,7 +94,8 @@ object PersonaHumanoid {
 
         // ---- skeleton (metres, feet on y = 0) --------------------------------
         // Joint order matters: the renderer animates nodes named head/jaw.
-        val rigPoints = listOf(
+        val fingerNames = listOf("thumb", "index", "middle", "ring", "little")
+        val bodyPoints = listOf(
             Triple("root", -1, floatArrayOf(0f, 0f, 0f)),
             Triple("hips", 0, floatArrayOf(0f, 0.92f * h, 0f)),
             Triple("spine", 1, floatArrayOf(0f, 0.14f * h, 0f)),
@@ -115,6 +116,28 @@ object PersonaHumanoid {
             Triple("kneeR", 16, floatArrayOf(0.010f * w, -0.46f * h, 0f)),
             Triple("footR", 17, floatArrayOf(0f, -0.41f * h, 0.02f)),
         )
+
+        // Fingers: one hinge joint per finger, appended AFTER the body so no
+        // existing joint index shifts. Parent is the hand joint (index 9 / 12).
+        val fingerJoints = ArrayList<Triple<String, Int, FloatArray>>(10)
+        for (side in intArrayOf(-1, 1)) {
+            val handIndex = if (side < 0) 9 else 12
+            val suffix = if (side < 0) "L" else "R"
+            fingerNames.forEachIndexed { slot, name ->
+                // Knuckle spread across the palm; thumb sits lower and inward.
+                val spread = (slot - 2) * 0.014f * s
+                val inward = if (name == "thumb") -side * 0.030f * s else 0f
+                val drop = if (name == "thumb") -0.042f * h else -0.055f * h
+                fingerJoints.add(
+                    Triple(
+                        "$name$suffix",
+                        handIndex,
+                        floatArrayOf(spread + inward, drop, 0.006f),
+                    ),
+                )
+            }
+        }
+        val rigPoints = bodyPoints + fingerJoints
         val jointIndex = rigPoints.mapIndexed { index, it -> it.first to index }.toMap()
         val nodes = rigPoints.map { (name, parent, translation) ->
             GlbParser.RigNode(
@@ -251,6 +274,22 @@ object PersonaHumanoid {
                 segments = 12, rings = 8,
             ) { _ -> look.skin }
             add(hand.pos, hand.col, hand.nor, handJoint)
+
+            // Fingers: short tapered tubes bound to their own hinge joints.
+            val suffix = if (side < 0) "L" else "R"
+            fingerNames.forEachIndexed { slot, name ->
+                val spread = (slot - 2) * 0.014f * s + (
+                    if (name == "thumb") -side * 0.030f * s else 0f
+                    )
+                val knuckleY = 0.905f * h + (if (name == "thumb") -0.042f * h else -0.055f * h)
+                val length = if (name == "thumb") 0.040f * h else (0.062f - slot * 0.004f) * h
+                val finger = tube(
+                    x0 = wx + spread, y0 = knuckleY, z0 = 0.010f + 0.006f,
+                    x1 = wx + spread * 1.15f, y1 = knuckleY - length, z1 = 0.018f,
+                    r0 = 0.0105f, r1 = 0.008f, segments = 8, color = look.skin,
+                )
+                add(finger.pos, finger.col, finger.nor, "$name$suffix")
+            }
         }
 
         // Legs: hip → knee → ankle, plus a foot.
