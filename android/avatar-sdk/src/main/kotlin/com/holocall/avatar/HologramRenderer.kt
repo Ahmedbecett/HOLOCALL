@@ -254,6 +254,23 @@ class HologramRenderer : GLSurfaceView.Renderer {
     @Volatile
     private var personActive = false
 
+    /**
+     * PHOTOREAL presence: the peer's real cut-out is drawn as a person standing
+     * in the room (natural colours, soft edge, contact shadow), NOT as a blue
+     * hologram. The hologram pass stays available for the 3D-avatar stage.
+     */
+    @Volatile
+    var photorealPerson: Boolean = true
+
+    private var photorealFrame = false
+
+    private val studioWallTop = floatArrayOf(0.105f, 0.115f, 0.135f)
+    private val studioWallBottom = floatArrayOf(0.200f, 0.212f, 0.240f)
+
+    private var personRealProgram = 0
+    private var shadowProgram = 0
+    private var shadowBuffer: FloatBuffer? = null
+
     @Volatile
     private var personSourceAspect = 0.5625f
 
@@ -395,6 +412,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
         hologramProgram = tryLink("hologram", HOLOGRAM_VERTEX, HOLOGRAM_FRAGMENT)
         solidProgram = tryLink("solid", SOLID_VERTEX, SOLID_FRAGMENT)
         scanProgram = tryLink("scan", SCAN_VERTEX, SCAN_FRAGMENT)
+        personRealProgram = tryLink("person-real", PERSON_REAL_VERTEX, PERSON_REAL_FRAGMENT)
+        shadowProgram = tryLink("shadow", SHADOW_VERTEX, SHADOW_FRAGMENT)
         // The flat person shader works everywhere; the depth variant needs
         // vertex texture fetch, so it is the one allowed to fail.
         personProgram = if (vertexTextureUnits > 0) {
@@ -517,16 +536,21 @@ class HologramRenderer : GLSurfaceView.Renderer {
         drawBackground()
         GLES20.glEnable(GLES20.GL_BLEND)
 
-        // ---- 2/3/4) Floor grid, base ring, light cone, particles ------------
-        // The grid gives the projection a real ground plane in perspective, so
-        // the figure appears to stand ON a surface rather than float in a void.
-        drawGlow(gridBuffer, gridVertexCount, ringColor, 0.34f, viewProjection)
-        drawGlow(ringBuffer, 384, ringColor, 0.85f, viewProjection)
-        Matrix.setIdentityM(modelRotate, 0)
-        Matrix.rotateM(modelRotate, 0, timeSeconds * 12f, 0f, 1f, 0f)
-        Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
-        drawGlow(coneBuffer, 288, coneColor, 1.0f, mvp)
-        if (effectsEnabled) drawParticles()
+        // A photoreal person stands in a room, so the projection cone, the
+        // base ring and the star particles are switched off while one is on
+        // stage — otherwise the real body reads as a hologram again.
+        val photorealNow = personActive && photorealPerson && personRealProgram > 0
+        photorealFrame = photorealNow
+        if (!photorealNow) {
+            // ---- 2/3/4) Floor grid, base ring, light cone, particles --------
+            drawGlow(gridBuffer, gridVertexCount, ringColor, 0.34f, viewProjection)
+            drawGlow(ringBuffer, 384, ringColor, 0.85f, viewProjection)
+            Matrix.setIdentityM(modelRotate, 0)
+            Matrix.rotateM(modelRotate, 0, timeSeconds * 12f, 0f, 1f, 0f)
+            Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
+            drawGlow(coneBuffer, 288, coneColor, 1.0f, mvp)
+            if (effectsEnabled) drawParticles()
+        }
 
         // ---- 5) Holographic Presence: live person beats the 3D avatar ------
         // When segmentation is active the peer's REAL body (background
@@ -534,7 +558,10 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // procedural avatar hologram renders as before.
         if (personDirty) uploadPersonTexture()
         if (personDepthDirty) uploadDepthTexture()
-        if (personActive && personTexture > 0 && personProgram > 0) {
+        if (photorealNow) {
+            drawPersonShadow()
+            drawPersonPhotoreal()
+        } else if (personActive && personTexture > 0 && personProgram > 0) {
             drawPersonQuad()
         } else if (scanMesh != null && scanProgram > 0) {
             drawScan()
@@ -784,9 +811,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
         if (bgProgram <= 0) return
         GLES20.glUseProgram(bgProgram)
         bindQuad(bgProgram, "aPos", bgQuadBuffer, 2)
-        GLES20.glUniform3f(uniform(bgProgram, "uTop"), bgColorTop[0], bgColorTop[1], bgColorTop[2])
-        GLES20.glUniform3f(uniform(bgProgram, "uBottom"), bgColorBottom[0], bgColorBottom[1], bgColorBottom[2])
-        GLES20.glUniform3f(uniform(bgProgram, "uGlow"), glowColor[0], glowColor[1], glowColor[2])
+        // Behind a real person the room is a neutral wall, not a nebula:
+        // coloured light behind a cut-out is exactly what makes it look fake.
+        val top = if (photorealFrame) studioWallTop else bgColorTop
+        val bottom = if (photorealFrame) studioWallBottom else bgColorBottom
+        GLES20.glUniform3f(uniform(bgProgram, "uTop"), top[0], top[1], top[2])
+        GLES20.glUniform3f(uniform(bgProgram, "uBottom"), bottom[0], bottom[1], bottom[2])
+        GLES20.glUniform3f(uniform(bgProgram, "uGlow"), glowColor[0] * 0.25f, glowColor[1] * 0.25f, glowColor[2] * 0.25f)
         GLES20.glUniform1f(uniform(bgProgram, "uTime"), timeSeconds)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
     }
@@ -1117,6 +1148,109 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glUseProgram(hologramProgram)
     }
 
+
+    // ------------------------------------------------------------------
+    // PHOTOREAL presence (the real person, natural colours)
+    // ------------------------------------------------------------------
+
+    /**
+     * Draw the peer's REAL cut-out the way a person stands in a room:
+     * natural colours, a soft anti-halo edge, real depth shading and a contact
+     * shadow on the floor. No tint, no scanlines, no ghost slices — the user is
+     * talking to a person, not watching a projection effect.
+     */
+    private fun drawPersonPhotoreal() {
+        if (personRealProgram <= 0 || personTexture <= 0) return
+        val buf = personQuadBuffer ?: return
+        val bmp = personBitmap ?: return
+        if (bmp.isRecycled) return
+
+        GLES20.glUseProgram(personRealProgram)
+        val posLoc = attribute(personRealProgram, "aPos")
+        buf.position(0)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        val uvLoc = attribute(personRealProgram, "aUV")
+        buf.position(3)
+        GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(uvLoc)
+
+        GLES20.glUniformMatrix4fv(uniform(personRealProgram, "uMVP"), 1, false, viewProjection, 0)
+        GLES20.glUniform1f(uniform(personRealProgram, "uTimeV"), timeSeconds)
+        GLES20.glUniform1f(uniform(personRealProgram, "uEmergence"), emergenceProgress())
+        GLES20.glUniform1f(uniform(personRealProgram, "uQuadH"), personQuadHeight)
+        // The real tracked head yaw turns the body a little — measured motion,
+        // not a decorative wobble.
+        GLES20.glUniform1f(uniform(personRealProgram, "uYaw"), (headYaw / 45f).coerceIn(-1f, 1f))
+        GLES20.glUniform1f(uniform(personRealProgram, "uLean"), 0.06f)
+        GLES20.glUniform2f(
+            uniform(personRealProgram, "uTexel"),
+            1f / bmp.width.coerceAtLeast(1),
+            1f / bmp.height.coerceAtLeast(1),
+        )
+        val depthActive = depthTexture > 0 && personDepthBitmap != null && vertexTextureUnits > 0
+        GLES20.glUniform1f(uniform(personRealProgram, "uDepthOn"), if (depthActive) 1f else 0f)
+        GLES20.glUniform1f(uniform(personRealProgram, "uDepthStrength"), 0.10f)
+        GLES20.glUniform1i(uniform(personRealProgram, "uDepthTex"), 1)
+        GLES20.glUniform1i(uniform(personRealProgram, "uTex"), 0)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, personTexture)
+        if (depthTexture > 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTexture)
+        }
+
+        // Normal alpha blending: the body must occlude the room behind it, not
+        // add light to it (that additive pass is what turned people blue).
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthMask(false)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, personGridVertexCount)
+        // Restore the additive blend the hologram layers expect.
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        depthRenderMode = if (depthActive) "mesh" else "off"
+    }
+
+    /** Soft contact shadow on the floor under the real person's feet. */
+    private fun drawPersonShadow() {
+        if (shadowProgram <= 0) return
+        val buf = shadowBuffer ?: buildShadowQuad().also { shadowBuffer = it }
+        val width = (personQuadHeight * personSourceAspect).coerceIn(0.25f, 1.6f) * 0.62f
+        GLES20.glUseProgram(shadowProgram)
+        val posLoc = attribute(shadowProgram, "aPos")
+        buf.position(0)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        val uvLoc = attribute(shadowProgram, "aUV")
+        buf.position(3)
+        GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(uvLoc)
+        Matrix.setIdentityM(modelRotate, 0)
+        Matrix.translateM(modelRotate, 0, 0f, 0.004f, 0f)
+        Matrix.scaleM(modelRotate, 0, width * 2.2f, 1f, width * 0.9f)
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
+        GLES20.glUniformMatrix4fv(uniform(shadowProgram, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniform1f(uniform(shadowProgram, "uAlpha"), 0.42f * emergenceProgress())
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+    }
+
+    /** Unit quad on the floor (XZ plane), UV 0..1. */
+    private fun buildShadowQuad(): FloatBuffer {
+        val v = floatArrayOf(
+            -1f, 0f, -1f, 0f, 0f,
+            1f, 0f, -1f, 1f, 0f,
+            -1f, 0f, 1f, 0f, 1f,
+            1f, 0f, -1f, 1f, 0f,
+            1f, 0f, 1f, 1f, 1f,
+            -1f, 0f, 1f, 0f, 1f,
+        )
+        return floatBufferOf(v)
+    }
+
     /** Upload the parsed/fallback mesh (GL thread only) and precompute the fit matrix. */
     private fun applyModel(parsed: GlbParser.Model) {
         val total = parsed.primitives.sumOf { it.positions.size / 3 }
@@ -1324,6 +1458,100 @@ class HologramRenderer : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------
     // Shaders (GLSL ES 1.00)
     // ------------------------------------------------------------------
+
+    private val PERSON_REAL_VERTEX = """
+        uniform mat4 uMVP;
+        uniform highp float uTimeV;
+        uniform highp float uEmergence;
+        uniform float uYaw;
+        uniform float uLean;
+        uniform float uQuadH;
+        uniform float uDepthStrength;
+        uniform highp float uDepthOn;
+        uniform highp sampler2D uDepthTex;
+        attribute vec3 aPos;
+        attribute vec2 aUV;
+        varying highp vec2 vUV;
+        varying highp float vH;
+        void main() {
+            float h = clamp(aPos.y / uQuadH, 0.0, 1.0);
+            vH = h;
+            vec3 p = aPos;
+            // A standing body turns from the hips: the real tracked head yaw
+            // shears the upper body only slightly.
+            p.x += uYaw * (h - 0.45) * 0.09;
+            p.z -= h * uLean;
+            // Real depth (MiDaS on the device) gives a subtle volume; kept low
+            // so the face is never distorted.
+            if (uDepthOn > 0.5) {
+                float d = texture2D(uDepthTex, aUV).r;
+                p.z += (d - 0.5) * uDepthStrength;
+            }
+            // Arrives with a short rise instead of popping in.
+            p.y += (1.0 - uEmergence) * -0.30 * (1.0 - h);
+            vUV = aUV;
+            gl_Position = uMVP * vec4(p, 1.0);
+        }
+    """
+
+    private val PERSON_REAL_FRAGMENT = """
+        precision mediump float;
+        varying highp vec2 vUV;
+        varying highp float vH;
+        uniform sampler2D uTex;
+        uniform vec2 uTexel;
+        uniform highp float uDepthStrength;
+        uniform highp float uDepthOn;
+        uniform highp sampler2D uDepthTex;
+        void main() {
+            vec4 c = texture2D(uTex, vUV);
+            if (c.a < 0.06) discard;
+            // Soft edge from the neighbouring mask values: kills the hard
+            // staircase the segmenter leaves on hair and shoulders.
+            float aL = texture2D(uTex, vUV + vec2(-uTexel.x * 1.5, 0.0)).a;
+            float aR = texture2D(uTex, vUV + vec2( uTexel.x * 1.5, 0.0)).a;
+            float aU = texture2D(uTex, vUV + vec2(0.0,  uTexel.y * 1.5)).a;
+            float aD = texture2D(uTex, vUV + vec2(0.0, -uTexel.y * 1.5)).a;
+            float ring = (aL + aR + aU + aD) * 0.25;
+            float alpha = clamp(min(c.a, ring + 0.22), 0.0, 1.0);
+            vec3 rgb = c.rgb;
+            // Edge pixels carry the old background colour; pull them slightly
+            // towards their own luminance so no bright fringe is left behind.
+            float edge = 1.0 - smoothstep(0.0, 0.45, ring);
+            float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+            rgb = mix(rgb, vec3(lum), edge * 0.35);
+            // Consistent room light: near the top a touch brighter, depth adds
+            // shading. No tint, no scanlines, no flicker.
+            rgb *= mix(0.94, 1.06, vH);
+            if (uDepthOn > 0.5) {
+                float d = texture2D(uDepthTex, vUV).r;
+                rgb *= mix(0.88, 1.08, d);
+            }
+            gl_FragColor = vec4(rgb, alpha);
+        }
+    """
+
+    private val SHADOW_VERTEX = """
+        uniform mat4 uMVP;
+        attribute vec3 aPos;
+        attribute vec2 aUV;
+        varying highp vec2 vUV;
+        void main() {
+            vUV = aUV;
+            gl_Position = uMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    private val SHADOW_FRAGMENT = """
+        precision mediump float;
+        varying highp vec2 vUV;
+        uniform float uAlpha;
+        void main() {
+            float r = length(vUV - vec2(0.5)) * 2.0;
+            float a = (1.0 - smoothstep(0.15, 1.0, r)) * uAlpha;
+            gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+        }
+    """
 
     private val PERSON_VERTEX = """
         uniform mat4 uMVP;

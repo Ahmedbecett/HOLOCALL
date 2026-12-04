@@ -172,10 +172,14 @@ class LivePersonSegmenter(
                     val rotated = decodeRotated(y, u, v, w, h, yStride, uStride, vStride, chromaW, chromaH, rotation)
                         ?: return@execute
                     try {
-                        val srcAspect = rotated.width.toFloat() / rotated.height.toFloat()
-                        val scaled = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
+                        // The MODEL runs at 256x144, but the CUT-OUT is built from
+                        // a much larger frame: a 256x144 face blown up to a phone
+                        // screen is a blurry mask, not a person. The mask is
+                        // upsampled onto the HD frame instead.
+                        val work = Bitmap.createScaledBitmap(rotated, WORK_W, WORK_H, true)
+                        val hd = hdFrame(rotated)
                         try {
-                            val cut = segmentToCutout(scaled, tsMs, srcAspect) ?: return@execute
+                            val cut = segmentToCutout(work, hd, tsMs) ?: return@execute
                             val cutout = cut.first
                             try {
                                 // A2: refresh the real depth map at ~2 fps and
@@ -198,7 +202,8 @@ class LivePersonSegmenter(
                                 throw t
                             }
                         } finally {
-                            if (scaled !== rotated && !scaled.isRecycled) scaled.recycle()
+                            if (work !== rotated && !work.isRecycled) work.recycle()
+                            if (hd !== rotated && !hd.isRecycled) hd.recycle()
                         }
                     } finally {
                         if (!rotated.isRecycled) rotated.recycle()
@@ -276,13 +281,21 @@ class LivePersonSegmenter(
      * of the figure land exactly on the quad's bottom edge (the projection
      * base) instead of floating in the middle of a full 16:9 frame.
      */
+    /**
+     * Apply the model's person mask to a HIGH-RESOLUTION frame.
+     *
+     * The old implementation cropped the 256x144 work bitmap, so the peer's
+     * face arrived at the stage with ~160 pixels of height: exactly the
+     * "smudged person" look this feature must not have. The mask stays small
+     * (it is a mask), the pixels come from [hd].
+     */
     private fun segmentToCutout(
-        scaled: Bitmap,
+        work: Bitmap,
+        hd: Bitmap,
         tsMs: Long,
-        srcAspect: Float,
     ): Pair<Bitmap, Float>? {
         val seg = segmenter ?: return null
-        val mpImage = BitmapImageBuilder(scaled).build()
+        val mpImage = BitmapImageBuilder(work).build()
         val result = try {
             seg.segmentForVideo(mpImage, tsMs)
         } catch (t: Throwable) {
@@ -291,74 +304,104 @@ class LivePersonSegmenter(
         }
         val masks = result.confidenceMasks().orElse(null)
         if (masks.isNullOrEmpty()) return null
-        // Official selfie-segmenter semantics: a SINGLE mask is the person's
-        // foreground confidence; multi-mask models use [background, person]
-        // so channel 1 is the person.
         val personMask = if (masks.size > 1) masks[1] else masks[0]
         val floats = ByteBufferExtractor.extract(personMask).asFloatBuffer()
-        val mw = scaled.width
-        val mh = scaled.height
+        val mw = work.width
+        val mh = work.height
         if (floats.capacity() != mw * mh || mw <= 0 || mh <= 0) return null
 
-        val frame = scaled
-        val pixels = IntArray(mw * mh)
-        frame.getPixels(pixels, 0, mw, 0, 0, mw, mh)
-
-        var personPixels = 0
+        // Copy the mask out once (the extractor buffer is only valid for this
+        // result) and find the person's bounding box in mask space.
+        val mask = FloatArray(mw * mh)
         var minX = mw
         var minY = mh
         var maxX = -1
         var maxY = -1
-        for (y in 0 until mh) {
-            val row = y * mw
-            for (x in 0 until mw) {
-                val i = row + x
-                val conf: Float = floats.get(i).coerceIn(0f, 1f)
-                val alpha = (conf * 255f).toInt()
-                if (alpha > 60) {
-                    personPixels++
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
-                }
-                pixels[i] = (alpha shl 24) or (pixels[i] and 0x00FFFFFF)
+        for (i in 0 until mask.size) {
+            val conf = floats.get(i).coerceIn(0f, 1f)
+            mask[i] = conf
+            if (conf > 0.25f) {
+                val x = i % mw
+                val y = i / mw
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
             }
         }
         // Nobody in frame — keep the previous cut-out on the stage.
-        if (personPixels < (mw * mh) * 0.005f) return null
-
         if (maxX < minX || maxY < minY) return null
 
-        // Pad by 2px so the silhouette's rim glow is not clipped by the crop.
-        val pad = 2
-        val left = (minX - pad).coerceAtLeast(0)
-        val top = (minY - pad).coerceAtLeast(0)
-        val right = (maxX + pad).coerceAtMost(mw - 1)
-        val bottom = (maxY + pad).coerceAtMost(mh - 1)
-        val cw = right - left + 1
-        val ch = bottom - top + 1
+        val hw = hd.width
+        val hh = hd.height
+        if (hw <= 0 || hh <= 0) return null
+        val scaleX = hw.toFloat() / mw.toFloat()
+        val scaleY = hh.toFloat() / mh.toFloat()
 
-        // Built straight from the pixel array: no intermediate full-frame bitmap
-        // (a shared-pixel crop would be invalidated by recycling the source).
-        val cutout = try {
-            if (cw < 8 || ch < 8 || (cw >= mw - 2 && ch >= mh - 2)) {
-                // Full-frame person, or a degenerate box: keep the whole frame.
-                Bitmap.createBitmap(pixels, 0, mw, mw, mh, Bitmap.Config.ARGB_8888)
-            } else {
-                Bitmap.createBitmap(pixels, top * mw + left, mw, cw, ch, Bitmap.Config.ARGB_8888)
+        // Pad the box in HD space so the silhouette edge is never clipped.
+        val pad = ((2f * scaleX).toInt()).coerceAtLeast(2)
+        val left = ((minX * scaleX).toInt() - pad).coerceAtLeast(0)
+        val top = ((minY * scaleY).toInt() - pad).coerceAtLeast(0)
+        val right = ((maxX * scaleX).toInt() + 1 + pad).coerceAtMost(hw)
+        val bottom = ((maxY * scaleY).toInt() + 1 + pad).coerceAtMost(hh)
+        val cw = right - left
+        val ch = bottom - top
+        if (cw < 8 || ch < 8) return null
+
+        // Alpha = bilinear-upsampled person confidence, applied to the REAL
+        // pixels of this frame (original resolution, original colours).
+        val source = IntArray(hw * hh)
+        hd.getPixels(source, 0, hw, 0, 0, hw, hh)
+        val out = IntArray(cw * ch)
+        val fx = mw - 1
+        val fy = mh - 1
+        var index = 0
+        for (y in top until bottom) {
+            val v = (y + 0.5f) / scaleY
+            val y0 = v.toInt().coerceIn(0, fy)
+            val y1 = (y0 + 1).coerceAtMost(fy)
+            val wy = (v - y0).coerceIn(0f, 1f)
+            for (x in left until right) {
+                val u = (x + 0.5f) / scaleX
+                val x0 = u.toInt().coerceIn(0, fx)
+                val x1 = (x0 + 1).coerceAtMost(fx)
+                val wx = (u - x0).coerceIn(0f, 1f)
+                val topRow = y0 * mw
+                val bottomRow = y1 * mw
+                val a00 = mask[topRow + x0]
+                val a10 = mask[topRow + x1]
+                val a01 = mask[bottomRow + x0]
+                val a11 = mask[bottomRow + x1]
+                val conf = (a00 * (1f - wx) + a10 * wx) * (1f - wy) +
+                    (a01 * (1f - wx) + a11 * wx) * wy
+                val alpha = (conf.coerceIn(0f, 1f) * 255f).toInt()
+                val pixel = source[y * hw + x]
+                out[index++] = (alpha shl 24) or (pixel and 0x00FFFFFF)
             }
+        }
+
+        val cutout = try {
+            Bitmap.createBitmap(out, 0, cw, cw, ch, Bitmap.Config.ARGB_8888)
         } catch (t: Throwable) {
             Timber.w(t, "LivePerson: cut-out bitmap failed")
             return null
         }
-        if (cutout.width >= mw - 2 && cutout.height >= mh - 2) return Pair(cutout, srcAspect)
+        // The HD crop keeps the source's true proportions.
+        val aspect = cw.toFloat() / ch.toFloat()
+        return Pair(cutout, aspect.coerceIn(0.30f, 2.40f))
+    }
 
-        // Undo the 256x144 stretch that the work buffer applied to the source.
-        val stretchAspect = WORK_W.toFloat() / WORK_H.toFloat()
-        val trueAspect =
-            (cutout.width.toFloat() / cutout.height.toFloat()) * srcAspect / stretchAspect
-        return Pair(cutout, trueAspect.coerceIn(0.30f, 2.40f))
+    /**
+     * The frame the cut-out pixels come from: the original, bounded so a 4K
+     * capture cannot allocate tens of megabytes per frame.
+     */
+    private fun hdFrame(rotated: Bitmap): Bitmap {
+        val longest = maxOf(rotated.width, rotated.height)
+        if (longest <= CUTOUT_MAX_SIDE) return rotated
+        val factor = CUTOUT_MAX_SIDE.toFloat() / longest
+        val w = (rotated.width * factor).toInt().coerceAtLeast(2)
+        val h = (rotated.height * factor).toInt().coerceAtLeast(2)
+        return Bitmap.createScaledBitmap(rotated, w, h, true)
     }
 
     fun close() {
@@ -376,6 +419,8 @@ class LivePersonSegmenter(
         private const val SAMPLE_INTERVAL_MS = 200L // ~5 fps; slow devices drop extra frames
         private const val WORK_W = 256 // SelfieSegmenter Landscape input
         private const val WORK_H = 144
+        /** Longest side of the frame the cut-out pixels are taken from. */
+        private const val CUTOUT_MAX_SIDE = 720
     }
 }
 

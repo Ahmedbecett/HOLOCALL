@@ -44,6 +44,8 @@ fun HologramAvatar(
     presenceSmile: Float = 0f,
     viewMode: ViewMode = ViewMode.HALF_BODY,
     backgroundStyle: Int = 0,
+    /** Real person: natural colours + contact shadow instead of a blue hologram. */
+    photoreal: Boolean = true,
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
     /** A2 — real depth map (grayscale, bright = near) for the live person. */
@@ -113,6 +115,7 @@ fun HologramAvatar(
             view.setPresence(presenceYaw, presenceRoll, presenceSmile)
             view.setViewMode(viewMode)
             view.setBackgroundStyle(backgroundStyle)
+            view.setPhotorealPerson(photoreal)
             view.setLivePerson(livePerson, livePersonAspect)
             view.setLivePersonDepth(livePersonDepth)
             if (scanAsset != null) {

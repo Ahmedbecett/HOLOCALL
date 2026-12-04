@@ -16,6 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.holocall.calls.data.ActiveCallData
@@ -79,15 +84,44 @@ fun ActiveCallScreen(
     var isMicOn by remember { mutableStateOf(true) }
     var isSpeakerOn by remember { mutableStateOf(true) }
     var isCameraOn by remember { mutableStateOf(true) }
-    // Standard video calls open on the raw camera feed; the 3D hologram of the
-    // REAL person is one tap away ("3D" sheet). Hologram/AR/voice calls open
-    // straight into the 3D stage.
+    // PHASE 1 of the human-presence experience: a video call now opens on the
+    // PERSON, not on a video rectangle. As soon as the peer's live cut-out is
+    // available (consent granted + segmenter producing frames) the full body is
+    // drawn on the stage; until then the same call shows the raw feed
+    // full-screen, so nothing ever blocks the conversation.
     val standardCall = callData.callType == "STANDARD" || callData.callType == "VIDEO"
-    var hologramEnabled by remember(callData.callId) { mutableStateOf(!standardCall) }
+    val audioOnlyCall = callData.callType == "AUDIO"
+    var hologramEnabled by remember(callData.callId) { mutableStateOf(!audioOnlyCall) }
     var callDuration by remember { mutableStateOf(0L) }
     var viewMode by remember { mutableStateOf(ViewMode.HALF_BODY) }
     var backgroundStyle by remember { mutableStateOf(0) }
     var effectsEnabled by remember { mutableStateOf(true) }
+
+    // Controls must never sit on the person's body: they fade out on their own
+    // and come back on a tap (or when the call state needs attention).
+    LaunchedEffect(showControls, showFeatures, isMicOn, isSpeakerOn, isCameraOn) {
+        if (showControls && !showFeatures) {
+            kotlinx.coroutines.delay(4500)
+            showControls = false
+        }
+    }
+    val darkTheme = isSystemInDarkTheme()
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    // The stage is a lit room, so the chrome follows the phone theme: dark
+    // scrim + white text at night, light scrim + dark text in daylight.
+    val barFg = if (darkTheme) Color.White else Color(0xFF0B1020)
+    val barFgSoft = barFg.copy(alpha = 0.82f)
+    val topScrim = if (darkTheme) {
+        listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.36f), Color.Transparent)
+    } else {
+        listOf(Color.White.copy(alpha = 0.94f), Color.White.copy(alpha = 0.62f), Color.Transparent)
+    }
+    val bottomScrim = if (darkTheme) {
+        listOf(Color.Transparent, Color(0xDD070B18), Color(0xF2090B12))
+    } else {
+        listOf(Color.Transparent, Color(0xE6FFFFFF), Color(0xF7FFFFFF))
+    }
 
     var arNotice by remember { mutableStateOf<String?>(null) }
     if (callData.callType == "AR") {
@@ -152,14 +186,40 @@ fun ActiveCallScreen(
         val hologramVisible = hologramEnabled && consentGranted
         // The raw feed only wins when the 3D hologram is switched OFF — tapping
         // "3D Hologram" in a normal video call must actually show the hologram.
-        val useMainVideo = !audioOnly && !hologramVisible && remoteVideoTrack != null
+        // The stage only shows a HUMAN when the peer's real cut-out exists.
+        // A generic avatar is never used to stand in for a real person who is
+        // on video: if segmentation is unavailable the call keeps the real
+        // video, full-screen and uncropped.
+        val presenceStage = !audioOnly && hologramVisible && livePerson != null
 
         when {
-            useMainVideo && remoteVideoTrack != null && eglContext != null -> {
+            presenceStage -> HologramAvatar(
+                // The peer is a person, not a projection: natural colours,
+                // contact shadow, their own face and clothes.
+                modelUrl = null,
+                photoreal = true,
+                speaking = peerSpeakingLevel > 0.04f,
+                speakingLevel = peerSpeakingLevel,
+                presenceYaw = if (consentGranted) presenceYaw else 0f,
+                presenceRoll = if (consentGranted) presenceRoll else 0f,
+                presenceSmile = if (consentGranted) presenceSmile else 0f,
+                viewMode = ViewMode.FULL_BODY,
+                backgroundStyle = backgroundStyle,
+                effectsEnabled = false,
+                livePerson = if (consentGranted) livePerson else null,
+                livePersonAspect = livePersonAspect,
+                livePersonDepth = if (consentGranted) livePersonDepth else null,
+                modifier = Modifier.fillMaxSize(),
+                onSingleTap = { showControls = !showControls },
+            )
+            !audioOnly && !presenceStage && remoteVideoTrack != null && eglContext != null -> {
+                // Fallback of the fallback: real video, full-screen, aspect FIT
+                // so a head or a foot is never cut off.
                 RemoteVideoPip(
                     track = remoteVideoTrack,
                     eglContext = eglContext,
                     fillScreen = true,
+                    fit = true,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -183,15 +243,18 @@ fun ActiveCallScreen(
         }
 
         // Self-view PIP is always available when the camera is on, including 3D calls.
-        if (!audioOnly && hasLocalCamera && isCameraOn && callData.localVideoTrack != null && eglContext != null) {
+        if (showControls && !audioOnly && hasLocalCamera && isCameraOn && callData.localVideoTrack != null && eglContext != null) {
             LocalVideoPip(
                 track = callData.localVideoTrack,
                 eglContext = eglContext,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 58.dp, end = 12.dp)
-                    .size(width = 108.dp, height = 144.dp)
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (landscape) 96.dp else 132.dp, end = 12.dp)
+                    .size(
+                        width = if (landscape) 84.dp else 96.dp,
+                        height = if (landscape) 112.dp else 128.dp,
+                    )
                     .clip(RoundedCornerShape(18.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(18.dp)),
             )
@@ -205,11 +268,7 @@ fun ActiveCallScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.36f), Color.Transparent),
-                        ),
-                    )
+                    .background(Brush.verticalGradient(topScrim))
                     .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 22.dp),
             ) {
                 Row(
@@ -221,7 +280,7 @@ fun ActiveCallScreen(
                         Text(
                             callData.contactName.ifBlank { "HOLOCALL call" },
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = barFg,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -236,7 +295,7 @@ fun ActiveCallScreen(
                                     formatDuration(callDuration),
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.82f),
+                                color = barFgSoft,
                             )
                         }
                     }
@@ -248,14 +307,14 @@ fun ActiveCallScreen(
                             Icon(
                                 if (isSpeakerOn) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
                                 contentDescription = "Toggle speaker",
-                                tint = Color.White,
+                                tint = barFg,
                             )
                         }
                         IconButton(onClick = onOpenChat) {
-                            Icon(Icons.Default.Chat, contentDescription = "Open chat", tint = Color.White)
+                            Icon(Icons.Default.Chat, contentDescription = "Open chat", tint = barFg)
                         }
                         IconButton(onClick = { showFeatures = true }) {
-                            Icon(Icons.Default.MoreHoriz, contentDescription = "Call options", tint = Color.White)
+                            Icon(Icons.Default.MoreHoriz, contentDescription = "Call options", tint = barFg)
                         }
                     }
                 }
@@ -269,11 +328,7 @@ fun ActiveCallScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xDD070B18), Color(0xF2090B12)),
-                        ),
-                    )
+                    .background(Brush.verticalGradient(bottomScrim))
                     .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 14.dp),
             ) {
@@ -286,7 +341,7 @@ fun ActiveCallScreen(
                     Text(
                         consentText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = barFg.copy(alpha = 0.95f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 10.dp)
@@ -305,6 +360,8 @@ fun ActiveCallScreen(
                         label = if (isMicOn) "Mute" else "Unmute",
                         isActive = isMicOn,
                         onClick = { isMicOn = !isMicOn; onToggleMic() },
+                        labelColor = barFgSoft,
+                        surfaceColor = if (darkTheme) HolocallColors.SurfaceCard else Color(0xFFEDF1F8),
                     )
                     if (!audioOnly && hasLocalCamera) {
                         ControlButton(
@@ -312,6 +369,8 @@ fun ActiveCallScreen(
                             label = if (isCameraOn) "Stop Video" else "Start Video",
                             isActive = isCameraOn,
                             onClick = { isCameraOn = !isCameraOn; onToggleCamera() },
+                            labelColor = barFgSoft,
+                            surfaceColor = if (darkTheme) HolocallColors.SurfaceCard else Color(0xFFEDF1F8),
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -330,6 +389,8 @@ fun ActiveCallScreen(
                             icon = Icons.Default.Cameraswitch,
                             label = "Switch",
                             onClick = onSwitchCamera,
+                            labelColor = barFgSoft,
+                            surfaceColor = if (darkTheme) HolocallColors.SurfaceCard else Color(0xFFEDF1F8),
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -341,7 +402,7 @@ fun ActiveCallScreen(
                             Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(25.dp))
                         }
                         Spacer(Modifier.height(4.dp))
-                        Text("End", style = MaterialTheme.typography.labelSmall, color = HolocallColors.TextSecondary)
+                        Text("End", style = MaterialTheme.typography.labelSmall, color = barFgSoft)
                     }
                 }
             }
@@ -386,14 +447,15 @@ private fun ControlButton(
     label: String,
     onClick: () -> Unit,
     isActive: Boolean = false,
+    labelColor: Color = HolocallColors.TextSecondary,
+    surfaceColor: Color = HolocallColors.SurfaceCard,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         FilledIconButton(
             onClick = onClick,
             modifier = Modifier.size(48.dp),
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = if (isActive) HolocallColors.PrimaryBlue
-                    else HolocallColors.SurfaceCard,
+                containerColor = if (isActive) HolocallColors.PrimaryBlue else surfaceColor,
             ),
         ) {
             Icon(
@@ -408,7 +470,7 @@ private fun ControlButton(
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (isActive) HolocallColors.PrimaryBlue else HolocallColors.TextSecondary,
+            color = if (isActive) HolocallColors.PrimaryBlue else labelColor,
         )
     }
 }
@@ -430,6 +492,8 @@ private fun RemoteVideoPip(
     eglContext: org.webrtc.EglBase.Context,
     modifier: Modifier = Modifier,
     fillScreen: Boolean = false,
+    /** true = letterbox the WHOLE frame (never crop a head or a foot). */
+    fit: Boolean = false,
 ) {
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
@@ -437,6 +501,10 @@ private fun RemoteVideoPip(
                 init(eglContext, null)
                 if (!fillScreen) setZOrderMediaOverlay(true)
                 setEnableHardwareScaler(true)
+                setScalingType(
+                    if (fit) org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL,
+                )
                 track.addSink(this)
             }
         },
