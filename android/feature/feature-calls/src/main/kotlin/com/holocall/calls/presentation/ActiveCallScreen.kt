@@ -53,6 +53,8 @@ fun ActiveCallScreen(
     presenceSmile: Float = 0f,
     /** Peer's measured mouth opening (0..1) from their on-device face tracking. */
     peerMouthOpen: Float = 0f,
+    /** Peer's full motion frame (face + skeleton) when motion tracking is live. */
+    peerMotion: com.holocall.avatar.motion.MotionPacket? = null,
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
     /** A2 — real depth map (grayscale, bright = near) of the live person. */
@@ -205,6 +207,7 @@ fun ActiveCallScreen(
                 presenceRoll = if (consentGranted) presenceRoll else 0f,
                 presenceSmile = if (consentGranted) presenceSmile else 0f,
                 peerMouthOpen = if (consentGranted) peerMouthOpen else 0f,
+                peerMotion = if (consentGranted) peerMotion else null,
                 viewMode = ViewMode.FULL_BODY,
                 backgroundStyle = backgroundStyle,
                 effectsEnabled = false,

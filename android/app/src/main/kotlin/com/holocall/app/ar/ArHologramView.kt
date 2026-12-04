@@ -57,6 +57,11 @@ class ArHologramView(
     fun setSpeakingLevel(level: Float) = renderer.setSpeakingLevel(level)
 
     /** Mirror the peer's detected head yaw and roll on the rigged head joint. */
+    /** Mouth opening measured on the peer (motion tracking), 0..1. */
+    fun setPeerMouthOpen(open: Float) {
+        renderer.setPeerMouthOpen(open)
+    }
+
     fun setPresence(yaw: Float, roll: Float) = renderer.setPresence(yaw, roll)
 
     /** Honest AR status for the call HUD ("Tap a surface...", "Anchored"...). */

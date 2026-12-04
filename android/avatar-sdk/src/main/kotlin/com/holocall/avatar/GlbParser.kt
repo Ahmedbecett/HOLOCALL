@@ -560,6 +560,13 @@ object GlbParser {
         headYawDegrees: Float,
         headRollDegrees: Float,
         output: FloatArray,
+        /**
+         * Extra rotation per joint name (quaternion xyzw), produced by the
+         * motion-tracking retargeter. Applied ON TOP of the procedural pose, so
+         * breathing/idle animation keeps running while the peer's real arms,
+         * legs and head drive the body.
+         */
+        jointRotations: Map<String, FloatArray>? = null,
     ): Int {
         val vertexCount = model.primitives.sumOf { it.positions.size / 3 }
         require(output.size >= vertexCount * 10) { "Pose buffer is too small" }
@@ -570,7 +577,15 @@ object GlbParser {
             val skinMatrices = if (rig != null && primitive.skin != null &&
                 primitive.jointIndices != null && primitive.jointWeights != null
             ) {
-                computeSkinMatrices(rig, primitive.skin, timeSeconds, speakingLevel, headYawDegrees, headRollDegrees)
+                computeSkinMatrices(
+                    rig,
+                    primitive.skin,
+                    timeSeconds,
+                    speakingLevel,
+                    headYawDegrees,
+                    headRollDegrees,
+                    jointRotations,
+                )
             } else {
                 null
             }
@@ -653,6 +668,7 @@ object GlbParser {
         speakingLevel: Float,
         headYawDegrees: Float,
         headRollDegrees: Float,
+        jointRotations: Map<String, FloatArray>? = null,
     ): FloatArray {
         val nodeCount = rig.nodes.size
         val translations = Array(nodeCount) { rig.nodes[it].translation.copyOf() }
@@ -666,6 +682,16 @@ object GlbParser {
                 "translation" -> System.arraycopy(sampled, 0, translations[track.nodeIndex], 0, minOf(3, sampled.size))
                 "rotation" -> System.arraycopy(sampled, 0, rotations[track.nodeIndex], 0, minOf(4, sampled.size))
                 "scale" -> System.arraycopy(sampled, 0, scales[track.nodeIndex], 0, minOf(3, sampled.size))
+            }
+        }
+
+        // Tracked body motion first: the head block below stays authoritative
+        // for yaw/roll so the two never fight over the same joint.
+        if (jointRotations != null) {
+            for (nodeIndex in rig.nodes.indices) {
+                val name = rig.nodes[nodeIndex].name
+                val extra = jointRotations[name] ?: jointRotations[name.lowercase()] ?: continue
+                if (extra.size >= 4) rotations[nodeIndex] = multiplyQuaternions(rotations[nodeIndex], extra)
             }
         }
 
