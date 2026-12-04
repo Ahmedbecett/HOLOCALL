@@ -48,8 +48,9 @@ class MotionFingerRetargetTest {
 
     @Test
     fun `a fist folds further than an open hand`() {
-        val open = MotionRetargeter.fingerRotations(packet(listOf(hand(0f)), listOf(1)))
-        val fist = MotionRetargeter.fingerRotations(packet(listOf(hand(1f)), listOf(1)))
+        // Side 0 is the person's left hand in the wire format.
+        val open = MotionRetargeter.fingerRotations(packet(listOf(hand(0f)), listOf(0)))
+        val fist = MotionRetargeter.fingerRotations(packet(listOf(hand(1f)), listOf(0)))
         val openAngle = kotlin.math.abs(open.getValue("indexL")[0])
         val fistAngle = kotlin.math.abs(fist.getValue("indexL")[0])
         assertTrue("fist $fistAngle should exceed open $openAngle", fistAngle > openAngle)
