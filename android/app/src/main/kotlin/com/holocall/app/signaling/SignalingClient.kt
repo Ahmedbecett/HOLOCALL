@@ -155,7 +155,7 @@ class SignalingClient(
             listener.onSpeakingLevel(data.optDouble("level", 0.0).toFloat())
         }
         on("motion") { args ->
-            val payload = args.firstOrNull() as? JSONObject
+            val payload = args?.firstOrNull() as? JSONObject
             val encoded = payload?.optString("frame")
             if (!encoded.isNullOrBlank()) listener.onMotion(encoded)
         }
