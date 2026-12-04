@@ -51,6 +51,9 @@ class SignalingClient(
         /** Peer's facial presence: head yaw/roll in degrees (-35..35) + smile 0..1. */
         fun onPresence(yaw: Float, roll: Float, smile: Float) {}
 
+        /** Peer motion frame (Base64 of a binary MotionPacket); null = invalid. */
+        fun onMotion(encoded: String) {}
+
         /** SYSTEM B consent: the peer asks to project MY likeness in 3D. */
         fun onPresenceRequest(from: String) {}
 
@@ -151,6 +154,11 @@ class SignalingClient(
             val data = args?.firstOrNull() as? JSONObject ?: return@on
             listener.onSpeakingLevel(data.optDouble("level", 0.0).toFloat())
         }
+        on("motion") { args ->
+            val payload = args?.firstOrNull() as? JSONObject
+            val encoded = payload?.optString("frame")
+            if (!encoded.isNullOrBlank()) listener.onMotion(encoded)
+        }
         on("presence") { args ->
             val data = args?.firstOrNull() as? JSONObject ?: return@on
             listener.onPresence(
@@ -246,6 +254,14 @@ class SignalingClient(
     }
 
     /** SYSTEM B: ask the peer to allow their real likeness as a 3D hologram. */
+    /**
+     * Motion frame for the peer. Rate-limited by the caller; the server relays
+     * it inside the call room only and never stores it.
+     */
+    fun sendMotion(roomId: String, encodedFrame: String) {
+        emit("motion", roomId, "frame" to encodedFrame)
+    }
+
     fun sendPresenceRequest(roomId: String) {
         emit("presence-request", roomId)
     }

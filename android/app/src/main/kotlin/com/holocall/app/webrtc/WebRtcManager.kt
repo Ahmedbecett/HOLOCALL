@@ -38,7 +38,12 @@ class WebRtcManager @Inject constructor(
     private var isCapturingVideo = false
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var eglBase: EglBase? = null
-    private var localFrameSink: VideoSink? = null
+    /**
+     * Consumers of the local camera frames. There are two now — facial presence
+     * and the motion engine — so a single slot (the old design) would silently
+     * unhook the first one.
+     */
+    private val localFrameSinks = java.util.concurrent.CopyOnWriteArrayList<VideoSink>()
 
     private var isMuted = false
     private var isCameraEnabled = true
@@ -176,7 +181,7 @@ class WebRtcManager @Inject constructor(
                 localVideoTrack = factory.createVideoTrack("video0", videoSource)
                 localVideoTrack?.setEnabled(isCameraEnabled)
                 localVideoTrack?.let { track -> peerConnection?.addTrack(track, listOf("holocall-call")) }
-                localFrameSink?.let { localVideoTrack?.addSink(it) }
+                localFrameSinks.forEach { sink -> runCatching { localVideoTrack?.addSink(sink) } }
             } catch (t: Throwable) {
                 runCatching { capturer?.stopCapture() }
                 runCatching { capturer?.dispose() }
@@ -193,8 +198,14 @@ class WebRtcManager @Inject constructor(
      * facial presence). Frames are CPU I420 because we use Camera1Enumerator.
      */
     fun addLocalFrameSink(sink: VideoSink) {
-        localFrameSink = sink
-        localVideoTrack?.addSink(sink)
+        if (!localFrameSinks.contains(sink)) localFrameSinks.add(sink)
+        runCatching { localVideoTrack?.addSink(sink) }
+    }
+
+    /** Detaches one consumer without disturbing the others. */
+    fun removeLocalFrameSink(sink: VideoSink) {
+        localFrameSinks.remove(sink)
+        runCatching { localVideoTrack?.removeSink(sink) }
     }
 
     /** The peer's video track once negotiated (null until the call connects). */
@@ -426,7 +437,8 @@ class WebRtcManager @Inject constructor(
         peerConnectionFactory = null
         eglBase?.release()
         eglBase = null
-        localFrameSink = null
+        localFrameSinks.forEach { sink -> runCatching { localVideoTrack?.removeSink(sink) } }
+        localFrameSinks.clear()
         cameraEnumerator = null
         listener = null
         isMuted = false

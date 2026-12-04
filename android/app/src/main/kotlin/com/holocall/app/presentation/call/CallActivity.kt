@@ -190,6 +190,13 @@ class CallActivity : ComponentActivity() {
     // a 3D hologram after they explicitly allow it. "idle" | "waiting" |
     // "granted" | "denied" — anything but "granted" keeps the normal video.
     private val presenceConsentState = mutableStateOf("idle")
+
+    // Motion engine (3D video call): the peer's measured face/body motion arrives
+    // as motion packets; the mouth opening is applied to the 3D stage.
+    private val peerMouthState = mutableStateOf(0f)
+    private val motionStatusState = mutableStateOf("off")
+    @Volatile private var motionTracker: com.holocall.app.webrtc.HumanMotionTracker? = null
+    @Volatile private var lastMotionSentMs = 0L
     private val presenceRequestFromState = mutableStateOf<String?>(null)
 
     // Digital glass mirror + REAL connection stats (getStats) + AR support.
@@ -372,6 +379,7 @@ class CallActivity : ComponentActivity() {
                             presenceYaw = peerPresenceYaw.value,
                             presenceRoll = peerPresenceRoll.value,
                             presenceSmile = peerPresenceSmile.value,
+                            peerMouthOpen = peerMouthState.value,
                             livePerson = livePersonState.value,
                             livePersonAspect = livePersonAspectState.value,
                             livePersonDepth = livePersonDepthState.value,
@@ -788,6 +796,17 @@ class CallActivity : ComponentActivity() {
                 runOnUiThread { peerSpeakingLevel.value = level }
             }
 
+            override fun onMotion(encoded: String) {
+                // Untrusted input from the network: decode failure is silent.
+                val packet = com.holocall.avatar.motion.MotionPacket.decode(encoded) ?: return
+                runOnUiThread {
+                    peerMouthState.value = packet.jawOpen
+                    peerPresenceYaw.value = packet.headYaw
+                    peerPresenceRoll.value = packet.headRoll
+                    peerPresenceSmile.value = packet.mouthSmile
+                }
+            }
+
             override fun onPresence(yaw: Float, roll: Float, smile: Float) {
                 runOnUiThread {
                     peerPresenceYaw.value = yaw
@@ -854,6 +873,11 @@ class CallActivity : ComponentActivity() {
             }
         }
 
+        // ON-DEVICE MOTION ENGINE (3D video call): the frames this phone already
+        // sends are also fed to Face/Pose/Hand landmarkers; the result is packed
+        // and relayed to the peer. Failure disables the feature, never the call.
+        startMotionEngine(id, client)
+
         // Facial presence (Phase B2): the local face (from the very frames
         // the call sends) drives the peer's hologram head + smile.
         faceSink = FaceTrackingSink { yaw, roll, smile -> client.sendPresence(id, yaw, roll, smile) }
@@ -891,6 +915,42 @@ class CallActivity : ComponentActivity() {
 
         // SYSTEM B: ask before projecting the peer's real likeness in 3D.
         if (wantsHologramCall) client.sendPresenceRequest(id)
+    }
+
+    /**
+     * Starts the on-device motion tracker and streams its packets to the peer.
+     *
+     * Models are downloaded once (Apache-2.0 MediaPipe files) and cached; if
+     * that fails the feature reports its status and the call continues.
+     */
+    private fun startMotionEngine(id: String, client: SignalingClient) {
+        if (motionTracker != null) return
+        val tracker = com.holocall.app.webrtc.HumanMotionTracker(
+            context = this,
+            onPacket = { packet ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                // 12 fps cap: motion must not compete with the video encoder.
+                if (now - lastMotionSentMs >= 80L) {
+                    lastMotionSentMs = now
+                    runCatching { client.sendMotion(id, packet.encode()) }
+                }
+            },
+            onStatus = { status ->
+                runOnUiThread { motionStatusState.value = status.name.lowercase() }
+            },
+        )
+        motionTracker = tracker
+        webrtcManager.addLocalFrameSink(tracker.videoSink)
+        tracker.start()
+        Timber.i("Motion engine: starting on-device face/pose/hand tracking")
+    }
+
+    private fun stopMotionEngine() {
+        motionTracker?.let { tracker ->
+            webrtcManager.removeLocalFrameSink(tracker.videoSink)
+            tracker.stop()
+        }
+        motionTracker = null
     }
 
     private fun createAndSendOffer(id: String, iceRestart: Boolean = false) {
@@ -1149,6 +1209,7 @@ class CallActivity : ComponentActivity() {
         iceRestartJob = null
         pendingRemoteIceCandidates.clear()
         remoteDescriptionReady = false
+        stopMotionEngine()
         faceSink?.close()
         personSegmenter?.close()
         personSegmenter = null

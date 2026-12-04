@@ -61,6 +61,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
      * Facial presence from the peer's real face (Phase B2): head yaw/roll in
      * degrees and smile intensity 0..1. Smoothed on the GL thread.
      */
+    /** Mouth opening from the peer's tracked face (0..1). */
+    fun setPeerMouthOpen(open: Float) {
+        peerMouthOpen = if (open.isFinite()) open.coerceIn(0f, 1f) else 0f
+    }
+
     fun setPresence(yaw: Float, roll: Float, smile: Float) {
         targetHeadYaw = if (yaw.isFinite()) yaw.coerceIn(-35f, 35f) else 0f
         targetHeadRoll = if (roll.isFinite()) roll.coerceIn(-35f, 35f) else 0f
@@ -135,6 +140,13 @@ class HologramRenderer : GLSurfaceView.Renderer {
 
     // Peer facial presence (Phase B2) — targets written from the UI/reader
     // thread, smoothed here on the GL thread each frame.
+    /**
+     * Mouth opening measured on the peer's face (MediaPipe jawOpen blendshape,
+     * 0..1) and delivered inside the motion packet. It drives the jaw of the
+     * mesh/scan stages; for the real-video stage the lips are already real.
+     */
+    @Volatile private var peerMouthOpen = 0f
+
     @Volatile private var targetHeadYaw = 0f
     @Volatile private var targetHeadRoll = 0f
     @Volatile private var smileLevel = 0f
@@ -1144,7 +1156,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glUniformMatrix3fv(uniform(scanProgram, "uNormalMat"), 1, false, normalMat, 0)
         // Head turns toward the peer, jaw opens with the speech amplitude.
         val headYawRad = Math.toRadians(headYaw.toDouble()).toFloat()
-        val jawRad = (speakingLevel.coerceIn(0f, 1f)) * 0.22f
+        // Whichever is stronger: the audio envelope or the peer's measured jaw.
+        val jaw = maxOf(speakingLevel.coerceIn(0f, 1f), peerMouthOpen)
+        val jawRad = jaw * 0.22f
         GLES20.glUniform1f(uniform(scanProgram, "uHeadStart"), scanHeadStart)
         GLES20.glUniform1f(uniform(scanProgram, "uHeadYaw"), headYawRad)
         GLES20.glUniform1f(uniform(scanProgram, "uJawY"), scanJawPivotY)
