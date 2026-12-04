@@ -51,6 +51,8 @@ fun ActiveCallScreen(
     presenceYaw: Float = 0f,
     presenceRoll: Float = 0f,
     presenceSmile: Float = 0f,
+    /** Peer's measured mouth opening (0..1) from their on-device face tracking. */
+    peerMouthOpen: Float = 0f,
     livePerson: android.graphics.Bitmap? = null,
     livePersonAspect: Float = 0.5625f,
     /** A2 — real depth map (grayscale, bright = near) of the live person. */
@@ -202,6 +204,7 @@ fun ActiveCallScreen(
                 presenceYaw = if (consentGranted) presenceYaw else 0f,
                 presenceRoll = if (consentGranted) presenceRoll else 0f,
                 presenceSmile = if (consentGranted) presenceSmile else 0f,
+                peerMouthOpen = if (consentGranted) peerMouthOpen else 0f,
                 viewMode = ViewMode.FULL_BODY,
                 backgroundStyle = backgroundStyle,
                 effectsEnabled = false,

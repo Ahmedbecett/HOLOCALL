@@ -288,6 +288,36 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
    * over the signaling channel deliberately: zero DB writes, zero schema
    * changes, nothing persisted anywhere.
    */
+  /**
+   * Real-time motion frames for 3D video calls.
+   *
+   * The sender's phone runs MediaPipe Face/Pose/Hand landmarkers on its own
+   * camera frames and packs the result into a compact Base64 packet (~250 B).
+   * The server only relays it inside the call room: no DB write, no schema, no
+   * storage, and hard caps so a peer cannot flood the room or inject payloads.
+   */
+  @SubscribeMessage('motion')
+  handleMotion(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() data: { roomId: string; frame?: unknown },
+  ) {
+    if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
+    if (!this.isJoinedRoom(client, data?.roomId)) {
+      return { event: 'error', data: { message: 'Join the call room before sending motion' } };
+    }
+    const frame = typeof data?.frame === 'string' ? data.frame : '';
+    // 1400 chars ≈ 900 packed bytes: exactly one MotionPacket (Android refuses
+    // anything larger too, so both ends agree on the bound).
+    if (frame.length === 0 || frame.length > 1400) {
+      return { event: 'error', data: { message: 'Invalid motion frame' } };
+    }
+    if (!/^[A-Za-z0-9+/=]+$/.test(frame)) {
+      return { event: 'error', data: { message: 'Invalid motion frame' } };
+    }
+    client.to(data.roomId).emit('motion', { frame, from: client.data.userId });
+    return { event: 'motion', data: { roomId: data.roomId } };
+  }
+
   @SubscribeMessage('device-info')
   handleDeviceInfo(
     @ConnectedSocket() client: AuthenticatedSocket,
