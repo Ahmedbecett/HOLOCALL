@@ -87,6 +87,11 @@ jobs:
           DETAIL=$(grep -aE "::error::MSG|UNEXPECTED HTTP|●|Expected|Received|expect\(|Timeout|Cannot read|is not a function" -A 3 /tmp/msg-jest.log | head -40 | tr '\n' '~')
           echo "::error::MSG detail: ${DETAIL:0:2400}"
           exit 1
+        env:
+          DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
+          JWT_SECRET: ci-messages-hardening-secret
+          JWT_REFRESH_SECRET: ci-messages-hardening-refresh
+          NODE_ENV: test
 
       - name: Friend-flow e2e (two real accounts)
         # Only the friend-flow spec — the legacy app.e2e-spec.ts is stale (no
