@@ -56,7 +56,9 @@ class MotionPacket(
     fun encode(): String {
         val poseCount = if (hasPose()) POSE_POINT_COUNT else 0
         val handList = hands.filter { it.size >= HAND_POINT_COUNT * 3 }.take(2)
-        val size = 15 + poseCount * 6 + 1 + handList.size * (1 + HAND_POINT_COUNT * 6)
+        // 15 = version+flags+timestamp+angles+blendshapes+poseCount,
+        // then pose, confidence byte, handCount byte, and each hand.
+        val size = 15 + poseCount * 6 + 2 + handList.size * (1 + HAND_POINT_COUNT * 6)
         val out = ByteArray(size)
         var i = 0
         out[i++] = VERSION.toByte()
