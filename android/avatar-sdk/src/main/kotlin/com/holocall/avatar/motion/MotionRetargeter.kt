@@ -49,9 +49,14 @@ object MotionRetargeter {
         val eyeSpan = max(hypot(leftEye[0] - rightEye[0], leftEye[1] - rightEye[1]), 1e-4f)
         val faceHeight = max(hypot(forehead[0] - chin[0], forehead[1] - chin[1]), 1e-4f)
 
-        // Roll: the line between the eyes tilts with the head.
+        // Roll: the line between the eyes tilts with the head. The horizontal
+        // span is taken as a distance (|dx|), otherwise a face whose "left eye"
+        // sits left of the "right eye" in image space reads as a 180° roll.
         val roll = Math.toDegrees(
-            atan2((leftEye[1] - rightEye[1]).toDouble(), (leftEye[0] - rightEye[0]).toDouble()),
+            atan2(
+                (leftEye[1] - rightEye[1]).toDouble(),
+                (abs(leftEye[0] - rightEye[0]) + 1e-4f).toDouble(),
+            ),
         ).toFloat()
 
         // Yaw: the nose slides sideways relative to the eye line. ±0.5 eye-span
