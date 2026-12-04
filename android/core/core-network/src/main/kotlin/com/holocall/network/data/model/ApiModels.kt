@@ -358,6 +358,8 @@ data class ConversationResponse(
     @SerializedName("unreadCount") val unreadCount: Int = 0,
     @SerializedName("groupMembers") val groupMembers: List<ContactResponse>? = emptyList(),
     @SerializedName("pinned") val pinned: Boolean = false,
+    /** Nicknames this user set for other members (targetUserId -> name). */
+    @SerializedName("nicknames") val nicknames: Map<String, String>? = null,
 )
 
 data class LastMessage(
