@@ -20,8 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.holocall.design.components.HolocallPrimaryButton
+import androidx.compose.runtime.collectAsState
+import com.holocall.design.theme.HolocallPrimaryButton
 import com.holocall.design.theme.HolocallColors
 
 /** "Continue with your number" — Messenger's phone sign-in, on our own backend. */
@@ -31,7 +31,7 @@ fun PhoneLoginScreen(
     onBack: () -> Unit,
     viewModel: PhoneLoginViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsState()
 
     LaunchedEffect(state.signedIn) {
         if (state.signedIn) onSignedIn()
