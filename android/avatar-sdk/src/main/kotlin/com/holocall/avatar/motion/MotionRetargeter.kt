@@ -233,7 +233,44 @@ object MotionRetargeter {
             Math.toRadians((180f - flexionDegrees(rightHip, rightKnee, rightAnkle, 1f)).coerceIn(0f, 120f).toDouble()).toFloat(),
         )
 
+        // ---- fingers -------------------------------------------------------
+        rotations.putAll(fingerRotations(packet))
+
         return rotations.filterValues { quaternion -> quaternion.all { it.isFinite() } }
+    }
+
+    /**
+     * Curl each of the ten fingers from the tracked hand landmarks.
+     *
+     * MediaPipe's hand layout is fixed: wrist = 0, then five fingers of four
+     * joints each (thumb 1-4, index 5-8, middle 9-12, ring 13-16, little
+     * 17-20). Curl is the bend at the knuckle (180° = straight), scaled to the
+     * rig's hinge range. A hand that is missing from the packet simply produces
+     * no keys, so the fingers rest instead of jumping.
+     */
+    fun fingerRotations(packet: MotionPacket): Map<String, FloatArray> {
+        if (packet.hands.isEmpty()) return emptyMap()
+        val result = HashMap<String, FloatArray>(10)
+        packet.hands.forEachIndexed { handIndex, points ->
+            if (points.size < HAND_POINT_COUNT_3) return@forEachIndexed
+            // Encoder convention: 0 = the person's left hand, 1 = the right.
+            val side = packet.handSides.getOrNull(handIndex) ?: handIndex
+            val suffix = if (side == 0) "L" else "R"
+            fun point(index: Int) = floatArrayOf(
+                points[index * 3], points[index * 3 + 1], points[index * 3 + 2],
+            )
+            FINGER_NAMES.forEachIndexed { slot, name ->
+                val mcp = point(1 + slot * 4)
+                val pip = point(2 + slot * 4)
+                val tip = point(4 + slot * 4)
+                val bend = (180f - flexionDegrees(mcp, pip, tip, 1f)).coerceIn(0f, 100f)
+                result["$name$suffix"] = axisAngle(
+                    1f, 0f, 0f,
+                    -Math.toRadians(bend.toDouble()).toFloat(),
+                )
+            }
+        }
+        return result
     }
 
     /** Raise (Z) + swing (X) of one upper arm, from the tracked shoulder/elbow. */
@@ -284,6 +321,11 @@ object MotionRetargeter {
             aw * bw - ax * bx - ay * by - az * bz,
         )
     }
+
+    /** 21 landmarks x 3 components. */
+    private const val HAND_POINT_COUNT_3 = 63
+
+    private val FINGER_NAMES = listOf("thumb", "index", "middle", "ring", "little")
 
     private fun clamp(value: Float, min: Float, max: Float): Float =
         if (value.isFinite()) value.coerceIn(min, max) else 0f
