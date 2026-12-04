@@ -47,7 +47,9 @@ object MotionRetargeter {
         val eyeMidX = (leftEye[0] + rightEye[0]) * 0.5f
         val eyeMidY = (leftEye[1] + rightEye[1]) * 0.5f
         val eyeSpan = max(hypot(leftEye[0] - rightEye[0], leftEye[1] - rightEye[1]), 1e-4f)
-        val faceHeight = max(hypot(forehead[0] - chin[0], forehead[1] - chin[1]), 1e-4f)
+        // Neutral pitch is defined against the eye-line→chin span (a real nose
+        // tip sits ~0.30 of that span below the eyes), not the whole face.
+        val faceHeight = max(abs(chin[1] - eyeMidY) + abs(forehead[1] - eyeMidY) * 0.15f, 1e-4f)
 
         // Roll: the line between the eyes tilts with the head. The horizontal
         // span is taken as a distance (|dx|), otherwise a face whose "left eye"
