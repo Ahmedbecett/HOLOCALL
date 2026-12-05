@@ -57,13 +57,49 @@ export class HealthController {
   @ApiOperation({ summary: 'Health check endpoint' })
   async healthCheck() {
     const dbHealth = await this.checkDatabase();
+    let schemaOk = false;
+    let schemaDriftSummary: string | null = null;
+    let schemaHash: string | null = null;
+
+    if (dbHealth) {
+      const sync = await Promise.race([
+        this.prisma.ensureSchemaSynced(false),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
+      ]).catch(() => null);
+      if (sync) {
+        schemaOk = sync.synced;
+        schemaHash = sync.schemaHash;
+        if (!sync.synced) {
+          const missing = [
+            ...sync.parityAfter.missingTables,
+            ...sync.parityAfter.missingColumns,
+            ...sync.parityAfter.missingEnums,
+            ...sync.parityAfter.missingEnumValues,
+          ];
+          schemaDriftSummary =
+            missing.length > 0
+              ? `SCHEMA_DRIFT: ${missing.slice(0, 8).join(', ')}`
+              : sync.parityAfter.error || 'SCHEMA_SYNC_INCOMPLETE';
+        }
+      } else {
+        const cached = this.prisma.getLastSchemaParity();
+        schemaOk = Boolean(cached?.ok);
+        schemaHash = cached?.schemaHash ?? null;
+        if (!schemaOk) {
+          schemaDriftSummary = 'SCHEMA_CHECK_TIMEOUT';
+        }
+      }
+    }
+
+    const fullyHealthy = dbHealth && schemaOk;
 
     return {
-      status: dbHealth ? 'healthy' : 'degraded',
+      status: fullyHealthy ? 'healthy' : 'degraded',
       timestamp: new Date().toISOString(),
       services: {
-        database: dbHealth ? 'up' : 'down',
-        databaseError: dbHealth ? null : this.prisma.dbError(),
+        database: !dbHealth ? 'down' : schemaOk ? 'up' : 'schema_drift',
+        databaseError: !dbHealth ? this.prisma.dbError() : schemaDriftSummary,
+        schemaHash,
         redis: process.env.REDIS_HOST ? 'configured' : 'not_configured',
         // CockroachDB standby (optional; bounded probe, never blocks the API)
         cockroachdb: (await this.cockroachdb.ping()).status,

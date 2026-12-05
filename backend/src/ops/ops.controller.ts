@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Post, Req } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Post, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator';
 import { PrismaService } from '../common/prisma/prisma.service';
@@ -40,15 +40,25 @@ export class OpsController {
   @Public()
   @ApiOperation({ summary: 'Schema bootstrap status (public, read-only)' })
   async status() {
-    const tables = await this.publicTables();
+    const [tables, parity] = await Promise.all([
+      this.publicTables(),
+      this.prisma.checkSchemaParity(),
+    ]);
     return {
       publicTables: tables,
       populated: tables.length > 2,
+      inSync: parity.ok,
+      schemaHash: parity.schemaHash,
+      missingTables: parity.missingTables,
+      missingColumns: parity.missingColumns,
+      missingEnums: parity.missingEnums,
+      missingEnumValues: parity.missingEnumValues,
       allowedRepo: OpsController.ALLOWED_REPO,
     };
   }
 
   @Post('schema/apply')
+  @HttpCode(200)
   @Public()
   @ApiOperation({ summary: 'Apply the embedded schema DDL (GitHub Actions OIDC only)' })
   async applySchema(@Req() req: any, @Body() body: { sql: string }) {
@@ -157,168 +167,30 @@ export class OpsController {
   /**
    * Additive, idempotent schema evolution for an ALREADY-populated database.
    *
-   * Unlike schema/apply (empty-DB only), this endpoint executes a FIXED,
-   * code-embedded list of idempotent statements — no SQL comes from the
-   * request body. Each statement is safe to run repeatedly (IF NOT EXISTS /
-   * IF NOT EXISTS value). Still OIDC-guarded to this repo's main branch.
+   * Driven automatically by the build-time manifest generated from
+   * `prisma/schema.prisma` (via SchemaSyncRunner) — never relies on a manually
+   * maintained SQL list that can drift behind Prisma models. Strictly additive
+   * (CREATE TYPE / ADD VALUE / CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT
+   * EXISTS / CREATE INDEX IF NOT EXISTS / ADD FK IF NOT EXISTS); never drops
+   * data. Still OIDC-guarded to this repo's main branch.
    */
   @Post('additive')
+  @HttpCode(200)
   @Public()
-  @ApiOperation({ summary: 'Run embedded idempotent additive DDL (GitHub Actions OIDC only)' })
+  @ApiOperation({ summary: 'Run auto-generated idempotent additive DDL (GitHub Actions OIDC only)' })
   async applyAdditive(@Req() req: any) {
     await this.verifyGitHubActionsOidc(req);
 
-    const ADDITIVE_VERSION = 'additive-5-pin-scheduled-rooms';
-    const STATEMENTS: string[] = [
-      // Voice-note / avatar storage (DB-backed, bytea).
-      `CREATE TABLE IF NOT EXISTS "media" (
-          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-          "owner_id" UUID NOT NULL,
-          "kind" TEXT NOT NULL,
-          "mime" TEXT NOT NULL,
-          "size" INTEGER NOT NULL,
-          "data" BYTEA NOT NULL,
-          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
-          CONSTRAINT "media_pkey" PRIMARY KEY ("id")
-        )`,
-      `CREATE INDEX IF NOT EXISTS "media_owner_id_idx" ON "media"("owner_id")`,
-      // Location sharing message type.
-      `ALTER TYPE "MessageType" ADD VALUE IF NOT EXISTS 'LOCATION'`,
-      // Password recovery codes (hashed, 15-min, single-use).
-      `CREATE TABLE IF NOT EXISTS "password_reset_codes" (
-          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-          "user_id" UUID NOT NULL,
-          "code_hash" TEXT NOT NULL,
-          "expires_at" TIMESTAMPTZ NOT NULL,
-          "used_at" TIMESTAMPTZ,
-          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
-          CONSTRAINT "password_reset_codes_pkey" PRIMARY KEY ("id")
-        )`,
-      `CREATE INDEX IF NOT EXISTS "password_reset_codes_user_id_idx" ON "password_reset_codes"("user_id")`,
-      // Marker so repeated CI runs can short-circuit cheaply.
-      `CREATE TABLE IF NOT EXISTS "_holocall_schema_version" ("version" TEXT NOT NULL, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())`,
-      // ==== additive-4: presence heartbeat + HOLO MOMENTS (v1.6.0) ====
-      // Prisma client (post-schema-update) SELECTs users.last_seen_at on
-      // every user row — without this column login/register/me all 500.
-      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "last_seen_at" TIMESTAMPTZ`,
-      `CREATE TABLE IF NOT EXISTS "moments" (
-          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-          "user_id" UUID NOT NULL,
-          "kind" TEXT NOT NULL DEFAULT 'TEXT',
-          "text" TEXT,
-          "media_id" UUID,
-          "audience" TEXT NOT NULL DEFAULT 'FRIENDS',
-          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
-          "expires_at" TIMESTAMPTZ NOT NULL,
-          CONSTRAINT "moments_pkey" PRIMARY KEY ("id")
-        )`,
-      `CREATE INDEX IF NOT EXISTS "moments_user_id_idx" ON "moments"("user_id")`,
-      `CREATE INDEX IF NOT EXISTS "moments_expires_at_idx" ON "moments"("expires_at")`,
-      `CREATE TABLE IF NOT EXISTS "moment_views" (
-          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-          "moment_id" UUID NOT NULL,
-          "viewer_id" UUID NOT NULL,
-          "viewed_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
-          CONSTRAINT "moment_views_pkey" PRIMARY KEY ("id")
-        )`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS "moment_views_moment_id_viewer_id_key" ON "moment_views"("moment_id", "viewer_id")`,
-      `CREATE INDEX IF NOT EXISTS "moment_views_viewer_id_idx" ON "moment_views"("viewer_id")`,
-      `DO $$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'moments_user_id_fkey') THEN
-            ALTER TABLE "moments" ADD CONSTRAINT "moments_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;
-          END IF;
-        END $$`,
-      `DO $$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'moment_views_moment_id_fkey') THEN
-            ALTER TABLE "moment_views" ADD CONSTRAINT "moment_views_moment_id_fkey" FOREIGN KEY ("moment_id") REFERENCES "moments"("id") ON DELETE CASCADE;
-          END IF;
-        END $$`,
-      `DO $$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'moment_views_viewer_id_fkey') THEN
-            ALTER TABLE "moment_views" ADD CONSTRAINT "moment_views_viewer_id_fkey" FOREIGN KEY ("viewer_id") REFERENCES "users"("id") ON DELETE CASCADE;
-          END IF;
-        END $$`,
-
-      // additive-5: pin chats, scheduled messages, HOLO Rooms (all nullable/additive)
-      `ALTER TABLE "conversation_members" ADD COLUMN IF NOT EXISTS "pinned_at" TIMESTAMP(3)`,
-      `ALTER TABLE "messages" ADD COLUMN IF NOT EXISTS "scheduled_at" TIMESTAMP(3)`,
-      `CREATE TABLE IF NOT EXISTS "rooms" (
-          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-          "name" TEXT NOT NULL,
-          "topic" TEXT,
-          "host_id" UUID NOT NULL,
-          "is_active" BOOLEAN NOT NULL DEFAULT true,
-          "max_speakers" INTEGER NOT NULL DEFAULT 8,
-          "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          "ended_at" TIMESTAMP(3),
-          CONSTRAINT "rooms_pkey" PRIMARY KEY ("id")
-      )`,
-      `CREATE TABLE IF NOT EXISTS "room_participants" (
-          "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-          "room_id" UUID NOT NULL,
-          "user_id" UUID NOT NULL,
-          "role" TEXT NOT NULL DEFAULT 'listener',
-          "muted" BOOLEAN NOT NULL DEFAULT false,
-          "joined_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          "left_at" TIMESTAMP(3),
-          CONSTRAINT "room_participants_pkey" PRIMARY KEY ("id")
-      )`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS "room_participants_room_id_user_id_key" ON "room_participants"("room_id", "user_id")`,
-      `CREATE INDEX IF NOT EXISTS "rooms_host_id_idx" ON "rooms"("host_id")`,
-      `CREATE INDEX IF NOT EXISTS "rooms_is_active_idx" ON "rooms"("is_active")`,
-      `CREATE INDEX IF NOT EXISTS "room_participants_room_id_idx" ON "room_participants"("room_id")`,
-      `CREATE INDEX IF NOT EXISTS "messages_scheduled_at_status_idx" ON "messages"("scheduled_at", "status")`,
-    ];
-
-    // Cheap short-circuit (but statements remain idempotent so it's safe to
-    // run them even if the marker write was lost).
-    const applied = await this.prisma
-      .$queryRawUnsafe<Array<{ version: string }>>(
-        'SELECT version FROM "_holocall_schema_version" WHERE version = $1',
-        ADDITIVE_VERSION,
-      )
-      .catch(() => [] as Array<{ version: string }>);
-    if (Array.isArray(applied) && applied.length > 0) {
-      return {
-        applied: false,
-        reason: `${ADDITIVE_VERSION} already present`,
-        statementsTotal: STATEMENTS.length,
-      };
-    }
-
-    let ok = 0;
-    let skipped = 0;
-    const errors: Array<{ stmt: string; error: string }> = [];
-    for (const stmt of STATEMENTS) {
-      try {
-        await this.prisma.$executeRawUnsafe(stmt);
-        ok += 1;
-      } catch (e: any) {
-        const msg = String(e?.message || e);
-        if (/already exists/i.test(msg)) {
-          skipped += 1;
-          continue;
-        }
-        errors.push({ stmt: stmt.slice(0, 80), error: msg.slice(0, 200) });
-      }
-    }
-
-    if (errors.length === 0) {
-      await this.prisma
-        .$executeRawUnsafe(
-          'INSERT INTO "_holocall_schema_version" ("version") VALUES ($1)',
-          ADDITIVE_VERSION,
-        )
-        .catch(() => undefined);
-    }
-
+    const result = await this.prisma.ensureSchemaSynced(true);
     return {
-      applied: errors.length === 0,
-      version: ADDITIVE_VERSION,
-      statementsTotal: STATEMENTS.length,
-      ok,
-      skippedAlreadyExists: skipped,
-      errors,
+      applied: result.synced,
+      version: result.version,
+      schemaHash: result.schemaHash,
+      appliedCount: result.appliedCount,
+      skippedAlreadyExists: result.skippedCount,
+      errors: result.errors,
+      parityBefore: result.parityBefore,
+      parityAfter: result.parityAfter,
       publicTables: await this.publicTables(),
     };
   }
