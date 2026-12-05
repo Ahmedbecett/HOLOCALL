@@ -9,7 +9,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.holocall.network.data.model.CreateAvatarJobRequest
-import com.holocall.network.data.model.UploadUrlRequest
 import com.holocall.network.data.remote.HolocallApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -25,14 +24,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /** One selected input photo and the storage key returned by the backend. */
@@ -63,12 +60,12 @@ class AvatarCreationViewModel @Inject constructor(
     private val photoUploadJobs = mutableMapOf<Int, Job>()
     private val photoCaptureFiles = mutableMapOf<Int, File>()
     private var jobGeneration = 0
-    // Do not reuse Retrofit's authenticated client for presigned object URLs.
-    private val uploadClient = OkHttpClient.Builder()
-        .callTimeout(60, TimeUnit.SECONDS)
-        .build()
 
-    /** Selects and uploads a photo for one slot; replacing a slot cancels its older upload. */
+    /**
+     * Selects and uploads a photo for one slot directly to the DB-backed
+     * `/api/v1/media` endpoint (zero S3 dependency), storing `media:<id>` as
+     * the slot's `fileKey` for serverless Tripo3D reconstruction.
+     */
     fun uploadPhoto(slotIndex: Int, uri: Uri, temporaryCaptureFile: File? = null) {
         if (slotIndex !in 0 until PHOTO_SLOT_COUNT) {
             temporaryCaptureFile?.delete()
@@ -94,37 +91,27 @@ class AvatarCreationViewModel @Inject constructor(
                     updatePhotoSlot(slotIndex) { it.copy(uri = displayUri) }
                 }
 
-                val urlResponse = apiClient.getUploadUrl(
-                    UploadUrlRequest(directory = "uploads", contentType = prepared.contentType),
+                val part = MultipartBody.Part.createFormData(
+                    "file",
+                    prepared.file.name,
+                    prepared.file.asRequestBody(prepared.contentType.toMediaType()),
                 )
-                if (!urlResponse.isSuccessful) {
-                    throw IOException("Upload service returned HTTP ${urlResponse.code()}")
+                val uploadResponse = apiClient.uploadMedia(part)
+                if (!uploadResponse.isSuccessful) {
+                    throw IOException("Photo upload failed (HTTP ${uploadResponse.code()})")
                 }
-                val destination = urlResponse.body()
-                    ?: throw IOException("Upload service returned an empty response")
-                if (destination.uploadUrl.isBlank() ||
-                    !destination.fileKey.startsWith("uploads/") ||
-                    destination.fileKey.split('/').getOrNull(1).isNullOrBlank() ||
-                    destination.fileKey.count { it == '/' } < 2
-                ) {
-                    throw IOException("Upload service returned an invalid photo destination")
-                }
-
-                val request = Request.Builder()
-                    .url(destination.uploadUrl)
-                    .put(prepared.file.asRequestBody(prepared.contentType.toMediaType()))
-                    .build()
-                withContext(Dispatchers.IO) {
-                    uploadClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            throw IOException("Photo upload failed (HTTP ${response.code})")
-                        }
-                    }
+                val uploaded = uploadResponse.body()
+                    ?: throw IOException("Photo upload returned an empty response")
+                if (uploaded.mediaId.isBlank()) {
+                    throw IOException("Photo upload returned an invalid media ID")
                 }
 
                 if (photoUploadJobs[slotIndex] === uploadJob) {
                     updatePhotoSlot(slotIndex) {
-                        AvatarPhotoSlotState(uri = displayUri, fileKey = destination.fileKey)
+                        AvatarPhotoSlotState(
+                            uri = displayUri,
+                            fileKey = "media:${uploaded.mediaId}",
+                        )
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -225,12 +212,21 @@ class AvatarCreationViewModel @Inject constructor(
                     bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true,
                 )
                 try {
-                    outputFile.outputStream().use { output ->
-                        if (!upright.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) {
-                            throw IOException("The selected photo could not be prepared for upload")
+                    var quality = JPEG_QUALITY
+                    var compressed = false
+                    while (quality >= MIN_JPEG_QUALITY) {
+                        outputFile.outputStream().use { output ->
+                            if (!upright.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                                throw IOException("The selected photo could not be prepared for upload")
+                            }
                         }
+                        if (outputFile.length() in 1..MAX_PHOTO_BYTES) {
+                            compressed = true
+                            break
+                        }
+                        quality -= 12
                     }
-                    if (outputFile.length() <= 0L || outputFile.length() > MAX_PHOTO_BYTES) {
+                    if (!compressed) {
                         throw IOException("Choose a smaller photo and try again")
                     }
                     return PreparedPhoto(outputFile, "image/jpeg")
@@ -261,8 +257,6 @@ class AvatarCreationViewModel @Inject constructor(
         photoUploadJobs.clear()
         photoCaptureFiles.values.forEach { it.delete() }
         photoCaptureFiles.clear()
-        uploadClient.dispatcher.cancelAll()
-        uploadClient.connectionPool.evictAll()
         super.onCleared()
     }
 
@@ -296,9 +290,17 @@ class AvatarCreationViewModel @Inject constructor(
                 )
                 if (requestGeneration != jobGeneration) return@launch
                 if (!response.isSuccessful) {
-                    _creationState.value = AvatarCreationState.Error(
-                        "Failed to start avatar creation (HTTP ${response.code()})",
-                    )
+                    val serverDetail = runCatching {
+                        response.errorBody()?.string()?.take(240)
+                    }.getOrNull()
+                    val msg = when {
+                        serverDetail?.contains("PROVIDER_INSUFFICIENT_CREDITS") == true ->
+                            "3D avatar provider credits are exhausted. Please top up Tripo3D credits."
+                        !serverDetail.isNullOrBlank() ->
+                            "Failed to start avatar creation (HTTP ${response.code()}): $serverDetail"
+                        else -> "Failed to start avatar creation (HTTP ${response.code()})"
+                    }
+                    _creationState.value = AvatarCreationState.Error(msg)
                     return@launch
                 }
                 val jobId = response.body()?.id
@@ -371,10 +373,11 @@ class AvatarCreationViewModel @Inject constructor(
 
     companion object {
         const val PHOTO_SLOT_COUNT = 4
-        private const val MAX_PHOTO_BYTES = 9_000_000L
+        private const val MAX_PHOTO_BYTES = 3_400_000L
         private const val MAX_SOURCE_PHOTO_BYTES = 40_000_000L
-        private const val MAX_IMAGE_EDGE = 2_048
-        private const val JPEG_QUALITY = 86
+        private const val MAX_IMAGE_EDGE = 1_536
+        private const val JPEG_QUALITY = 84
+        private const val MIN_JPEG_QUALITY = 60
         private const val POLL_INTERVAL_MS = 5_000L
         private val ALLOWED_IMAGE_TYPES = setOf("image/jpeg", "image/png", "image/webp")
 
