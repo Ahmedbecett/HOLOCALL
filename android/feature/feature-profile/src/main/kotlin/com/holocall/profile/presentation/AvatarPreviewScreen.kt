@@ -52,6 +52,7 @@ fun AvatarPreviewScreen(
     onBack: () -> Unit,
     onCreateAvatar: () -> Unit,
     onCustomizeAvatar: () -> Unit,
+    onPreviewInAr: () -> Unit = {},
     viewModel: AvatarPreviewViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -193,7 +194,11 @@ fun AvatarPreviewScreen(
             Spacer(Modifier.height(16.dp))
 
             when (state) {
-                is AvatarPreviewState.Ready -> AvatarActionButton("Customize avatar", onCustomizeAvatar)
+                is AvatarPreviewState.Ready -> {
+                    AvatarActionButton("Try your hologram in AR", onPreviewInAr)
+                    Spacer(Modifier.height(10.dp))
+                    AvatarActionButton("Customize avatar", onCustomizeAvatar)
+                }
                 AvatarPreviewState.Empty -> AvatarActionButton("Create 3D avatar", onCreateAvatar)
                 is AvatarPreviewState.Processing -> Unit
                 is AvatarPreviewState.Error -> AvatarActionButton("Try again", viewModel::load)

@@ -64,6 +64,10 @@ class ArHologramView(
 
     fun setPresence(yaw: Float, roll: Float) = renderer.setPresence(yaw, roll)
 
+    /** Full facial pose from ML Kit; eye openness is 1=open, 0=closed. */
+    fun setFacialPose(pitch: Float, leftEyeOpen: Float, rightEyeOpen: Float) =
+        renderer.setFacialPose(pitch, leftEyeOpen, rightEyeOpen)
+
     /** Honest AR status for the call HUD ("Tap a surface...", "Anchored"...). */
     var onStatus: ((String) -> Unit)? = null
         set(value) {
@@ -94,13 +98,57 @@ class ArHologramView(
         renderer.setDisplayGeometry(rotation, w, h)
     }
 
+    private var gestureDownX = 0f
+    private var gestureDownY = 0f
+    private var lastGestureX = 0f
+    private var lastPinchDistance = 0f
+    private var gestureMoved = false
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_UP) {
-            val x = event.x
-            val y = event.y
-            queueEvent { renderer.onTap(x, y) }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gestureDownX = event.x
+                gestureDownY = event.y
+                lastGestureX = event.x
+                gestureMoved = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                lastPinchDistance = pointerDistance(event)
+                gestureMoved = true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount >= 2) {
+                    val distance = pointerDistance(event)
+                    if (lastPinchDistance > 0f && distance > 0f) {
+                        val factor = distance / lastPinchDistance
+                        queueEvent { renderer.scaleAvatar(factor) }
+                    }
+                    lastPinchDistance = distance
+                    gestureMoved = true
+                } else if (event.pointerCount == 1) {
+                    val dx = event.x - lastGestureX
+                    if (kotlin.math.abs(event.x - gestureDownX) + kotlin.math.abs(event.y - gestureDownY) > 12f) {
+                        gestureMoved = true
+                        queueEvent { renderer.rotateAvatar(dx * 0.65f) }
+                    }
+                    lastGestureX = event.x
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP -> lastPinchDistance = 0f
+            MotionEvent.ACTION_UP -> {
+                if (!gestureMoved) queueEvent { renderer.onTap(event.x, event.y) }
+                lastPinchDistance = 0f
+            }
+            MotionEvent.ACTION_CANCEL -> lastPinchDistance = 0f
         }
         return true
+    }
+
+    private fun pointerDistance(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return 0f
+        val dx = event.getX(0) - event.getX(1)
+        val dy = event.getY(0) - event.getY(1)
+        return kotlin.math.sqrt(dx * dx + dy * dy)
     }
 
     fun dispose() = renderer.dispose()
@@ -190,7 +238,11 @@ class ArHologramView(
             uniform mat3 uDepthUvTransform;
             uniform vec2 uViewportSize;
             uniform float uDepthAvailable;
+            uniform float uEmergence;
+            uniform vec3 uRoomColor;
+            uniform float uRoomIntensity;
             void main() {
+                if (vNormHeight > uEmergence) discard;
                 if (uDepthAvailable > 0.5) {
                     vec2 screenUv = gl_FragCoord.xy / max(uViewportSize, vec2(1.0));
                     vec2 depthUv = (uDepthUvTransform * vec3(screenUv, 1.0)).xy;
@@ -213,7 +265,8 @@ class ArHologramView(
 
                 vec3 warmKey = vec3(1.00, 0.97, 0.94) * (0.62 * keyDiff);
                 vec3 softFill = vec3(0.86, 0.92, 1.00) * (0.24 * fillDiff + 0.14 * hemi);
-                vec3 naturalLit = vColor.rgb * (vec3(0.28) + warmKey + softFill);
+                vec3 roomFill = uRoomColor * (0.10 + 0.18 * clamp(uRoomIntensity, 0.0, 2.0));
+                vec3 naturalLit = vColor.rgb * (vec3(0.22) + warmKey + softFill + roomFill);
 
                 // Holographic emergence glow ONLY at the lower base where the person rises from the phone surface
                 float baseBand = 1.0 - smoothstep(0.0, 0.24, vNormHeight);
@@ -310,6 +363,17 @@ class ArHologramView(
         private val portalModelView = FloatArray(16)
         private val portalMvp = FloatArray(16)
         private var smoothedMouth = 0f
+        @Volatile private var presencePitchDegrees = 0f
+        @Volatile private var leftEyeOpen = 1f
+        @Volatile private var rightEyeOpen = 1f
+        private var smoothedPitchDegrees = 0f
+        private var smoothedLeftEyeOpen = 1f
+        private var smoothedRightEyeOpen = 1f
+        private var userScale = 1f
+        private var userRotationDegrees = 0f
+        private var anchorCreatedAtNanos = 0L
+        private var roomColor = floatArrayOf(1f, 1f, 1f)
+        private var roomIntensity = 1f
         @Volatile private var programsReady = false
         private var instantPlacementEnabled = false
 
@@ -389,6 +453,22 @@ class ArHologramView(
             presenceRollDegrees = if (roll.isFinite()) roll.coerceIn(-35f, 35f) else 0f
         }
 
+        fun setFacialPose(pitch: Float, left: Float, right: Float) {
+            presencePitchDegrees = if (pitch.isFinite()) pitch.coerceIn(-25f, 25f) else 0f
+            leftEyeOpen = if (left.isFinite()) left.coerceIn(0f, 1f) else 1f
+            rightEyeOpen = if (right.isFinite()) right.coerceIn(0f, 1f) else 1f
+        }
+
+        fun scaleAvatar(factor: Float) {
+            if (factor.isFinite() && factor > 0f) {
+                userScale = (userScale * factor.coerceIn(0.65f, 1.45f)).coerceIn(0.45f, 2.4f)
+            }
+        }
+
+        fun rotateAvatar(deltaDegrees: Float) {
+            if (deltaDegrees.isFinite()) userRotationDegrees = (userRotationDegrees + deltaDegrees).coerceIn(-1800f, 1800f)
+        }
+
         fun setModelUrl(url: String?) {
             val normalizedUrl = url?.trim()?.takeIf { it.startsWith("https://") }
             if (normalizedUrl == requestedModelUrl) return
@@ -436,6 +516,7 @@ class ArHologramView(
                     if (okOnPlane || instantPlacementEnabled) {
                         try { anchor?.detach() } catch (_: Throwable) {}
                         anchor = hit.createAnchor()
+                        anchorCreatedAtNanos = System.nanoTime()
                         reportStatus("3D AVATAR ANCHORED")
                         return
                     }
@@ -625,6 +706,9 @@ class ArHologramView(
             val presenceBlend = (frameDeltaSeconds * 8f).coerceIn(0f, 1f)
             smoothedPresenceYawDegrees += (presenceYawDegrees - smoothedPresenceYawDegrees) * presenceBlend
             smoothedPresenceRollDegrees += (presenceRollDegrees - smoothedPresenceRollDegrees) * presenceBlend
+            smoothedPitchDegrees += (presencePitchDegrees - smoothedPitchDegrees) * presenceBlend
+            smoothedLeftEyeOpen += (leftEyeOpen - smoothedLeftEyeOpen) * presenceBlend
+            smoothedRightEyeOpen += (rightEyeOpen - smoothedRightEyeOpen) * presenceBlend
             val targetMouth = maxOf(speakingLevel, peerMouth).coerceIn(0f, 1f)
             val mouthRate = if (targetMouth > smoothedMouth) 18f else 9f
             smoothedMouth += (targetMouth - smoothedMouth) * (frameDeltaSeconds * mouthRate).coerceIn(0f, 1f)
@@ -643,6 +727,7 @@ class ArHologramView(
                 Timber.w(t, "updateTexImage failed")
             }
             drawCamera()
+            updateRoomLighting(frame)
             updateDepthTexture(frame)
 
             GLES20.glDepthMask(true)
@@ -689,6 +774,9 @@ class ArHologramView(
                 smoothedPresenceYawDegrees,
                 smoothedPresenceRollDegrees,
                 modelVertexData,
+                headPitchDegrees = smoothedPitchDegrees,
+                leftEyeOpen = smoothedLeftEyeOpen,
+                rightEyeOpen = smoothedRightEyeOpen,
             )
             modelBuffer = floatBufferOf(modelVertexData)
 
@@ -731,6 +819,9 @@ class ArHologramView(
                     smoothedPresenceYawDegrees,
                     smoothedPresenceRollDegrees,
                     modelVertexData,
+                    headPitchDegrees = smoothedPitchDegrees,
+                    leftEyeOpen = smoothedLeftEyeOpen,
+                    rightEyeOpen = smoothedRightEyeOpen,
                 )
                 buffer.clear()
                 buffer.put(modelVertexData)
@@ -749,10 +840,16 @@ class ArHologramView(
 
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, x, y, z)
-            Matrix.rotateM(model, 0, yawDegrees, 0f, 1f, 0f)
+            Matrix.rotateM(model, 0, yawDegrees + userRotationDegrees, 0f, 1f, 0f)
 
-            // Draw luminous holographic portal ring on the phone/table surface underneath the caller
+            // Reveal upward from the grounded emitter over 1.2s; clipping avoids the avatar appearing below the surface.
+            val elapsedSeconds = ((System.nanoTime() - anchorCreatedAtNanos).coerceAtLeast(0L) / 1_000_000_000f)
+            val progress = (elapsedSeconds / 1.2f).coerceIn(0f, 1f)
+            val emergence = progress * progress * (3f - 2f * progress)
             drawPortalRing()
+            val emergenceScale = 0.96f + 0.04f * emergence
+            val finalScale = userScale * emergenceScale
+            Matrix.scaleM(model, 0, finalScale, finalScale, finalScale)
 
             Matrix.multiplyMM(mvp, 0, model, 0, modelFit, 0)
             Matrix.multiplyMM(modelView, 0, view, 0, mvp, 0)
@@ -785,6 +882,12 @@ class ArHologramView(
                 parsedModel?.height?.coerceAtLeast(0.001f) ?: 1.72f,
             )
             GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uTime"), arTimeSeconds)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uEmergence"), emergence)
+            GLES20.glUniform3f(
+                GLES20.glGetUniformLocation(modelProgram, "uRoomColor"),
+                roomColor[0], roomColor[1], roomColor[2],
+            )
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uRoomIntensity"), roomIntensity)
             GLES20.glUniform1f(
                 GLES20.glGetUniformLocation(modelProgram, "uSpeaking"),
                 smoothedMouth,
@@ -814,7 +917,7 @@ class ArHologramView(
             GLES20.glCullFace(GLES20.GL_BACK)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
             GLES20.glDisable(GLES20.GL_CULL_FACE)
-            reportStatus("3D AVATAR ANCHORED · TAP TO REPOSITION")
+            reportStatus("AVATAR PLACED · PINCH TO RESIZE · DRAG TO ROTATE · TAP TO MOVE")
         }
 
         private fun drawPortalRing() {
@@ -859,6 +962,25 @@ class ArHologramView(
             GLES20.glUniform1i(GLES20.glGetUniformLocation(bgProgram, "uTex"), 0)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
             GLES20.glEnable(GLES20.GL_BLEND)
+        }
+
+        /** Apply ARCore's per-frame ambient intensity and camera white-balance estimate. */
+        private fun updateRoomLighting(frame: Frame) {
+            try {
+                val estimate = frame.lightEstimate
+                if (estimate.state != com.google.ar.core.LightEstimate.State.VALID) return
+                roomIntensity = estimate.pixelIntensity.coerceIn(0.25f, 2f)
+                val correction = FloatArray(4)
+                estimate.getColorCorrection(correction, 0)
+                val maxChannel = maxOf(correction[0], correction[1], correction[2], 0.001f)
+                for (index in 0..2) {
+                    val target = (correction[index] / maxChannel).coerceIn(0.65f, 1.35f)
+                    roomColor[index] += (target - roomColor[index]) * 0.12f
+                }
+            } catch (error: Throwable) {
+                // Light estimation is optional; keep the calibrated studio fill if unavailable.
+                Timber.d(error, "ARCore ambient light estimate unavailable")
+            }
         }
 
         /**

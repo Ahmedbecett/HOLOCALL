@@ -48,8 +48,11 @@ class SignalingClient(
         /** Peer's live microphone level 0..1 (drives the hologram lip-sync). */
         fun onSpeakingLevel(level: Float) {}
 
-        /** Peer's facial presence: head yaw/roll in degrees (-35..35) + smile 0..1. */
-        fun onPresence(yaw: Float, roll: Float, smile: Float) {}
+        /** Peer's facial presence; newer pose fields are optional for older peers. */
+        fun onPresence(
+            yaw: Float, roll: Float, smile: Float,
+            pitch: Float = 0f, leftEyeOpen: Float = 1f, rightEyeOpen: Float = 1f,
+        ) {}
 
         /** Peer motion frame (Base64 of a binary MotionPacket); null = invalid. */
         fun onMotion(encoded: String) {}
@@ -165,6 +168,9 @@ class SignalingClient(
                 data.optDouble("y", 0.0).toFloat(),
                 data.optDouble("r", 0.0).toFloat(),
                 data.optDouble("s", 0.0).toFloat(),
+                data.optDouble("p", 0.0).toFloat(),
+                data.optDouble("le", 1.0).toFloat(),
+                data.optDouble("re", 1.0).toFloat(),
             )
         }
         on("presence-request") { args ->
@@ -243,13 +249,19 @@ class SignalingClient(
     }
 
     /** Facial presence (head yaw/roll degrees, smile 0..1) for the peer hologram. */
-    fun sendPresence(roomId: String, yaw: Float, roll: Float, smile: Float) {
+    fun sendPresence(
+        roomId: String, yaw: Float, roll: Float, smile: Float,
+        pitch: Float = 0f, leftEyeOpen: Float = 1f, rightEyeOpen: Float = 1f,
+    ) {
         emit(
             "presence",
             roomId,
             "y" to yaw.toDouble(),
             "r" to roll.toDouble(),
             "s" to smile.toDouble(),
+            "p" to pitch.toDouble(),
+            "le" to leftEyeOpen.toDouble(),
+            "re" to rightEyeOpen.toDouble(),
         )
     }
 

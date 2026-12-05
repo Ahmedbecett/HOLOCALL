@@ -573,6 +573,9 @@ object GlbParser {
          * legs and head drive the body.
          */
         jointRotations: Map<String, FloatArray>? = null,
+        headPitchDegrees: Float = 0f,
+        leftEyeOpen: Float = 1f,
+        rightEyeOpen: Float = 1f,
     ): Int {
         val vertexCount = model.primitives.sumOf { it.positions.size / 3 }
         require(output.size >= vertexCount * 10) { "Pose buffer is too small" }
@@ -591,6 +594,9 @@ object GlbParser {
                     headYawDegrees,
                     headRollDegrees,
                     jointRotations,
+                    headPitchDegrees,
+                    leftEyeOpen,
+                    rightEyeOpen,
                 )
             } else {
                 null
@@ -675,6 +681,9 @@ object GlbParser {
         headYawDegrees: Float,
         headRollDegrees: Float,
         jointRotations: Map<String, FloatArray>? = null,
+        headPitchDegrees: Float = 0f,
+        leftEyeOpen: Float = 1f,
+        rightEyeOpen: Float = 1f,
     ): FloatArray {
         val nodeCount = rig.nodes.size
         val translations = Array(nodeCount) { rig.nodes[it].translation.copyOf() }
@@ -703,6 +712,9 @@ object GlbParser {
 
         val yaw = Math.toRadians(headYawDegrees.toDouble()).toFloat()
         val roll = Math.toRadians(headRollDegrees.toDouble()).toFloat()
+        val pitch = Math.toRadians(headPitchDegrees.coerceIn(-25f, 25f).toDouble()).toFloat()
+        val leftBlink = (1f - leftEyeOpen.coerceIn(0f, 1f))
+        val rightBlink = (1f - rightEyeOpen.coerceIn(0f, 1f))
         val jawAngle = speakingLevel.coerceIn(0f, 1f) *
             (0.06f + 0.15f * (0.5f + 0.5f * kotlin.math.sin(timeSeconds * 17f)))
         for (nodeIndex in rig.nodes.indices) {
@@ -712,7 +724,13 @@ object GlbParser {
                     val rollRotation = axisAngleQuaternion(0f, 0f, 1f, roll)
                     rotations[nodeIndex] = multiplyQuaternions(
                         rotations[nodeIndex],
-                        multiplyQuaternions(yawRotation, rollRotation),
+                        multiplyQuaternions(
+                            yawRotation,
+                            multiplyQuaternions(
+                                rollRotation,
+                                axisAngleQuaternion(1f, 0f, 0f, pitch),
+                            ),
+                        ),
                     )
                 }
                 "jaw", "jaw_joint" -> {
@@ -720,6 +738,21 @@ object GlbParser {
                         rotations[nodeIndex],
                         axisAngleQuaternion(1f, 0f, 0f, jawAngle),
                     )
+                }
+                else -> {
+                    val name = rig.nodes[nodeIndex].name.lowercase().replace("_", "").replace("-", "")
+                    val hasLidOrBlink = name.contains("eyelid") || name.contains("eyeblink") || name.contains("blink")
+                    val blink = when {
+                        name.contains("left") && hasLidOrBlink -> leftBlink
+                        name.contains("right") && hasLidOrBlink -> rightBlink
+                        else -> 0f
+                    }
+                    if (blink > 0f) {
+                        rotations[nodeIndex] = multiplyQuaternions(
+                            rotations[nodeIndex],
+                            axisAngleQuaternion(1f, 0f, 0f, blink * 0.35f),
+                        )
+                    }
                 }
             }
         }

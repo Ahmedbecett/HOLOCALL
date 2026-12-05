@@ -170,6 +170,9 @@ class CallActivity : ComponentActivity() {
     private val peerPresenceYaw = mutableStateOf(0f)
     private val peerPresenceRoll = mutableStateOf(0f)
     private val peerPresenceSmile = mutableStateOf(0f)
+    private val peerPresencePitch = mutableStateOf(0f)
+    private val peerLeftEyeOpen = mutableStateOf(1f)
+    private val peerRightEyeOpen = mutableStateOf(1f)
     private val remoteVideoTrackState = mutableStateOf<org.webrtc.VideoTrack?>(null)
 
     // Phase C — Holographic Presence: live segmented cut-out of the REMOTE
@@ -433,6 +436,7 @@ class CallActivity : ComponentActivity() {
                                             setModelUrl(callData.remoteAvatarUrl)
                                             setSpeakingLevel(peerSpeakingLevel.value)
                                             setPresence(peerPresenceYaw.value, peerPresenceRoll.value)
+                                            setFacialPose(peerPresencePitch.value, peerLeftEyeOpen.value, peerRightEyeOpen.value)
                                             setPeerMouthOpen(peerMouthState.value)
                                         }
                                     },
@@ -440,6 +444,7 @@ class CallActivity : ComponentActivity() {
                                         view.setModelUrl(callData.remoteAvatarUrl)
                                         view.setSpeakingLevel(peerSpeakingLevel.value)
                                         view.setPresence(peerPresenceYaw.value, peerPresenceRoll.value)
+                                        view.setFacialPose(peerPresencePitch.value, peerLeftEyeOpen.value, peerRightEyeOpen.value)
                                         view.setPeerMouthOpen(peerMouthState.value)
                                     },
                                 )
@@ -809,14 +814,23 @@ class CallActivity : ComponentActivity() {
                     peerPresenceYaw.value = packet.headYaw
                     peerPresenceRoll.value = packet.headRoll
                     peerPresenceSmile.value = packet.mouthSmile
+                    peerPresencePitch.value = packet.headPitch
+                    peerLeftEyeOpen.value = (1f - packet.eyeBlinkLeft).coerceIn(0f, 1f)
+                    peerRightEyeOpen.value = (1f - packet.eyeBlinkRight).coerceIn(0f, 1f)
                 }
             }
 
-            override fun onPresence(yaw: Float, roll: Float, smile: Float) {
+            override fun onPresence(
+                yaw: Float, roll: Float, smile: Float,
+                pitch: Float, leftEyeOpen: Float, rightEyeOpen: Float,
+            ) {
                 runOnUiThread {
                     peerPresenceYaw.value = yaw
                     peerPresenceRoll.value = roll
                     peerPresenceSmile.value = smile
+                    peerPresencePitch.value = pitch
+                    peerLeftEyeOpen.value = leftEyeOpen
+                    peerRightEyeOpen.value = rightEyeOpen
                 }
             }
 
@@ -883,13 +897,14 @@ class CallActivity : ComponentActivity() {
         // and relayed to the peer. Failure disables the feature, never the call.
         startMotionEngine(id, client)
 
-        // Facial presence (Phase B2): the local face (from the very frames
-        // the call sends) drives the peer's hologram head + smile.
-        // When the motion engine is running it carries the same head/face data in
-        // a richer packet, so the older presence stream is muted to avoid two
-        // sources fighting over the peer's head on every frame.
-        faceSink = FaceTrackingSink { yaw, roll, smile ->
-            if (motionStatusState.value != "ready") client.sendPresence(id, yaw, roll, smile)
+        // Facial presence (Phase B2): ML Kit supplements the motion packets
+        // with head pitch and per-eye openness for rigs that expose eyelid joints.
+        faceSink = FaceTrackingSink { yaw, roll, smile, pitch, leftEyeOpen, rightEyeOpen ->
+            // Keep the low-rate signaling fallback compatible while forwarding
+            // pitch and eye openness when the richer motion tracker is unavailable.
+            if (motionStatusState.value != "ready") {
+                client.sendPresence(id, yaw, roll, smile, pitch, leftEyeOpen, rightEyeOpen)
+            }
         }
         webrtcManager.addLocalFrameSink(faceSink!!)
 

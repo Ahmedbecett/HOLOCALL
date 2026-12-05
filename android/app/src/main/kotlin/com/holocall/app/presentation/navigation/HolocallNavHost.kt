@@ -591,6 +591,11 @@ fun navigateToTab(
                 onBack = { navController.popBackStack() },
                 onCreateAvatar = { navController.navigate(MainRoutes.AvatarCreation.route) },
                 onCustomizeAvatar = { navController.navigate(MainRoutes.AvatarCustomization.route) },
+                onPreviewInAr = {
+                    navController.context.startActivity(
+                        android.content.Intent(navController.context, com.holocall.app.presentation.call.HologramPreviewActivity::class.java),
+                    )
+                },
             )
         }
     }

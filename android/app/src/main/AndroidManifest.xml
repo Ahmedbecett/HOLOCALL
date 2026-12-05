@@ -67,6 +67,13 @@
             android:exported="false"
             android:theme="@style/Theme.HOLOCALL" />
 
+        <!-- Private AR sandbox to preview the user's own hologram before calls. -->
+        <activity
+            android:name=".presentation.call.HologramPreviewActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout"
+            android:theme="@style/Theme.HOLOCALL" />
+
         <!-- Call Activity -->
         <activity
             android:name=".presentation.call.CallActivity"

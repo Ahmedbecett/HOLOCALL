@@ -422,7 +422,10 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   @SubscribeMessage('presence')
   handlePresence(
     @ConnectedSocket() client: AuthenticatedSocket,
-    @MessageBody() data: { roomId: string; y: number; r: number; s: number },
+    @MessageBody() data: {
+      roomId: string; y: number; r: number; s: number;
+      p?: number; le?: number; re?: number;
+    },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };
     if (!this.isJoinedRoom(client, data?.roomId)) {
@@ -437,6 +440,9 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       y: clamp(data?.y, -45, 45),
       r: clamp(data?.r, -45, 45),
       s: clamp(data?.s, 0, 1),
+      p: clamp(data?.p, -25, 25),
+      le: typeof data?.le === 'number' ? clamp(data.le, 0, 1) : 1,
+      re: typeof data?.re === 'number' ? clamp(data.re, 0, 1) : 1,
       from: client.data.userId,
     });
   }

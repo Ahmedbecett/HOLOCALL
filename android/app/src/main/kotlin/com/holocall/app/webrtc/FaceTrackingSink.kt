@@ -22,12 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Phase B2 — live facial presence.
  *
  * Sits on the LOCAL WebRTC video track (CPU I420 frames from the Camera1
- * capturer), samples ~4 fps, detects the local user's head yaw / roll /
- * smile with ML Kit (bundled model, no Play Services needed) and reports
- * it so the PEER's hologram mirrors the real person:
+ * capturer), samples ~4 fps, detects the local user's head yaw / pitch / roll,
+ * eye openness and smile with ML Kit (bundled model, no Play Services needed)
+ * and reports subtle facial motion for the PEER's hologram:
  *
  * camera frames -> I420 -> NV21 -> JPEG -> Bitmap -> ML Kit
- *                 -> (eulerY, eulerZ, smilingProbability)
+ *                 -> (eulerY, eulerX, eulerZ, eye openness, smile)
  *
  * Work is capped at ~4 samples/second and has a single-frame in-flight guard,
  * so slower phones drop stale samples instead of building a memory/CPU queue.
@@ -39,7 +39,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * updates are sent — the call and hologram keep working.
  */
 class FaceTrackingSink(
-    private val onPresence: (yaw: Float, roll: Float, smile: Float) -> Unit,
+    private val onPresence: (
+        yaw: Float, roll: Float, smile: Float,
+        pitch: Float, leftEyeOpen: Float, rightEyeOpen: Float,
+    ) -> Unit,
 ) : VideoSink {
 
     private val detector by lazy {
@@ -131,7 +134,10 @@ class FaceTrackingSink(
                             val yaw = face.headEulerAngleY.coerceIn(-35f, 35f)
                             val roll = face.headEulerAngleZ.coerceIn(-35f, 35f)
                             val smile = (face.smilingProbability ?: 0f).coerceIn(0f, 1f)
-                            onPresence(yaw, roll, smile)
+                            val pitch = face.headEulerAngleX.coerceIn(-25f, 25f)
+                            val leftEyeOpen = (face.leftEyeOpenProbability ?: 1f).coerceIn(0f, 1f)
+                            val rightEyeOpen = (face.rightEyeOpenProbability ?: 1f).coerceIn(0f, 1f)
+                            onPresence(yaw, roll, smile, pitch, leftEyeOpen, rightEyeOpen)
                         }
                         .addOnFailureListener { Timber.w("FaceTracking: ${it.message}") }
                         .addOnCompleteListener {
