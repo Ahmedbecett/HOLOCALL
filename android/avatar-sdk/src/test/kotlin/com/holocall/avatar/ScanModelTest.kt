@@ -4,9 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
 import java.io.File
-import javax.imageio.ImageIO
 
 /**
  * Parses the REAL asset that ships in the APK
@@ -64,31 +62,47 @@ class ScanModelTest {
                 (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()),
         )
 
-        // Guard against accidentally packing the purple tangent-space normal map
-        // as baseColorTexture (which turns the human monochrome blue/purple).
-        val decoded = ImageIO.read(ByteArrayInputStream(bytes))
-        assertNotNull("base-colour texture must decode cleanly", decoded)
-        assertTrue("texture must be high resolution (>= 1024px)", decoded.width >= 1024 && decoded.height >= 1024)
-        var rSum = 0L; var gSum = 0L; var bSum = 0L; var samples = 0
-        var y = 0
-        while (y < decoded.height) {
-            var x = 0
-            while (x < decoded.width) {
-                val rgb = decoded.getRGB(x, y)
-                rSum += (rgb shr 16) and 0xFF
-                gSum += (rgb shr 8) and 0xFF
-                bSum += rgb and 0xFF
-                samples++
-                x += 32
-            }
-            y += 32
-        }
-        val meanR = rSum.toDouble() / samples
-        val meanB = bSum.toDouble() / samples
+        // Guard against accidentally packing the flat ~38 KB purple normal map
+        // as baseColorTexture: the real photographic skin/clothing albedo is
+        // high-resolution (2048x2048 POT for GLES2 mipmaps) and richly detailed.
+        val dims = readJpegDimensions(bytes)
+        assertNotNull("base-colour JPEG dimensions must parse cleanly", dims)
+        val (w, h) = dims!!
+        assertTrue("texture must be high resolution (>= 1024px, got ${w}x${h})", w >= 1024 && h >= 1024)
+        assertTrue("texture must be power-of-two for GLES2 mipmaps (${w}x${h})", (w and (w - 1)) == 0 && (h and (h - 1)) == 0)
         assertTrue(
-            "embedded texture looks like a blue/purple normal map (meanR=$meanR, meanB=$meanB)",
-            !(meanB > 180.0 && (meanB - meanR) > 60.0),
+            "texture payload too uniform/small for photographic albedo (${bytes.size} bytes — check it is not a normal map)",
+            bytes.size > 150_000,
         )
+    }
+
+    /** Minimal pure-Kotlin JPEG SOF0/SOF2 dimension reader (no javax.imageio needed on Android classpath). */
+    private fun readJpegDimensions(data: ByteArray): Pair<Int, Int>? {
+        if (data.size < 4 || data[0] != 0xFF.toByte() || data[1] != 0xD8.toByte()) return null
+        var i = 2
+        while (i + 4 < data.size) {
+            if (data[i] != 0xFF.toByte()) {
+                i++
+                continue
+            }
+            while (i < data.size && data[i] == 0xFF.toByte()) i++
+            if (i >= data.size) break
+            val marker = data[i].toInt() and 0xFF
+            i++
+            if (marker == 0xD9 || marker == 0xDA) break
+            if (i + 2 > data.size) break
+            val len = ((data[i].toInt() and 0xFF) shl 8) or (data[i + 1].toInt() and 0xFF)
+            if (len < 2 || i + len > data.size) break
+            // SOF0 (baseline) or SOF2 (progressive)
+            if (marker == 0xC0 || marker == 0xC2) {
+                if (i + 7 > data.size) return null
+                val height = ((data[i + 3].toInt() and 0xFF) shl 8) or (data[i + 4].toInt() and 0xFF)
+                val width = ((data[i + 5].toInt() and 0xFF) shl 8) or (data[i + 6].toInt() and 0xFF)
+                return width to height
+            }
+            i += len
+        }
+        return null
     }
 
     @Test
