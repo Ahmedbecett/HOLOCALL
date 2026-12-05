@@ -117,8 +117,9 @@ describe('AvatarsService (zero-Redis / zero-S3 serverless reconstruction)', () =
       consentVersion: 'v1',
     });
 
-    expect(created.jobStatus).toBe('PROCESSING');
-    expect(created.providerJobId).toBe('tripo:mesh-task-1');
+    expect(created).not.toBeNull();
+    expect(created!.jobStatus).toBe('PROCESSING');
+    expect(created!.providerJobId).toBe('tripo:mesh-task-1');
     expect(queue.add).not.toHaveBeenCalled();
 
     // Step 2: Poll -> mesh finished -> starts Tripo rigging

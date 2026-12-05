@@ -455,7 +455,7 @@ export class AvatarsService {
             kind: 'avatar_glb',
             mime: 'model/gltf-binary',
             size: modelSize,
-            data: new Uint8Array(glbBuffer),
+            data: glbBuffer,
           },
           select: { id: true },
         });
