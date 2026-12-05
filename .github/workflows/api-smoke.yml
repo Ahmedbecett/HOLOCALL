@@ -372,9 +372,15 @@ jobs:
             AIS=$(curl -sS -m 60 -o /tmp/ai_status.json -w "%{http_code}" "$VER/api/v1/ai/status" -H "Authorization: Bearer $TOK")
             AIT=$(curl -sS -m 60 -o /tmp/ai_tr.json -w "%{http_code}" -X POST "$VER/api/v1/ai/translate" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" -d '{"text":"Hello world","target":"Arabic"}')
             AIOK=$(python3 -c "import json;d=json.load(open('/tmp/ai_tr.json')) if open('/tmp/ai_tr.json').read().startswith('{') else {};print(1 if d.get('ok') else 0)" 2>/dev/null || echo 0)
-            echo "ai-status=$AIS ai-translate=$AIT ok=$AIOK"
-            echo "E2E me=$MEC contacts=$CTC conversations=$COC moment-create=$MOP moment-list=$MOL(moment=$MOMOK) chat=$CNVC send=$SNDC read-all=$RDC msg-persisted=$MSC ai=$AIS/$AIT(ok=$AIOK)"
-            echo "::notice::E2E FLOW~users/me: $MEC~contacts: $CTC~conversations list: $COC~moment create: $MOP~moment list: $MOL (found=$MOMOK)~chat open: $CNVC~msg send: $SNDC~read-all: $RDC~msg persisted: $MSC~ai-status: $AIS~ai-translate: $AIT (ok=$AIOK)"
+            # ==== TURN ICE + SUBSCRIPTIONS + AVATAR DESCRIPTION PROBES ====
+            ICEC=$(curl -sS -m 60 -o /tmp/ice.json -w "%{http_code}" "$VER/api/v1/ice-servers" -H "Authorization: Bearer $TOK")
+            TURNOK=$(python3 -c "import json;d=json.load(open('/tmp/ice.json')) if open('/tmp/ice.json').read().startswith('{') else {};print(str(d.get('turnAvailable',False))+'/'+str(d.get('provider','?')))" 2>/dev/null || echo "parse-err")
+            SUBC=$(curl -sS -m 60 -o /tmp/subs.json -w "%{http_code}" "$VER/api/v1/subscriptions/plans")
+            SUBME=$(curl -sS -m 60 -o /tmp/subme.json -w "%{http_code}" "$VER/api/v1/subscriptions/me" -H "Authorization: Bearer $TOK")
+            AVD=$(curl -sS -m 60 -o /tmp/avd.json -w "%{http_code}" -X POST "$VER/api/v1/avatars/me/customization/from-description" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" -d '{"description":"casual dark blue jacket and glasses in studio"}')
+            echo "ai-status=$AIS ai-translate=$AIT ok=$AIOK ice=$ICEC($TURNOK) subs=$SUBC/$SUBME avatar-desc=$AVD"
+            echo "E2E me=$MEC contacts=$CTC conversations=$COC moment-create=$MOP moment-list=$MOL(moment=$MOMOK) chat=$CNVC send=$SNDC read-all=$RDC msg-persisted=$MSC ai=$AIS/$AIT(ok=$AIOK) turn=$ICEC($TURNOK) subs=$SUBC/$SUBME avdesc=$AVD"
+            echo "::notice::E2E FLOW~users/me: $MEC~contacts: $CTC~conversations list: $COC~moment create: $MOP~moment list: $MOL (found=$MOMOK)~chat open: $CNVC~msg send: $SNDC~read-all: $RDC~msg persisted: $MSC~ai-status: $AIS~ai-translate: $AIT (ok=$AIOK)~ice-servers: $ICEC ($TURNOK)~subscriptions: $SUBC/$SUBME~avatar-from-desc: $AVD"
 
             # PASSWORD RECOVERY step 1 (code delivery: email or push)
             FPR=$(curl -sS -m 60 -o /tmp/fpr.json -w "%{http_code}" -X POST "$VER/api/v1/auth/forgot-password" \

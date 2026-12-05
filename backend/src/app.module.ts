@@ -24,6 +24,7 @@ import { IceModule } from './ice/ice.module';
 import { OpsModule } from './ops/ops.module';
 import { CompanionModule } from './companion/companion.module';
 import { MediaModule } from './media/media.module';
+import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { validationSchema } from './config/validation.schema';
 
 @Module({
@@ -86,6 +87,7 @@ import { validationSchema } from './config/validation.schema';
     OpsModule,
     CompanionModule,
     MediaModule,
+    SubscriptionsModule,
   ],
 })
 export class AppModule {}

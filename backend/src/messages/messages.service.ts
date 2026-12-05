@@ -122,6 +122,8 @@ export class MessagesService {
         id: conv.id,
         conversationType: conv.conversationType,
         otherUser: otherMember?.user || null,
+        members: conv.members.map((m) => m.user),
+        memberCount: conv.members.length,
         lastMessage: lastMessage
           ? {
               id: lastMessage.id,
@@ -771,5 +773,84 @@ export class MessagesService {
       data: { pinnedAt: pinned ? new Date() : null },
     });
     return { conversationId, pinned };
+  }
+
+  /** Add an accepted friend to an existing GROUP conversation. */
+  async addGroupMember(userId: string, conversationId: string, memberUserId: string) {
+    if (!memberUserId || memberUserId === userId) {
+      throw new BadRequestException('A valid friend userId is required');
+    }
+
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, members: { some: { userId } } },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (conversation.conversationType !== 'GROUP') {
+      throw new BadRequestException('Members can only be added to GROUP conversations');
+    }
+    if (conversation.members.some((m) => m.userId === memberUserId)) {
+      return { conversationId, userId: memberUserId, added: false };
+    }
+
+    const [friendship, targetUser, block] = await Promise.all([
+      this.prisma.friendship.findFirst({
+        where: {
+          status: 'ACCEPTED',
+          OR: [
+            { requesterId: userId, receiverId: memberUserId },
+            { receiverId: userId, requesterId: memberUserId },
+          ],
+        },
+        select: { id: true },
+      }),
+      this.prisma.user.findFirst({
+        where: { id: memberUserId, accountStatus: 'ACTIVE' },
+        select: { id: true },
+      }),
+      this.prisma.block.findFirst({
+        where: {
+          OR: [
+            { blockerId: userId, blockedUserId: memberUserId },
+            { blockedUserId: userId, blockerId: memberUserId },
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!targetUser) throw new NotFoundException('User not found or inactive');
+    if (!friendship) throw new BadRequestException('Group members must be accepted friends');
+    if (block) throw new ForbiddenException('A blocked user cannot be added to this group');
+
+    await this.prisma.conversationMember.create({
+      data: { conversationId, userId: memberUserId },
+    });
+
+    this.notifications
+      .createNotification(memberUserId, 'MESSAGE', 'Group Chat', 'You were added to a group chat', {
+        conversationId,
+      })
+      .catch(() => undefined);
+
+    return { conversationId, userId: memberUserId, added: true };
+  }
+
+  /** Leave a GROUP conversation (removes the caller's membership). */
+  async leaveGroup(userId: string, conversationId: string) {
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, members: { some: { userId } } },
+      select: { id: true, conversationType: true },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (conversation.conversationType !== 'GROUP') {
+      throw new BadRequestException('Cannot leave a direct 1-to-1 conversation');
+    }
+
+    await this.prisma.conversationMember.deleteMany({
+      where: { conversationId, userId },
+    });
+
+    return { conversationId, left: true };
   }
 }

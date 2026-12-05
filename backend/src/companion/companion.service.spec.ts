@@ -80,4 +80,12 @@ describe('CompanionService (SYSTEM A — AI digital human)', () => {
     expect(prompt).toContain('Never claim to be a real human');
     expect(prompt).toContain('device language is "en"');
   });
+
+  it('caps overly long model replies to MAX_REPLY_CHARS (600) for clean TTS playback', async () => {
+    const veryLong = 'Hello world! '.repeat(100); // > 1200 chars
+    const service = new CompanionService(fakeGemini({ configured: true, output: veryLong }));
+    const out = await service.reply('nova', [{ role: 'user', text: 'tell me everything' }], 'en');
+    expect(out?.ok).toBe(true);
+    expect(out!.reply.length).toBeLessThanOrEqual(600);
+  });
 });

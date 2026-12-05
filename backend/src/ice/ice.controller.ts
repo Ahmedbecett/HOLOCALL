@@ -1,6 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { IceService } from './ice.service';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 
 /**
  * GET /api/v1/ice-servers
@@ -20,7 +21,7 @@ export class IceController {
   @ApiOperation({
     summary: 'WebRTC ICE servers (STUN + TURN UDP/TCP/TLS) for the authenticated caller',
   })
-  getIceServers() {
-    return this.iceService.getIceServers();
+  getIceServers(@CurrentUser('id') userId?: string) {
+    return this.iceService.getIceServers(userId);
   }
 }

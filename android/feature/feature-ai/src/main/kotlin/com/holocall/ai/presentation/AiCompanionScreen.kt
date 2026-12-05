@@ -65,8 +65,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holocall.avatar.HologramAvatar
+import com.holocall.avatar.ScanMotion
 import com.holocall.avatar.ViewMode
 import com.holocall.design.theme.HolocallColors
+import androidx.compose.foundation.clickable
 
 /**
  * SYSTEM A — the HOLOCALL AI digital human.
@@ -166,53 +168,76 @@ fun AiCompanionScreen(
             )
         }
 
-        // ---------------- Natural head motion (SYSTEM A) ----------------
-        // The AI character breathes and moves its head while talking, driven by
-        // the same real audio amplitude that drives the jaw. It is a slow sway,
-        // not a cosmetic trick: the values go into the rig's head bone.
+        // ---------------- Intelligent conversational motion (SYSTEM A) ----------------
+        // Drives head nods/tilts/shakes, upper-torso lean, and arm/forearm emphasis
+        // from the active phase (listening / thinking / speaking / idle), message
+        // semantics (question / answer / greeting / agreement / empathy), and real
+        // TTS audio amplitude.
         val liveAmplitude by rememberUpdatedState(state.amplitude)
-        var headYaw by remember { mutableStateOf(0f) }
-        var headRoll by remember { mutableStateOf(0f) }
+        val liveListening by rememberUpdatedState(state.listening)
+        val liveSending by rememberUpdatedState(state.sending)
+        val liveSpeaking by rememberUpdatedState(state.speaking)
+        val liveIntent by rememberUpdatedState(state.activeIntent)
+        val liveCueId by rememberUpdatedState(state.motionCueId)
+        val liveUserTyping by rememberUpdatedState(input.isNotBlank())
+        var currentMotion by remember { mutableStateOf(ScanMotion()) }
+        var viewMode by rememberSaveable { mutableStateOf(ViewMode.HALF_BODY) }
+
         LaunchedEffect(Unit) {
             val startedAt = System.nanoTime()
+            var phaseStartedAt = startedAt
+            var lastPhase = ConversationPhase.IDLE
+            var lastCue = -1L
             while (true) {
                 withFrameNanos { frame ->
+                    val phase = when {
+                        liveListening -> ConversationPhase.LISTENING
+                        liveSending -> ConversationPhase.THINKING
+                        liveSpeaking -> ConversationPhase.SPEAKING
+                        else -> ConversationPhase.IDLE
+                    }
+                    if (phase != lastPhase || liveCueId != lastCue) {
+                        phaseStartedAt = frame
+                        lastPhase = phase
+                        lastCue = liveCueId
+                    }
                     val t = (frame - startedAt) / 1_000_000_000f
-                    val energy = 0.3f + 0.7f * liveAmplitude.coerceIn(0f, 1f)
-                    headYaw = (kotlin.math.sin(t * 0.9f) * 12f + kotlin.math.sin(t * 2.1f) * 4f) * energy
-                    headRoll = kotlin.math.sin(t * 0.63f + 1.2f) * 6f * energy
+                    val phaseElapsed = (frame - phaseStartedAt) / 1_000_000_000f
+                    currentMotion = AiMotionDirector.evaluate(
+                        timeSec = t,
+                        phaseElapsedSec = phaseElapsed,
+                        phase = phase,
+                        activeIntent = liveIntent,
+                        speakingAmplitude = liveAmplitude,
+                        userTyping = liveUserTyping,
+                    )
                 }
             }
         }
 
-        // ---------------- 3D stage (real 3D mesh + audio-driven lips) ----------------
+        // ---------------- 3D stage (real photorealistic human + intelligent motion) ----------------
         var glError by remember { mutableStateOf<String?>(null) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(292.dp)
+                .height(316.dp)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(HolocallColors.SurfaceDark),
         ) {
             HologramAvatar(
-                // A REAL rigged human body per companion (head, face, torso,
-                // arms, legs) built by PersonaHumanoid — no GLB needed, no beam.
                 modelUrl = null,
                 personaId = (persona?.id ?: state.personaId).ifBlank { "NOVA" },
-                // Real scanned person (man-in-t-shirt.glb, decimated + textured
-                // for Android). The procedural persona body stays as the
-                // fallback if this asset ever fails to load.
                 scanAsset = "models/man-in-t-shirt-lite.glb",
-                speaking = false, // amplitude drives the mouth below, not a fake toggle
+                speaking = false, // real WAV RMS envelope drives the jaw cleanly
                 speakingLevel = state.amplitude,
-                presenceYaw = headYaw,
-                presenceRoll = headRoll,
+                scanMotion = currentMotion,
+                photoreal = true,
                 onStageFailure = { reason -> glError = reason },
-                viewMode = ViewMode.FULL_BODY,
+                viewMode = viewMode,
                 backgroundStyle = persona?.palette ?: 0,
-                autoRotate = true,
-                effectsEnabled = true,
+                autoRotate = false,
+                effectsEnabled = false,
                 modifier = Modifier.fillMaxSize(),
             )
             glError?.let { reason ->
@@ -248,23 +273,49 @@ fun AiCompanionScreen(
                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Never advertise "ready" while the GL stage is down: the chip
-                // used to say جاهز over a black rectangle.
                 StageChip(
                     text = when {
                         glError != null -> "محرك العرض متوقف"
-                        state.speaking && state.lipSyncActive -> "صوت + مزامنة شفاه"
+                        state.listening -> state.partialText.ifBlank { "يستمع…" }
+                        state.sending -> "يفكّر…"
+                        state.speaking && state.lipSyncActive -> "يتحدّث · مزامنة شفاه"
+                        state.speaking -> "يتحدّث"
                         else -> "جاهز"
                     },
                     color = when {
                         glError != null -> HolocallColors.Error
+                        state.listening -> HolocallColors.Warning
+                        state.sending -> HolocallColors.PrimaryPurple
                         state.speaking -> HolocallColors.PrimaryBlue
                         else -> HolocallColors.Success
                     },
                 )
-                if (state.listening) {
-                    StageChip(text = state.partialText.ifBlank { "يستمع…" }, color = HolocallColors.Warning)
-                }
+            }
+            // Quick camera framing switcher (Half-body / Full-body / Close-up Face).
+            Surface(
+                color = Color.Black.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .clickable {
+                        viewMode = when (viewMode) {
+                            ViewMode.HALF_BODY -> ViewMode.FULL_BODY
+                            ViewMode.FULL_BODY -> ViewMode.HEAD_ONLY
+                            ViewMode.HEAD_ONLY -> ViewMode.HALF_BODY
+                        }
+                    },
+            ) {
+                Text(
+                    text = when (viewMode) {
+                        ViewMode.HALF_BODY -> "نصف الجسم"
+                        ViewMode.FULL_BODY -> "كامل الجسم"
+                        ViewMode.HEAD_ONLY -> "الوجه"
+                    },
+                    color = HolocallColors.TextPrimary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                )
             }
             if (state.loadingPersonas) {
                 CircularProgressIndicator(

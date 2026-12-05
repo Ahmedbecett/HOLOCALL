@@ -135,7 +135,7 @@ export class GeminiService {
     this.fallbackModels = this.configService
       .get<string>(
         'GEMINI_MODEL_FALLBACKS',
-        'gemini-3.8-flash',  // 2.5-flash / 2.0-flash-001 answer 404 for this key
+        'gemini-2.5-flash,gemini-2.5-flash-lite,gemini-2.0-flash',
       )
       .split(',')
       .map((entry) => entry.trim())

@@ -228,6 +228,16 @@ class ArHologramView(
         private val depthUvTransform = FloatArray(9)
         private val depthUvInput = floatBufferOf(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f))
         private val depthUvOutput = floatBufferOf(FloatArray(6))
+        private val cameraQuadBuffer = floatBufferOf(
+            floatArrayOf(
+                -1f, -1f, 0f, 1f,
+                1f, -1f, 1f, 1f,
+                -1f, 1f, 0f, 0f,
+                -1f, 1f, 0f, 0f,
+                1f, -1f, 1f, 1f,
+                1f, 1f, 1f, 0f,
+            ),
+        )
         private var viewportWidth = 1
         private var viewportHeight = 1
         private var bgProgram = -1
@@ -728,16 +738,7 @@ class ArHologramView(
 
         private fun drawCamera() {
             GLES20.glUseProgram(bgProgram)
-            val quad = floatBufferOf(
-                floatArrayOf(
-                    -1f, -1f, 0f, 1f,
-                    1f, -1f, 1f, 1f,
-                    -1f, 1f, 0f, 0f,
-                    -1f, 1f, 0f, 0f,
-                    1f, -1f, 1f, 1f,
-                    1f, 1f, 1f, 0f,
-                ),
-            )
+            val quad = cameraQuadBuffer
             val posLoc = GLES20.glGetAttribLocation(bgProgram, "aPos")
             val uvLoc = GLES20.glGetAttribLocation(bgProgram, "aUV")
             quad.position(0)

@@ -36,7 +36,7 @@ object GlbParser {
     /** Avatar payloads are deliberately small; these caps also bound CPU-skinning cost. */
     private const val MAX_VERTICES = 120_000
     private const val MAX_TRIANGLES = 40_000
-    private const val MAX_ACCESSOR_ELEMENTS = 250_000
+    private const val MAX_ACCESSOR_ELEMENTS = 450_000
     /** A photogrammetry scan is bigger than an avatar: allow it, but bounded. */
     /**
      * GLES2 only guarantees UNSIGNED_SHORT indices, so a scan must fit in
@@ -419,26 +419,32 @@ object GlbParser {
         val uvs = readUv(gltf, bin, attributes.optInt("TEXCOORD_0", -1), vertexCount)
             ?: FloatArray(vertexCount * 2)
 
-        // Smooth normals (the exported scan carries none): area-weighted
-        // accumulation, then normalisation, then a degenerate fallback.
-        val normals = FloatArray(vertexCount * 3)
-        var t = 0
-        while (t < indexList.size) {
-            val a = indexList[t] * 3
-            val b = indexList[t + 1] * 3
-            val c = indexList[t + 2] * 3
-            val ax = positions[a]; val ay = positions[a + 1]; val az = positions[a + 2]
-            val e1x = positions[b] - ax; val e1y = positions[b + 1] - ay; val e1z = positions[b + 2] - az
-            val e2x = positions[c] - ax; val e2y = positions[c + 1] - ay; val e2z = positions[c + 2] - az
-            val nx = e1y * e2z - e1z * e2y
-            val ny = e1z * e2x - e1x * e2z
-            val nz = e1x * e2y - e1y * e2x
-            for (vertex in intArrayOf(indexList[t], indexList[t + 1], indexList[t + 2])) {
-                normals[vertex * 3] += nx
-                normals[vertex * 3 + 1] += ny
-                normals[vertex * 3 + 2] += nz
+        // Prefer welded smooth normals embedded in the GLB (eliminates lighting
+        // creases across UV island seams); fall back to area-weighted normals.
+        val embeddedNormals = attributes.optInt("NORMAL", -1)
+            .takeIf { it >= 0 }
+            ?.let { runCatching { readVec3(gltf, bin, it, IDENTITY) }.getOrNull() }
+            ?.takeIf { it.size == vertexCount * 3 }
+
+        val normals = embeddedNormals ?: FloatArray(vertexCount * 3).also { computed ->
+            var t = 0
+            while (t < indexList.size) {
+                val a = indexList[t] * 3
+                val b = indexList[t + 1] * 3
+                val c = indexList[t + 2] * 3
+                val ax = positions[a]; val ay = positions[a + 1]; val az = positions[a + 2]
+                val e1x = positions[b] - ax; val e1y = positions[b + 1] - ay; val e1z = positions[b + 2] - az
+                val e2x = positions[c] - ax; val e2y = positions[c + 1] - ay; val e2z = positions[c + 2] - az
+                val nx = e1y * e2z - e1z * e2y
+                val ny = e1z * e2x - e1x * e2z
+                val nz = e1x * e2y - e1y * e2x
+                for (vertex in intArrayOf(indexList[t], indexList[t + 1], indexList[t + 2])) {
+                    computed[vertex * 3] += nx
+                    computed[vertex * 3 + 1] += ny
+                    computed[vertex * 3 + 2] += nz
+                }
+                t += 3
             }
-            t += 3
         }
         var v = 0
         while (v < vertexCount) {

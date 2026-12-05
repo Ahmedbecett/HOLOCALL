@@ -42,6 +42,8 @@ fun HologramAvatar(
     presenceYaw: Float = 0f,
     presenceRoll: Float = 0f,
     presenceSmile: Float = 0f,
+    /** Expressive full-body motion for the scanned 3D human (when non-null, overrides presenceYaw/Roll/Smile). */
+    scanMotion: ScanMotion? = null,
     /** Peer's measured mouth opening (0..1) from on-device face tracking. */
     peerMouthOpen: Float = 0f,
     /**
@@ -102,11 +104,16 @@ fun HologramAvatar(
                 setEffectsEnabled(effectsEnabled)
                 setSpeaking(speaking)
                 setSpeakingLevel(speakingLevel)
-                setPresence(presenceYaw, presenceRoll, presenceSmile)
+                if (scanMotion != null) {
+                    setScanMotion(scanMotion)
+                } else {
+                    setPresence(presenceYaw, presenceRoll, presenceSmile)
+                }
                 setPeerMouthOpen(peerMouthOpen)
                 setPeerMotion(peerMotion)
                 setViewMode(viewMode)
                 setBackgroundStyle(backgroundStyle)
+                setPhotorealPerson(photoreal)
                 when {
                     scanAsset != null -> setScanAsset(scanAsset)
                     personaId != null -> setPersona(personaId)
@@ -121,7 +128,11 @@ fun HologramAvatar(
             view.setEffectsEnabled(effectsEnabled)
             view.setSpeaking(speaking)
             view.setSpeakingLevel(speakingLevel)
-            view.setPresence(presenceYaw, presenceRoll, presenceSmile)
+            if (scanMotion != null) {
+                view.setScanMotion(scanMotion)
+            } else {
+                view.setPresence(presenceYaw, presenceRoll, presenceSmile)
+            }
             view.setPeerMouthOpen(peerMouthOpen)
             view.setPeerMotion(peerMotion)
             view.setViewMode(viewMode)

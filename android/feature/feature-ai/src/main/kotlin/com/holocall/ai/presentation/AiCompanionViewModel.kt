@@ -44,6 +44,10 @@ data class AiCompanionUiState(
     /** Real audio level 0..1 — drives the 3D mouth, not a canned animation. */
     val amplitude: Float = 0f,
     val lipSyncActive: Boolean = true,
+    /** Semantic intent of the current question/answer — drives intelligent body language. */
+    val activeIntent: ConversationIntent = ConversationIntent.GREETING_QUESTION,
+    /** Incremented on each new utterance or phase cue so gesture envelopes restart cleanly. */
+    val motionCueId: Long = 0L,
     val lastLatencyMs: Long = 0,
 ) {
     val persona: AiCompanionPersona?
@@ -73,13 +77,30 @@ class AiCompanionViewModel @Inject constructor(
 
     init {
         speech.onAmplitude = { level -> _state.update { it.copy(amplitude = level) } }
-        speech.onSpeakingChanged = { speaking -> _state.update { it.copy(speaking = speaking) } }
+        speech.onSpeakingChanged = { speaking ->
+            _state.update {
+                it.copy(
+                    speaking = speaking,
+                    lipSyncActive = if (speaking) speech.lipSyncActive else it.lipSyncActive,
+                    motionCueId = if (speaking) it.motionCueId + 1 else it.motionCueId,
+                )
+            }
+        }
         speech.onStatus = { message -> _state.update { it.copy(error = message) } }
 
         listen.onListeningChanged = { listening ->
-            _state.update { it.copy(listening = listening, partialText = if (listening) it.partialText else "") }
+            _state.update {
+                it.copy(
+                    listening = listening,
+                    partialText = if (listening) it.partialText else "",
+                    motionCueId = it.motionCueId + 1,
+                )
+            }
         }
-        listen.onPartial = { partial -> _state.update { it.copy(partialText = partial) } }
+        listen.onPartial = { partial ->
+            val intent = AiMotionDirector.classifyIntent(partial)
+            _state.update { it.copy(partialText = partial, activeIntent = intent) }
+        }
         listen.onFinal = { text ->
             _state.update { it.copy(listening = false, partialText = "") }
             send(text)
@@ -149,7 +170,9 @@ class AiCompanionViewModel @Inject constructor(
     private fun greet(withVoice: Boolean) {
         val persona = _state.value.persona ?: return
         if (persona.greeting.isBlank()) return
+        val intent = AiMotionDirector.classifyIntent(persona.greeting)
         appendLine("assistant", persona.greeting)
+        _state.update { it.copy(activeIntent = intent, motionCueId = it.motionCueId + 1) }
         if (withVoice) speech.speak(persona.greeting, persona.language, persona.voice)
     }
 
@@ -166,8 +189,16 @@ class AiCompanionViewModel @Inject constructor(
             return
         }
         speech.stop()
+        val userIntent = AiMotionDirector.classifyIntent(trimmed)
         appendLine("user", trimmed)
-        _state.update { it.copy(sending = true, error = null) }
+        _state.update {
+            it.copy(
+                sending = true,
+                error = null,
+                activeIntent = userIntent,
+                motionCueId = it.motionCueId + 1,
+            )
+        }
 
         viewModelScope.launch {
             val persona = _state.value.persona
@@ -181,8 +212,16 @@ class AiCompanionViewModel @Inject constructor(
                     val body = result.data.body()
                     val ok = result.data.isSuccessful && body != null && body.reply.isNotBlank()
                     if (ok && body != null) {
+                        val replyIntent = AiMotionDirector.classifyIntent(body.reply)
                         appendLine("assistant", body.reply)
-                        _state.update { it.copy(sending = false, lastLatencyMs = body.latencyMs) }
+                        _state.update {
+                            it.copy(
+                                sending = false,
+                                lastLatencyMs = body.latencyMs,
+                                activeIntent = replyIntent,
+                                motionCueId = it.motionCueId + 1,
+                            )
+                        }
                         speech.speak(body.reply, persona?.language ?: "ar", persona?.voice ?: "feminine")
                     } else {
                         _state.update {
@@ -289,6 +328,8 @@ class AiCompanionViewModel @Inject constructor(
     fun replayLastReply() {
         val last = _state.value.lines.lastOrNull { it.role == "assistant" } ?: return
         val persona = _state.value.persona
+        val intent = AiMotionDirector.classifyIntent(last.text)
+        _state.update { it.copy(activeIntent = intent, motionCueId = it.motionCueId + 1) }
         speech.speak(last.text, persona?.language ?: "ar", persona?.voice ?: "feminine")
     }
 
