@@ -2282,17 +2282,27 @@ class HologramRenderer : GLSurfaceView.Renderer {
         void main() {
             vec3 n = normalize(vNormal);
             vec3 v = normalize(-vViewPos);
-            float fres = pow(1.0 - abs(dot(n, v)), 1.8);
-            vec3 base = mix(uColorLow, uColorHigh, vH);
-            base = mix(base, vColor.rgb, 0.62);
-            float scan = 0.70 + 0.30 * sin(vH * uScanDensity - uTime * (2.6 + uSpeaking * 3.5));
-            float bands = 0.90 + 0.10 * sin(vH * 42.0 + uTime * 1.1);
-            float flicker = 0.93 + 0.05 * sin(uTime * 41.0) + 0.02 * sin(uTime * 7.7);
-            float body = (0.34 + 0.66 * scan) * bands * flicker;
-            vec3 col = base * body + uRimColor * (fres * (0.85 + uPulse * 0.5));
-            float mouth = smoothstep(0.84, 0.90, vH) * smoothstep(0.99, 0.93, vH);
-            col += uRimColor * uSpeaking * mouth * (0.30 + 0.30 * sin(uTime * 16.0));
-            float alpha = uAlpha * flicker * (0.30 + 0.45 * fres + 0.25 * scan);
+            vec3 keyDir = normalize(vec3(0.32, 0.78, 0.54));
+            vec3 fillDir = normalize(vec3(-0.48, 0.35, 0.65));
+            float keyDiff = max(dot(n, keyDir), 0.0);
+            float fillDiff = max(dot(n, fillDir), 0.0);
+            float hemi = 0.5 + 0.5 * n.y;
+            float fres = pow(1.0 - max(dot(n, v), 0.0), 2.5);
+
+            // Preserve authentic natural human skin, hair & clothing tones on head and torso
+            vec3 warmKey = vec3(1.00, 0.97, 0.94) * (0.62 * keyDiff);
+            vec3 softFill = vec3(0.86, 0.92, 1.00) * (0.24 * fillDiff + 0.14 * hemi);
+            vec3 naturalLit = vColor.rgb * (vec3(0.28) + warmKey + softFill);
+
+            // Holographic emergence glow ONLY at the lower base rising out of the phone surface
+            float baseBand = 1.0 - smoothstep(0.0, 0.24, vH);
+            float microCircuit = 0.86 + 0.14 * sin(vH * max(uScanDensity, 60.0) - uTime * (3.2 + uSpeaking * 2.0));
+            vec3 emergenceBase = mix(uColorLow, uColorHigh, clamp(vH * 4.0, 0.0, 1.0));
+            vec3 rimGlow = uRimColor * (fres * (0.12 + 0.42 * baseBand + 0.14 * uPulse + 0.10 * uSpeaking));
+            vec3 col = mix(naturalLit, emergenceBase * microCircuit, baseBand * 0.62) + rimGlow;
+
+            float baseFade = smoothstep(0.0, 0.08, vH);
+            float alpha = clamp(uAlpha * mix(0.40 + 0.60 * baseFade, 1.0, smoothstep(0.10, 0.26, vH)), 0.0, 1.0);
             gl_FragColor = vec4(col, alpha);
         }
     """

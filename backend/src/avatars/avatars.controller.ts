@@ -1,10 +1,23 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  Query,
+  Res,
+  StreamableFile,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { Response } from 'express';
 import { AvatarsService } from './avatars.service';
 import { CreateAvatarJobDto } from './dto/create-avatar-job.dto';
 import { UpdateAvatarCustomizationDto } from './dto/update-avatar-customization.dto';
 import { CustomizationFromDescriptionDto } from './dto/customization-from-description.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Public } from '../common/decorators/public.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 
 @ApiTags('avatars')
@@ -42,6 +55,27 @@ export class AvatarsController {
   @ApiOperation({ summary: 'Get my avatar jobs' })
   async getUserJobs(@CurrentUser('id') userId: string) {
     return this.avatarsService.getUserJobs(userId);
+  }
+
+  @Public()
+  @Get('asset/:mediaId')
+  @ApiOperation({
+    summary: 'Download HMAC-signed DB-cached avatar GLB/preview (zero S3 required)',
+  })
+  async streamSignedAsset(
+    @Param('mediaId', new ParseUUIDPipe()) mediaId: string,
+    @Query('exp') exp: string,
+    @Query('sig') sig: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const row = await this.avatarsService.fetchSignedAvatarAsset(mediaId, exp, sig);
+    res.set({
+      'Content-Type': row.mime,
+      'Content-Length': String(row.size),
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return new StreamableFile(Buffer.from(row.data), { type: row.mime });
   }
 
   @Get(':id/model-url')

@@ -91,6 +91,81 @@ export class AvatarRiggingService {
   }
 
   /**
+   * Non-blocking serverless helper: submits Tripo3D v2 `animate_rig` and
+   * returns `tripo-rig:<taskId>` immediately so `GET /avatars/jobs/:id` can
+   * poll it across requests without Redis or long-running workers.
+   */
+  async startTripoRigTask(originalProviderJobId: string): Promise<string | null> {
+    if (this.provider !== 'tripo' || !originalProviderJobId.startsWith('tripo:')) {
+      return null;
+    }
+    if (!this.tripoApiKey || this.tripoApiKey.startsWith('REPLACE_WITH_')) {
+      return null;
+    }
+    const originalTaskId = originalProviderJobId.replace(/^tripo:/, '');
+    try {
+      const res = await fetch(`${this.tripoBaseUrl}/task`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.tripoApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'animate_rig',
+          original_model_task_id: originalTaskId,
+          out_format: 'glb',
+        }),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { code?: number; data?: { task_id?: string } };
+      if ((json.code && json.code !== 0) || !json.data?.task_id) return null;
+      return `tripo-rig:${json.data.task_id}`;
+    } catch (err) {
+      this.logger.warn(
+        `startTripoRigTask failed (${err instanceof Error ? err.message : err}); continuing with unrigged mesh`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Single non-blocking poll for a `tripo-rig:<taskId>` job.
+   */
+  async checkTripoRigTaskOnce(rigProviderJobId: string): Promise<{
+    state: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+    modelUrl?: string;
+    error?: string;
+  }> {
+    if (!this.tripoApiKey || this.tripoApiKey.startsWith('REPLACE_WITH_')) {
+      return { state: 'FAILED', error: 'AVATAR_RECON_API_KEY not configured' };
+    }
+    const rigTaskId = rigProviderJobId.replace(/^tripo-rig:/, '');
+    try {
+      const res = await fetch(`${this.tripoBaseUrl}/task/${encodeURIComponent(rigTaskId)}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.tripoApiKey}` },
+      });
+      if (!res.ok) return { state: 'FAILED', error: `Tripo rig poll HTTP ${res.status}` };
+      const json = (await res.json()) as {
+        data?: { status?: string; output?: { model?: string; pbr_model?: string } };
+      };
+      const st = (json.data?.status || '').toLowerCase();
+      if (st === 'success') {
+        const modelUrl = json.data?.output?.model || json.data?.output?.pbr_model;
+        return modelUrl
+          ? { state: 'SUCCEEDED', modelUrl }
+          : { state: 'FAILED', error: 'Tripo rig completed without model URL' };
+      }
+      if (st === 'failed' || st === 'cancelled' || st === 'expired' || st === 'banned') {
+        return { state: 'FAILED', error: `Tripo rig ended with status ${st}` };
+      }
+      return { state: 'PENDING' };
+    } catch (err) {
+      return { state: 'FAILED', error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
    * Runs the configured rigging stage on a reconstructed GLB.
    * Never fabricates a dummy rig — if rigging is disabled or fails transiently,
    * keeps the validated reconstructed GLB intact and sets `rigged` truthfully.

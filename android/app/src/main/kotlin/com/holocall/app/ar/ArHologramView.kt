@@ -135,6 +135,7 @@ class ArHologramView(
 
         private val BG_VERTEX = """
             #extension GL_OES_EGL_image_external : require
+            precision mediump float;
             uniform mat4 uTexMat;
             attribute vec3 aPos;
             attribute vec2 aUV;
@@ -154,22 +155,25 @@ class ArHologramView(
         """
 
         private val MODEL_VERTEX = """
+            precision mediump float;
             uniform mat4 uMVP;
             uniform mat4 uModelView;
             uniform mat3 uNormalMatrix;
+            uniform float uMinY;
+            uniform float uModelHeight;
             attribute vec3 aPos;
             attribute vec3 aNormal;
             attribute vec4 aColor;
             varying vec3 vNormal;
             varying vec4 vColor;
             varying vec3 vViewPosition;
-            varying float vHeight;
+            varying float vNormHeight;
             void main() {
                 vec4 viewPosition = uModelView * vec4(aPos, 1.0);
                 vViewPosition = viewPosition.xyz;
                 vNormal = normalize(uNormalMatrix * aNormal);
                 vColor = aColor;
-                vHeight = aPos.y;
+                vNormHeight = clamp((aPos.y - uMinY) / max(uModelHeight, 0.001), 0.0, 1.0);
                 gl_Position = uMVP * vec4(aPos, 1.0);
             }
         """
@@ -178,7 +182,7 @@ class ArHologramView(
             precision mediump float;
             varying vec3 vNormal;
             varying vec3 vViewPosition;
-            varying float vHeight;
+            varying float vNormHeight;
             varying vec4 vColor;
             uniform float uTime;
             uniform float uSpeaking;
@@ -197,19 +201,69 @@ class ArHologramView(
                         if (realDepthMeters > 0.08 && virtualDepthMeters > realDepthMeters + depthBias) discard;
                     }
                 }
+                // Natural 3-point studio lighting preserving authentic human skin, hair & clothing colors
                 vec3 normal = normalize(vNormal);
                 vec3 viewDirection = normalize(-vViewPosition);
-                vec3 lightDirection = normalize(vec3(0.25, 0.85, 0.45));
-                float diffuse = 0.34 + 0.66 * max(dot(normal, lightDirection), 0.0);
-                float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.0);
-                float scan = 0.90 + 0.10 * sin(vHeight * 115.0 - uTime * 5.0);
-                float flicker = 0.96 + 0.04 * sin(uTime * 31.0);
-                float voiceGlow = clamp(uSpeaking, 0.0, 1.0) * 0.22;
-                vec3 blue = vec3(0.16, 0.48, 1.0);
-                vec3 materialColor = mix(blue, vColor.rgb, 0.72);
-                vec3 color = materialColor * (diffuse * scan + fresnel * 0.75 + voiceGlow) * flicker;
-                float alpha = clamp(0.62 + fresnel * 0.28 + voiceGlow, 0.0, 0.96);
+                vec3 keyDir = normalize(vec3(0.32, 0.78, 0.54));
+                vec3 fillDir = normalize(vec3(-0.48, 0.35, 0.65));
+                float keyDiff = max(dot(normal, keyDir), 0.0);
+                float fillDiff = max(dot(normal, fillDir), 0.0);
+                float hemi = 0.5 + 0.5 * normal.y;
+                float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.6);
+
+                vec3 warmKey = vec3(1.00, 0.97, 0.94) * (0.62 * keyDiff);
+                vec3 softFill = vec3(0.86, 0.92, 1.00) * (0.24 * fillDiff + 0.14 * hemi);
+                vec3 naturalLit = vColor.rgb * (vec3(0.28) + warmKey + softFill);
+
+                // Holographic emergence glow ONLY at the lower base where the person rises from the phone surface
+                float baseBand = 1.0 - smoothstep(0.0, 0.24, vNormHeight);
+                float voicePulse = clamp(uSpeaking, 0.0, 1.0);
+                float microCircuit = 0.85 + 0.15 * sin(vNormHeight * 140.0 - uTime * 4.5);
+                vec3 portalCyan = vec3(0.22, 0.82, 1.00);
+                vec3 portalViolet = vec3(0.68, 0.44, 1.00);
+                vec3 emergenceColor = mix(portalViolet, portalCyan, clamp(fresnel + 0.35, 0.0, 1.0));
+
+                vec3 subtleRim = portalCyan * (fresnel * (0.10 + 0.22 * baseBand + 0.08 * voicePulse));
+                vec3 color = mix(naturalLit, emergenceColor * microCircuit, baseBand * 0.62) + subtleRim;
+                // Smoothly emerge from the luminous surface into a crisp, solid real human above the base
+                float baseAlpha = smoothstep(0.0, 0.09, vNormHeight);
+                float alpha = clamp(mix(0.38 + baseAlpha * 0.62, 1.0, smoothstep(0.10, 0.26, vNormHeight)), 0.0, 1.0);
                 gl_FragColor = vec4(color, alpha);
+            }
+        """
+
+        // Luminous holographic emitter ring anchored directly on the phone/table surface
+        private val PORTAL_VERTEX = """
+            precision mediump float;
+            uniform mat4 uPortalMVP;
+            attribute vec3 aPos;
+            attribute vec2 aLocal;
+            varying vec2 vLocal;
+            void main() {
+                vLocal = aLocal;
+                gl_Position = uPortalMVP * vec4(aPos, 1.0);
+            }
+        """
+
+        private val PORTAL_FRAGMENT = """
+            precision mediump float;
+            varying vec2 vLocal;
+            uniform float uTime;
+            uniform float uSpeaking;
+            void main() {
+                float r = length(vLocal);
+                if (r > 1.0) discard;
+                float angle = atan(vLocal.y, vLocal.x);
+                float voice = clamp(uSpeaking, 0.0, 1.0);
+                float innerRing = exp(-pow((r - (0.46 + 0.03 * voice)) * 12.0, 2.0));
+                float outerRing = exp(-pow((r - 0.78) * 14.0, 2.0));
+                float centerGlow = (1.0 - smoothstep(0.0, 0.62, r)) * (0.42 + 0.20 * voice);
+                float arcWave = 0.72 + 0.28 * sin(angle * 4.0 - uTime * 2.4);
+                vec3 cyan = vec3(0.20, 0.84, 1.00);
+                vec3 violet = vec3(0.66, 0.42, 1.00);
+                vec3 col = cyan * (innerRing * 1.15 + centerGlow) + violet * (outerRing * 0.85 * arcWave);
+                float alpha = clamp((innerRing * 0.90 + outerRing * 0.55 * arcWave + centerGlow * 0.65) * (1.0 - smoothstep(0.84, 1.0, r)), 0.0, 0.92);
+                gl_FragColor = vec4(col, alpha);
             }
         """
 
@@ -238,10 +292,24 @@ class ArHologramView(
                 1f, 1f, 1f, 0f,
             ),
         )
+        private val portalQuadBuffer = floatBufferOf(
+            floatArrayOf(
+                -0.46f, 0.004f, -0.46f, -1f, -1f,
+                 0.46f, 0.004f, -0.46f,  1f, -1f,
+                -0.46f, 0.004f,  0.46f, -1f,  1f,
+                -0.46f, 0.004f,  0.46f, -1f,  1f,
+                 0.46f, 0.004f, -0.46f,  1f, -1f,
+                 0.46f, 0.004f,  0.46f,  1f,  1f,
+            ),
+        )
         private var viewportWidth = 1
         private var viewportHeight = 1
         private var bgProgram = -1
         private var modelProgram = -1
+        private var portalProgram = -1
+        private val portalModelView = FloatArray(16)
+        private val portalMvp = FloatArray(16)
+        private var smoothedMouth = 0f
         @Volatile private var programsReady = false
         private var instantPlacementEnabled = false
 
@@ -484,6 +552,7 @@ class ArHologramView(
             programsReady = try {
                 bgProgram = linkProgram(BG_VERTEX, BG_FRAGMENT)
                 modelProgram = linkProgram(MODEL_VERTEX, MODEL_FRAGMENT)
+                portalProgram = linkProgram(PORTAL_VERTEX, PORTAL_FRAGMENT)
                 true
             } catch (error: Throwable) {
                 Timber.w(error, "AR shader setup failed")
@@ -556,6 +625,9 @@ class ArHologramView(
             val presenceBlend = (frameDeltaSeconds * 8f).coerceIn(0f, 1f)
             smoothedPresenceYawDegrees += (presenceYawDegrees - smoothedPresenceYawDegrees) * presenceBlend
             smoothedPresenceRollDegrees += (presenceRollDegrees - smoothedPresenceRollDegrees) * presenceBlend
+            val targetMouth = maxOf(speakingLevel, peerMouth).coerceIn(0f, 1f)
+            val mouthRate = if (targetMouth > smoothedMouth) 18f else 9f
+            smoothedMouth += (targetMouth - smoothedMouth) * (frameDeltaSeconds * mouthRate).coerceIn(0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
             // The camera image stays a background. The avatar is depth-tested
@@ -655,7 +727,7 @@ class ArHologramView(
                 GlbParser.writePoseInterleaved(
                     parsedModel,
                     arTimeSeconds,
-                    maxOf(speakingLevel, peerMouth),
+                    smoothedMouth,
                     smoothedPresenceYawDegrees,
                     smoothedPresenceRollDegrees,
                     modelVertexData,
@@ -678,6 +750,10 @@ class ArHologramView(
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, x, y, z)
             Matrix.rotateM(model, 0, yawDegrees, 0f, 1f, 0f)
+
+            // Draw luminous holographic portal ring on the phone/table surface underneath the caller
+            drawPortalRing()
+
             Matrix.multiplyMM(mvp, 0, model, 0, modelFit, 0)
             Matrix.multiplyMM(modelView, 0, view, 0, mvp, 0)
             Matrix.multiplyMM(modelMvp, 0, projection, 0, modelView, 0)
@@ -703,11 +779,16 @@ class ArHologramView(
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(modelProgram, "uMVP"), 1, false, modelMvp, 0)
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(modelProgram, "uModelView"), 1, false, modelView, 0)
             GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(modelProgram, "uNormalMatrix"), 1, false, normalMatrix, 0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uMinY"), parsedModel?.minY ?: 0f)
+            GLES20.glUniform1f(
+                GLES20.glGetUniformLocation(modelProgram, "uModelHeight"),
+                parsedModel?.height?.coerceAtLeast(0.001f) ?: 1.72f,
+            )
             GLES20.glUniform1f(GLES20.glGetUniformLocation(modelProgram, "uTime"), arTimeSeconds)
             GLES20.glUniform1f(
-                    GLES20.glGetUniformLocation(modelProgram, "uSpeaking"),
-                    maxOf(speakingLevel, peerMouth),
-                )
+                GLES20.glGetUniformLocation(modelProgram, "uSpeaking"),
+                smoothedMouth,
+            )
             GLES20.glUniformMatrix3fv(
                 GLES20.glGetUniformLocation(modelProgram, "uDepthUvTransform"),
                 1,
@@ -734,6 +815,30 @@ class ArHologramView(
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, modelVertexCount)
             GLES20.glDisable(GLES20.GL_CULL_FACE)
             reportStatus("3D AVATAR ANCHORED · TAP TO REPOSITION")
+        }
+
+        private fun drawPortalRing() {
+            if (portalProgram <= 0) return
+            Matrix.multiplyMM(portalModelView, 0, view, 0, model, 0)
+            Matrix.multiplyMM(portalMvp, 0, projection, 0, portalModelView, 0)
+
+            GLES20.glDepthMask(false)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+            GLES20.glUseProgram(portalProgram)
+            val posLoc = GLES20.glGetAttribLocation(portalProgram, "aPos")
+            val localLoc = GLES20.glGetAttribLocation(portalProgram, "aLocal")
+            portalQuadBuffer.position(0)
+            GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, portalQuadBuffer)
+            GLES20.glEnableVertexAttribArray(posLoc)
+            portalQuadBuffer.position(3)
+            GLES20.glVertexAttribPointer(localLoc, 2, GLES20.GL_FLOAT, false, 20, portalQuadBuffer)
+            GLES20.glEnableVertexAttribArray(localLoc)
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(portalProgram, "uPortalMVP"), 1, false, portalMvp, 0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(portalProgram, "uTime"), arTimeSeconds)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(portalProgram, "uSpeaking"), smoothedMouth)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            GLES20.glDepthMask(true)
         }
 
         private fun drawCamera() {
