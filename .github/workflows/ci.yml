@@ -63,9 +63,19 @@ jobs:
         env:
           DATABASE_URL: postgresql://holocall:holocall_dev@localhost:5432/holocall_test?schema=public
       - run: npm run lint
-      # No *.spec.ts files exist yet — jest would exit 1 with "No tests
-      # found". passWithNoTests keeps CI green until real tests land.
-      - run: npx jest --passWithNoTests
+      - name: Run backend unit tests
+        run: |
+          set +e
+          npx jest --passWithNoTests --runInBand > /tmp/unit-jest.log 2>&1
+          CODE=$?
+          cat /tmp/unit-jest.log
+          if [ "$CODE" -ne 0 ]; then
+            DETAIL=$(grep -aE "FAIL |●|error TS|Expected|Received|TypeError|ReferenceError" -A 2 /tmp/unit-jest.log | head -40 | tr '\n' '~')
+            echo "::error::UNIT JEST FAILED: ${DETAIL:0:2400}"
+            exit "$CODE"
+          fi
+          SUMMARY=$(grep -aE "Test Suites:|Tests:" /tmp/unit-jest.log | tr '\n' ' ')
+          echo "::notice::UNIT JEST PASSED: $SUMMARY"
       # FRIEND SYSTEM E2E: two real accounts through the full HTTP pipeline
       # (send → direction search → accept → contacts → DM + message; reject
       # + re-send). Runs against the throwaway CI Postgres only.

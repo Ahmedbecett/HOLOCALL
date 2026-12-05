@@ -10,7 +10,13 @@ describe('AdminService & AdminGuard', () => {
   it('returns live counts alongside DB, TURN, and Gemini health metrics', async () => {
     const prisma = {
       $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
-      user: { count: jest.fn().mockResolvedValueOnce(120).mockResolvedValueOnce(115).mockResolvedValueOnce(5) },
+      user: {
+        count: jest
+          .fn()
+          .mockResolvedValueOnce(120)
+          .mockResolvedValueOnce(115)
+          .mockResolvedValueOnce(5),
+      },
       call: { count: jest.fn().mockResolvedValueOnce(450).mockResolvedValueOnce(7) },
       message: { count: jest.fn().mockResolvedValue(9800) },
       report: { count: jest.fn().mockResolvedValue(3) },
@@ -87,14 +93,17 @@ describe('AdminService & AdminGuard', () => {
   });
 
   it('AdminGuard enforces ADMIN_USER_IDS and x-admin-api-key', () => {
+    const env: Record<string, string> = {
+      ADMIN_USER_IDS: 'admin-1,admin-2',
+      ADMIN_API_KEY: 'secret-key-99',
+    };
     const config = {
-      get: (k: string) =>
-        ({ ADMIN_USER_IDS: 'admin-1,admin-2', ADMIN_API_KEY: 'secret-key-99' }[k]),
+      get: (k: string) => env[k],
     } as unknown as ConfigService;
     const guard = new AdminGuard(config);
 
     const makeCtx = (req: any) =>
-      ({ switchToHttp: () => ({ getRequest: () => req }) } as unknown as ExecutionContext);
+      ({ switchToHttp: () => ({ getRequest: () => req }) }) as unknown as ExecutionContext;
 
     expect(guard.canActivate(makeCtx({ headers: {}, user: { id: 'admin-1' } }))).toBe(true);
     expect(
