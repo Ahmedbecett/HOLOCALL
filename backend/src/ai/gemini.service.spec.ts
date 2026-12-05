@@ -136,6 +136,24 @@ describe('GeminiService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('tries a fallback model after a transient provider 503', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, text: async () => 'temporarily unavailable' })
+      .mockResolvedValueOnce(mockGeminiResponse('Recovered on fallback'));
+    global.fetch = fetchMock as any;
+
+    const service = makeGemini({
+      GEMINI_API_KEY: 'test-key',
+      GEMINI_MODEL: 'gemini-flash-latest',
+      GEMINI_MODEL_FALLBACKS: 'gemini-2.5-flash',
+    });
+
+    await expect(service.generateText('Say hello')).resolves.toBe('Recovered on fallback');
+    expect(service.modelName).toBe('gemini-2.5-flash');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('stops immediately without retrying fallbacks on HTTP 403 key rejection', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: false,

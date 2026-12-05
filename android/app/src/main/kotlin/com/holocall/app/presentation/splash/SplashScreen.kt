@@ -9,11 +9,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -34,11 +40,20 @@ fun SplashScreen(
     onNavigateToHome: () -> Unit,
     checkSession: suspend () -> Boolean,
 ) {
-    LaunchedEffect(Unit) {
-        // Resolve the local session immediately, then keep only a short brand transition.
-        val hasSession = runCatching { checkSession() }.getOrDefault(false)
-        delay(220)
-        if (hasSession) onNavigateToHome() else onNavigateToWelcome()
+    var retryAttempt by remember { mutableIntStateOf(0) }
+    var sessionCheckFailed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(retryAttempt) {
+        sessionCheckFailed = false
+        // Do not treat a storage/read failure as a logged-out user: that can
+        // silently discard the expected auto-login path. Retry instead.
+        val sessionResult = runCatching { checkSession() }
+        if (sessionResult.isSuccess) {
+            delay(220)
+            if (sessionResult.getOrThrow()) onNavigateToHome() else onNavigateToWelcome()
+        } else {
+            sessionCheckFailed = true
+        }
     }
 
     Box(
@@ -76,13 +91,26 @@ fun SplashScreen(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(42.dp))
-            CircularProgressIndicator(
-                modifier = Modifier.size(28.dp),
-                color = HolocallColors.PrimaryBlue,
-                strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Loading…", style = MaterialTheme.typography.labelMedium, color = HolocallColors.TextSecondary)
+            if (sessionCheckFailed) {
+                Text(
+                    "Couldn't verify your session. Your account is safe; please try again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFFFD6A5),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { retryAttempt++ }) {
+                    Text("Try again")
+                }
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    color = HolocallColors.PrimaryBlue,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Loading…", style = MaterialTheme.typography.labelMedium, color = HolocallColors.TextSecondary)
+            }
         }
 
         Text(

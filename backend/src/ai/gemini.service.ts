@@ -386,12 +386,16 @@ export class GeminiService {
           // 503 → this particular model is overloaded; a sibling model can still
           // answer, so falling through is what turns an outage into a reply.
           // 429 → Google's free-tier quota is per model, so a sibling model may
-          // still have credit; the last one tried decides the reported reason.
+          // still have credit. Transient provider/server errors can also be
+          // model-specific; try a sibling before returning an outage to users.
           retryWithAnotherModel:
-            response.status === 404 ||
             response.status === 400 ||
+            response.status === 404 ||
+            response.status === 429 ||
+            response.status === 500 ||
+            response.status === 502 ||
             response.status === 503 ||
-            response.status === 429,
+            response.status === 504,
         };
       }
 
@@ -409,7 +413,7 @@ export class GeminiService {
       this.logger.warn(
         `Gemini request failed (model ${model}): ${err instanceof Error ? err.message : String(err)}`,
       );
-      return { ok: false, text: null, status: 0, retryWithAnotherModel: false };
+      return { ok: false, text: null, status: 0, retryWithAnotherModel: true };
     }
   }
 
