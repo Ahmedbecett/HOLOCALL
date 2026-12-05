@@ -1,11 +1,28 @@
-import { IsArray, IsString, IsOptional, IsEnum, IsBoolean } from 'class-validator';
+import { IsArray, IsString, IsOptional, IsEnum, IsBoolean, ArrayMaxSize } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateAvatarJobDto {
-  @ApiProperty({ description: 'Storage keys for uploaded input files', type: [String] })
+  @ApiPropertyOptional({
+    description:
+      'Storage keys (`uploads/<userId>/...`) or DB media keys (`media:<id>`) for uploaded input photos',
+    type: [String],
+  })
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  inputFileKeys: string[];
+  @ArrayMaxSize(4)
+  inputFileKeys?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Optional direct base64/data-URI JPEG or PNG photos (1-4 views) for zero-S3 serverless reconstruction',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @ArrayMaxSize(4)
+  photosBase64?: string[];
 
   @ApiPropertyOptional({ enum: ['LOW', 'MEDIUM', 'HIGH'], default: 'MEDIUM' })
   @IsEnum(['LOW', 'MEDIUM', 'HIGH'])

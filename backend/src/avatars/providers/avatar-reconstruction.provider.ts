@@ -69,6 +69,12 @@ const DEFAULT_POLL_INTERVAL_MS = 3_000;
 const DEFAULT_MAX_JOBS_PER_HOUR = 20;
 const MAX_FETCH_RETRIES = 3;
 
+export interface DirectPhotoInput {
+  mimeType: string;
+  base64: string;
+  buffer: Buffer;
+}
+
 interface LoadedPhoto {
   mimeType: string;
   base64: string;
@@ -179,6 +185,68 @@ export class AvatarReconstructionProvider {
       jobsLastHour: this.recentExternalJobTimestamps.length,
       maxJobsPerHour: this.maxJobsPerHour,
     };
+  }
+
+  /**
+   * Serverless direct submission (zero Redis / zero S3 required):
+   * Uploads 1-4 real photos directly to the configured 3D provider (Tripo3D v2,
+   * TRELLIS, Hunyuan3D-2, Meshy, HTTP) and returns the provider job ID immediately.
+   * Never fabricates a fallback model when `AVATAR_RECON_FALLBACK_TO_PARAMETRIC=false`.
+   */
+  async submitPhotosDirect(photos: DirectPhotoInput[]): Promise<{ providerJobId: string }> {
+    if (!photos.length) {
+      throw new AvatarReconstructionError(
+        'NO_INPUT_PHOTOS',
+        'At least one real photo is required for 3D reconstruction.',
+        false,
+      );
+    }
+
+    if (this.provider === 'parametric') {
+      return { providerJobId: `local-job-${Date.now()}` };
+    }
+
+    this.enforceExternalQuota();
+    try {
+      const providerJobId = await this.submitExternalJob(photos, null);
+      this.recentExternalJobTimestamps.push(Date.now());
+      return { providerJobId };
+    } catch (error) {
+      throw this.wrapProviderError(error);
+    }
+  }
+
+  /**
+   * Single non-blocking status check for serverless polling (`GET /avatars/jobs/:id`).
+   * Does not sleep or loop — safe inside short-lived serverless invocations.
+   */
+  async checkExternalJobOnce(providerJobId: string): Promise<{
+    state: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+    modelUrl?: string;
+    previewUrl?: string;
+    error?: string;
+    synchronousModelBuffer?: Buffer;
+  }> {
+    if (this.synchronousModelCache.has(providerJobId)) {
+      const buf = this.synchronousModelCache.get(providerJobId)!;
+      this.synchronousModelCache.delete(providerJobId);
+      this.assertValidGlb(buf);
+      return { state: 'SUCCEEDED', synchronousModelBuffer: buf };
+    }
+
+    try {
+      return await this.fetchExternalJobStatus(providerJobId);
+    } catch (error) {
+      const wrapped = this.wrapProviderError(error);
+      return { state: 'FAILED', error: `${wrapped.code}: ${wrapped.message}` };
+    }
+  }
+
+  /** Downloads and validates a GLB binary from a provider CDN URL. */
+  async downloadValidatedModel(url: string): Promise<Buffer> {
+    const buf = await this.downloadBinary(url, 'model');
+    this.assertValidGlb(buf);
+    return buf;
   }
 
   /**

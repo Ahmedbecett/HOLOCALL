@@ -7,6 +7,7 @@ import {
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createHmac, timingSafeEqual } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
@@ -83,11 +84,59 @@ export class StorageService {
   }
 
   /**
+   * Build a short-lived HMAC-SHA256 signed download URL for a DB-backed avatar
+   * asset (`media:<id>`). Compatible with Android's `GlbFetcher` (plain HTTPS
+   * GET without extra services or S3 credentials).
+   */
+  signMediaAssetUrl(mediaId: string, expiresSeconds?: number): string {
+    const ttl = Math.max(60, Math.min(86_400, expiresSeconds || this.presignedUrlExpires));
+    const exp = Math.floor(Date.now() / 1000) + ttl;
+    const sig = this.computeAssetHmac(mediaId, exp);
+    const base = (
+      this.configService.get<string>('PUBLIC_API_BASE_URL') ||
+      (this.configService.get<string>('VERCEL_PROJECT_PRODUCTION_URL')
+        ? `https://${this.configService.get<string>('VERCEL_PROJECT_PRODUCTION_URL')}`
+        : 'https://holocall-backend.vercel.app')
+    ).replace(/\/+$/, '');
+    const prefix = (this.configService.get<string>('API_PREFIX') || 'api/v1').replace(
+      /^\/+|\/+$/g,
+      '',
+    );
+    return `${base}/${prefix}/avatars/asset/${encodeURIComponent(mediaId)}?exp=${exp}&sig=${sig}`;
+  }
+
+  /** Constant-time verification for signed DB-backed avatar asset URLs. */
+  verifyMediaAssetSignature(mediaId: string, expRaw: string, sigRaw: string): boolean {
+    const exp = Number(expRaw);
+    if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+    if (!sigRaw || !/^[0-9a-f]{64}$/i.test(sigRaw)) return false;
+    const expected = Buffer.from(this.computeAssetHmac(mediaId, exp), 'hex');
+    const actual = Buffer.from(sigRaw, 'hex');
+    if (expected.length !== actual.length) return false;
+    return timingSafeEqual(expected, actual);
+  }
+
+  private computeAssetHmac(mediaId: string, exp: number): string {
+    const secret =
+      this.configService.get<string>('JWT_SECRET') || 'holocall-avatar-asset-signing-fallback';
+    return createHmac('sha256', secret).update(`avatar-asset:${mediaId}:${exp}`).digest('hex');
+  }
+
+  /**
    * Get a presigned URL for downloading a file.
-   * Works with private buckets (Supabase/R2): access is granted only through
-   * these short-lived signed URLs — there are no public objects.
+   * Supports:
+   *  - Direct `https://` URLs (zero S3 required)
+   *  - DB-backed `media:<id>` assets via short-lived HMAC-signed HTTPS URLs (zero S3 required)
+   *  - Private S3/Supabase/R2 buckets when `S3_*` env vars are configured
    */
   async getSignedUrl(fileKey: string, expires?: number): Promise<string> {
+    if (fileKey.startsWith('https://') || fileKey.startsWith('http://')) {
+      return fileKey;
+    }
+    if (fileKey.startsWith('media:')) {
+      return this.signMediaAssetUrl(fileKey.slice('media:'.length), expires);
+    }
+
     if (!this.isConfigured) {
       throw new ServiceUnavailableException(
         'Storage not configured — add S3_* environment variables to enable uploads',
@@ -155,10 +204,16 @@ export class StorageService {
    * Delete a file from storage.
    */
   async deleteFile(fileKey: string): Promise<void> {
+    if (
+      fileKey.startsWith('https://') ||
+      fileKey.startsWith('http://') ||
+      fileKey.startsWith('media:')
+    ) {
+      return;
+    }
     if (!this.isConfigured) {
-      throw new ServiceUnavailableException(
-        'Storage not configured — add S3_* environment variables to enable uploads',
-      );
+      this.logger.warn(`Skipping S3 delete for ${fileKey}: S3 storage is not configured`);
+      return;
     }
 
     const command = new DeleteObjectCommand({
