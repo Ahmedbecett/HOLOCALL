@@ -64,7 +64,7 @@ describe('MessagesService (3+ participant group conversations)', () => {
   it('fans out MESSAGE notifications to ALL other group participants on sendMessage', async () => {
     const prisma = {
       conversation: {
-        findFirst: jest.fn().mockResolvedValue({
+        findUnique: jest.fn().mockResolvedValue({
           id: 'conv-group-1',
           conversationType: 'GROUP',
           members: [{ userId: 'u1' }, { userId: 'u2' }, { userId: 'u3' }, { userId: 'u4' }],
@@ -80,6 +80,9 @@ describe('MessagesService (3+ participant group conversations)', () => {
         }),
       },
       conversationMember: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'cm-1', conversationId: 'conv-group-1', userId: 'u1' }),
         findMany: jest
           .fn()
           .mockResolvedValue([{ userId: 'u2' }, { userId: 'u3' }, { userId: 'u4' }]),
