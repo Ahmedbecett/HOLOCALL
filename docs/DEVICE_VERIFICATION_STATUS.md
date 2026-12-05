@@ -9,16 +9,18 @@
 
 | المجال | المكون | حالة التحقق | التفاصيل والإصلاحات المنفذة |
 |---|---|---|---|
-| **إعادة بناء 3D** | `AvatarReconstructionProvider` + `avatar-glb.factory.ts` | ✅ مُختبر (Jest) | دعم `meshy` / `tripo` / `http` + بديل `parametric`، تحقق ثنائي من GLB، حد أقصى ساعي للفوترة، وإصلاح تحميل `sharp` على CommonJS |
+| **إعادة بناء 3D البشرية (بدون Redis/S3)** | `AvatarReconstructionProvider` + `AvatarRiggingService` + `AvatarsService` + `AvatarCreationViewModel` | ✅ مفعّل على Vercel + مُختبر (Jest 56/56) | تفعيل `AVATAR_RECON_PROVIDER=tripo` و`AVATAR_RECON_API_KEY` (سري) و`AVATAR_RIGGING_PROVIDER=tripo` و`AVATAR_RECON_FALLBACK_TO_PARAMETRIC=false` على إنتاج Vercel؛ رفع الصور مباشرة عبر `POST /api/v1/media` (`media:<id>`) بدون S3، حفظ `.glb` في Postgres مع روابط موقّعة بـ HMAC-SHA256 |
 | **WebRTC TURN** | `IceService` + `GET /api/v1/ice-servers` | ✅ مُختبر (Jest + الإنتاج) | تفعيل Metered TURN على Vercel + دعم coturn RFC 5389 HMAC-SHA1 + حصة ساعية لكل مستخدم لمنع الاستنزاف |
 | **Gemini AI** | `GeminiService` + `CompanionService` | ✅ مُختبر (Jest + مفتاح Vercel) | تحديث `GEMINI_API_KEY` في Vercel، تصحيح النماذج الاحتياطية إلى `gemini-2.5-flash`، اختبار القائمة البيضاء ورفض الصور وحدود `MAX_TURNS`/`MAX_REPLY_CHARS` |
 | **تتبع الجسم واليدين** | `MotionRetargeter` (`avatar-sdk`) | ✅ مُختبر (JUnit) | **إصلاح فعلي:** تصحيح `armQuaternion` لدعم الكاميرا الأمامية المعكوسة والخلفية بانسيابية 0°..110° بدلاً من انعكاس محور `dy`، وإضافة اختبار تتبع 21 نقطة لليد والأصابع |
-| **مظلّلات OpenGL / AR** | `HologramRenderer` + `ArHologramView` | ✅ تدقيق GLSL + بناء APK | **إصلاح فعلي:** إزالة تخصيص `cameraQuadBuffer` المباشر 60 مرة/ثانية في `ArHologramView.drawCamera()` لتفادي تقطع الإطارات وGC |
+| **مظلّلات OpenGL / AR الواقعية** | `HologramRenderer` + `ArHologramView` | ✅ تدقيق GLSL + بناء APK | إضاءة بشرية طبيعية ثلاثية النقاط + حلقة بوابة انبثاق ضوئية على سطح الهاتف (`PORTAL_VERTEX`/`PORTAL_FRAGMENT`) + تدرج هولوغرافي عند القاعدة السفلية فقط + تنعيم حركة الفم (`smoothedMouth`) + إزالة تخصيص `cameraQuadBuffer` 60 مرة/ثانية |
 | **المجموعات + Moments + الاشتراكات + الإدارة** | Backend + `admin-dashboard` | ✅ مُختبر (Jest + CI) | مجموعات +3 أعضاء مع توزيع إشعارات لجميع الأعضاء، Moments 24 ساعة، باقات `FREE`/`PLUS`/`CREATOR` بـ Webhook موقّع، ولوحة إدارة متصلة فعلياً بالخادم |
 
 ---
 
-## 2) ما يتطلب اختباراً ميدانياً على أجهزة أندرويد حقيقية (بانتظار التنفيذ الميداني)
+## 2) ما تبقّى فعلياً قبل الإطلاق التجاري
+
+### أ) الاختبار الميداني على أجهزة أندرويد حقيقية (6 سيناريوهات — جاهزة للتنفيذ الآن)
 
 > لا يمكن للبيئة السحابية أو المحاكي تعويض أجهزة فعلية مزودة بكاميرات وشبكات 4G/5G وARCore.
 
@@ -26,7 +28,13 @@
 |---|---|---|---|---|
 | 1 | **مكالمة هولوجرام عبر شبكتين مختلفتين (4G مقابل Wi-Fi)** | جهازا Android حقيقيان بأحدث APK | نجاح الاتصال الصوتي + ظهور 3D عبر Metered/coturn TURN خلال < 5 ثوانٍ مع NAT صارم | ⏳ بانتظار جهازين |
 | 2 | **تتبع الوجه الحي (ML Kit `FaceTrackingSink`)** | جهاز Android بكاميرا أمامية | انعكاس `yaw` و`roll` و`smile` على مجسم الطرف الآخر دون ارتفاع حرارة أو تسريب ذاكرة خلال 10 دقائق | ⏳ بانتظار جهاز حقيقي |
-| 3 | **تزامن الصوت مع حركة الفك (`speaking-level`)** | جهازا Android حقيقيان | حركة الفك/توهج الفم تتجاوب مع الكلام وتهدأ عند الصمت بزمن تأخير < 250ms | ⏳ بانتظار جهازين |
+| 3 | **تزامن الصوت مع حركة الفك (`speaking-level`)** | جهازا Android حقيقيان | حركة الفك/الفم تتجاوب مع الكلام وتهدأ عند الصمت بزمن تأخير < 250ms | ⏳ بانتظار جهازين |
 | 4 | **تتبع اليدين والأطراف الكامل (`MotionRetargeter`)** | جهاز Android بكاميرا مفتوحة | رفع الذراع، ثني المرفق، وقبض الأصابع تنعكس بصورة طبيعية دون انقلاب مفاصل | ⏳ بانتظار جهاز حقيقي |
-| 5 | **ARCore Depth والحجب البيئي (`ArHologramView` + `MidasDepthEstimator`)** | جهاز Android داعم لـ ARCore Depth API | تثبيت المجسم على سطح حقيقي واختفاء الأجزاء خلف الأجسام الأقرب للكاميرا دون اهتزاز | ⏳ بانتظار جهاز داعم لـ ARCore |
-| 6 | **إعادة بناء شخصية حقيقية بصور حقيقية (`AVATAR_RECON_PROVIDER=meshy` أو `tripo`)** | مفتاح `AVATAR_RECON_API_KEY` مضاف في Vercel | رفع صور وجه حقيقية مع `consentConfirmed=true` → إنتاج GLB مطابق للملامح وعرضه عبر `GET /users/:id/avatar` | ⏳ بانتظار إضافة مفتاح مزود 3D في بيئة Vercel |
+| 5 | **ARCore Depth والانبثاق من سطح الهاتف (`ArHologramView` + `MidasDepthEstimator`)** | جهاز Android داعم لـ ARCore Depth API | تثبيت المجسم وحلقة البوابة الضوئية على سطح حقيقي واختفاء الأجزاء خلف الأجسام الأقرب للكاميرا دون اهتزاز | ⏳ بانتظار جهاز داعم لـ ARCore |
+| 6 | **إعادة بناء شخصية حقيقية بصور حقيقية (Tripo3D حيّ في Vercel)** | هاتف Android واحد بأحدث APK + رصيد فعّال في حساب Tripo3D | رفع 1–4 صور حقيقية عبر `POST /api/v1/media` مع `consentConfirmed=true` ← إنتاج GLB مطابق للملامح وعرضه عبر `GET /users/:id/avatar` | ⏳ جاهز للتجربة فوراً على هاتف حقيقي (`AVATAR_RECON_API_KEY` مضاف ومفعّل) |
+
+### ب) بوابة الدفع للاشتراكات (اختياري حتى لحظة تفعيل الدفع)
+
+| البند | الحالة الحالية | المطلوب عند تفعيل الاشتراكات المدفوعة |
+|---|---|---|
+| **Stripe (باقات `PLUS` / `CREATOR`)** | الكود وخدمة الـ Webhook جاهزان بالكامل | إضافة `STRIPE_SECRET_KEY` و`STRIPE_WEBHOOK_SECRET` ومعرّفات الباقات في بيئة إنتاج Vercel |
