@@ -4,6 +4,7 @@ import { Job } from 'bull';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { AvatarReconstructionProvider } from '../providers/avatar-reconstruction.provider';
+import { AvatarRiggingService } from '../rigging/avatar-rigging.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 
 interface AvatarReconstructionData {
@@ -22,6 +23,7 @@ export class AvatarReconstructionProcessor {
     private readonly prisma: PrismaService,
     private readonly storageService: StorageService,
     private readonly reconstructionProvider: AvatarReconstructionProvider,
+    private readonly riggingService: AvatarRiggingService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -77,9 +79,9 @@ export class AvatarReconstructionProcessor {
         },
       });
 
-      const result = await this.reconstructionProvider.processAvatar(providerJobId, appearance);
+      const rawResult = await this.reconstructionProvider.processAvatar(providerJobId, appearance);
 
-      // Rigging
+      // Rigging (independent layer — Tripo animate_rig / isolated Blender worker / honest GLB inspect)
       await this.prisma.avatarJob.update({
         where: { id: jobId },
         data: { jobStatus: 'RIGGING' },
@@ -89,6 +91,8 @@ export class AvatarReconstructionProcessor {
         where: { userId },
         data: { processingStatus: 'RIGGING' },
       });
+
+      const result = await this.riggingService.rigAvatar(rawResult, providerJobId);
 
       // Optimize
       await this.prisma.avatarJob.update({
