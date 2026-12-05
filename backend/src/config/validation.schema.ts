@@ -41,16 +41,21 @@ export const validationSchema = Joi.object({
   FIREBASE_SERVICE_ACCOUNT_JSON: Joi.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: Joi.string().optional(),
 
-  // Avatar Reconstruction
+  // Avatar Reconstruction & Independent Rigging Layer
   AVATAR_RECON_PROVIDER: Joi.string()
-    .valid('parametric', 'placeholder', 'meshy', 'tripo', 'http')
+    .valid('parametric', 'placeholder', 'tripo', 'hunyuan3d', 'trellis', 'meshy', 'http')
     .optional(),
   AVATAR_RECON_API_KEY: Joi.string().optional(),
   AVATAR_RECON_API_URL: Joi.string().optional(),
+  AVATAR_RECON_HUNYUAN_URL: Joi.string().optional(),
+  AVATAR_RECON_TRELLIS_URL: Joi.string().optional(),
   AVATAR_RECON_POLL_TIMEOUT_MS: Joi.number().optional(),
   AVATAR_RECON_POLL_INTERVAL_MS: Joi.number().optional(),
   AVATAR_RECON_MAX_JOBS_PER_HOUR: Joi.number().optional(),
   AVATAR_RECON_FALLBACK_TO_PARAMETRIC: Joi.boolean().optional(),
+  AVATAR_RIGGING_PROVIDER: Joi.string().valid('none', 'tripo', 'blender').optional(),
+  AVATAR_RIGGING_API_URL: Joi.string().optional(),
+  AVATAR_RIGGING_API_KEY: Joi.string().optional(),
 
   // Gemini (optional AI layer): without a key the app behaves identically —
   // appearance analysis and description-to-customization are disabled.

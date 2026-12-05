@@ -59,7 +59,12 @@ describe('AvatarReconstructionProvider', () => {
     expect(result.modelBuffer).toBeDefined();
     expect(result.modelBuffer!.readUInt32LE(0)).toBe(0x46546c67);
 
-    await provider.downloadResult(result, 'avatars/u1/model.glb', 'avatars/u1/preview.png', storage);
+    await provider.downloadResult(
+      result,
+      'avatars/u1/model.glb',
+      'avatars/u1/preview.png',
+      storage,
+    );
     expect(storage.putObject).toHaveBeenCalledWith(
       'avatars/u1/model.glb',
       expect.any(Buffer),
@@ -225,5 +230,174 @@ describe('AvatarReconstructionProvider', () => {
 
     const result = await provider.processAvatar(upload.providerJobId, upload.appearance);
     expect(result.modelBuffer!.readUInt32LE(0)).toBe(0x46546c67);
+    expect(result.isFallback).toBe(true);
+  });
+
+  it('reconstructs via Tripo3D v2 multiview_to_model when multiple photos are provided', async () => {
+    const glb = makeValidGlbBuffer();
+    const fetchMock = jest
+      .fn()
+      // 1 & 2: POST /upload (front & side)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 0, data: { image_token: 'tok-front' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 0, data: { image_token: 'tok-side' } }),
+      })
+      // 3: POST /task (multiview_to_model)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 0, data: { task_id: 'tripo-mv-99' } }),
+      })
+      // 4: GET /task/tripo-mv-99
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 0,
+          data: { status: 'success', output: { pbr_model: 'https://cdn.tripo3d.ai/mv.glb' } },
+        }),
+      })
+      // 5: GET GLB
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => glb,
+      });
+    global.fetch = fetchMock as any;
+
+    const provider = buildProvider({
+      AVATAR_RECON_PROVIDER: 'tripo',
+      AVATAR_RECON_API_KEY: 'tsk_live_example_key',
+      AVATAR_RECON_POLL_INTERVAL_MS: 10,
+    });
+    const storage = makeFakeStorage();
+
+    const upload = await provider.uploadFiles(
+      ['uploads/u1/front.jpg', 'uploads/u1/side.jpg'],
+      storage,
+    );
+    expect(upload.providerJobId).toBe('tripo:tripo-mv-99');
+
+    const taskCall = fetchMock.mock.calls[2];
+    const submittedBody = JSON.parse(taskCall[1].body);
+    expect(submittedBody.type).toBe('multiview_to_model');
+    expect(submittedBody.files).toHaveLength(2);
+
+    const result = await provider.processAvatar(upload.providerJobId, upload.appearance);
+    expect(result.sourceProvider).toBe('tripo');
+    expect(result.isFallback).toBe(false);
+    expect(result.modelBuffer!.equals(glb)).toBe(true);
+  });
+
+  it('rejects placeholder Tripo key and reports PROVIDER_INSUFFICIENT_CREDITS cleanly without faking', async () => {
+    const placeholderProvider = buildProvider({
+      AVATAR_RECON_PROVIDER: 'tripo',
+      AVATAR_RECON_API_KEY: 'REPLACE_WITH_YOUR_NEW_TRIPO_API_KEY',
+    });
+    const storage = makeFakeStorage();
+    await expect(
+      placeholderProvider.uploadFiles(['uploads/u1/front.jpg'], storage),
+    ).rejects.toMatchObject({ code: 'PROVIDER_NOT_CONFIGURED' });
+
+    // Exhausted credits (Tripo API error code 2010)
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 0, data: { image_token: 'tok-1' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 2010, message: 'You do not have enough credits' }),
+      }) as any;
+
+    const realKeyProvider = buildProvider({
+      AVATAR_RECON_PROVIDER: 'tripo',
+      AVATAR_RECON_API_KEY: 'tsk_test_credit_exhausted',
+      AVATAR_RECON_FALLBACK_TO_PARAMETRIC: 'false',
+    });
+    await expect(
+      realKeyProvider.uploadFiles(['uploads/u1/front.jpg'], storage),
+    ).rejects.toMatchObject({ code: 'PROVIDER_INSUFFICIENT_CREDITS' });
+  });
+
+  it('supports self-hosted Tencent Hunyuan3D-2 synchronous GLB worker', async () => {
+    const glb = makeValidGlbBuffer();
+    global.fetch = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'model/gltf-binary' },
+      arrayBuffer: async () => glb,
+    }) as any;
+
+    const provider = buildProvider({
+      AVATAR_RECON_PROVIDER: 'hunyuan3d',
+      AVATAR_RECON_HUNYUAN_URL: 'https://gpu.holocall.internal:8080',
+    });
+    const storage = makeFakeStorage();
+
+    const upload = await provider.uploadFiles(['uploads/u1/front.jpg'], storage);
+    expect(upload.providerJobId).toMatch(/^hunyuan3d-sync:/);
+
+    const result = await provider.processAvatar(upload.providerJobId, upload.appearance);
+    expect(result.sourceProvider).toBe('hunyuan3d');
+    expect(result.isFallback).toBe(false);
+    expect(result.modelBuffer!.equals(glb)).toBe(true);
+  });
+
+  it('supports self-hosted Microsoft TRELLIS GPU worker and reports usage stats', async () => {
+    const glb = makeValidGlbBuffer();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ jobId: 'trellis-77' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'SUCCEEDED',
+          modelUrl: 'https://gpu.holocall.internal/models/trellis-77.glb',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => glb,
+      }) as any;
+
+    const provider = buildProvider({
+      AVATAR_RECON_PROVIDER: 'trellis',
+      AVATAR_RECON_TRELLIS_URL: 'https://gpu.holocall.internal:8080',
+      AVATAR_RECON_POLL_INTERVAL_MS: 10,
+      AVATAR_RECON_MAX_JOBS_PER_HOUR: 25,
+    });
+    const storage = makeFakeStorage();
+
+    const upload = await provider.uploadFiles(['uploads/u1/front.jpg'], storage);
+    expect(upload.providerJobId).toBe('trellis:trellis-77');
+
+    const result = await provider.processAvatar(upload.providerJobId, upload.appearance);
+    expect(result.sourceProvider).toBe('trellis');
+    expect(result.modelBuffer!.equals(glb)).toBe(true);
+
+    const stats = provider.getUsageStats();
+    expect(stats).toMatchObject({
+      activeProvider: 'trellis',
+      externalConfigured: true,
+      jobsLastHour: 1,
+      maxJobsPerHour: 25,
+    });
   });
 });

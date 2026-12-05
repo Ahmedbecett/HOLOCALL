@@ -11,6 +11,9 @@ import {
   createParametricAvatarGlb,
 } from './avatar-glb.factory';
 
+export type SupportedReconstructionProvider =
+  'parametric' | 'tripo' | 'meshy' | 'hunyuan3d' | 'trellis' | 'http';
+
 export interface ReconstructionResult {
   modelStorageKey: string;
   previewStorageKey: string;
@@ -18,6 +21,12 @@ export interface ReconstructionResult {
   previewSize: number;
   modelBuffer?: Buffer;
   previewBuffer?: Buffer;
+  /** Which provider actually generated the GLB binary. */
+  sourceProvider?: SupportedReconstructionProvider;
+  /** True only when a parametric fallback was used instead of an external 3D model. */
+  isFallback?: boolean;
+  /** True when the GLB includes a skeletal rig (set/updated by AvatarRiggingService). */
+  rigged?: boolean;
 }
 
 export interface ProviderUploadResult {
@@ -33,7 +42,13 @@ export interface ProviderUploadResult {
   photoNotice: string | null;
 }
 
-export type SupportedReconstructionProvider = 'parametric' | 'meshy' | 'tripo' | 'http';
+export interface ReconstructionUsageStats {
+  activeProvider: SupportedReconstructionProvider;
+  externalConfigured: boolean;
+  fallbackToParametric: boolean;
+  jobsLastHour: number;
+  maxJobsPerHour: number;
+}
 
 /** Structured provider failure with a stable errorCode (never leaks raw 500s or API keys). */
 export class AvatarReconstructionError extends Error {
@@ -61,20 +76,26 @@ interface LoadedPhoto {
 }
 
 /**
- * Pluggable 3D human reconstruction layer behind Bull (`avatar-reconstruction`).
+ * Multi-provider 3D human reconstruction layer behind Bull (`avatar-reconstruction`).
  *
- * Selected via `AVATAR_RECON_PROVIDER`:
- *  - `parametric` (default, alias `placeholder`): local rigged parametric GLB +
- *    optional Gemini photo appearance analysis. Works with zero vendor keys.
- *  - `meshy`: Meshy Image-to-3D / Multi-Image-to-3D REST API (`AVATAR_RECON_API_KEY`).
- *  - `tripo`: Tripo3D v2 OpenAPI (`AVATAR_RECON_API_KEY`).
- *  - `http`:  Generic specialist reconstruction microservice (Lume / Tao AI /
- *    self-hosted TripoSR / Hunyuan3D) configured via `AVATAR_RECON_API_URL` and
- *    optional `AVATAR_RECON_API_KEY`.
+ * Selected via `AVATAR_RECON_PROVIDER` without changing the Android UI, call flow,
+ * Bull queue, or API contracts:
+ *  - `tripo`:      Tripo3D v2 OpenAPI (`image_to_model` for 1 photo, `multiview_to_model`
+ *                  for 2–4 photos) via `AVATAR_RECON_API_KEY`.
+ *  - `hunyuan3d`:  Self-hosted Tencent Hunyuan3D-2 GPU server (`AVATAR_RECON_HUNYUAN_URL`
+ *                  or `AVATAR_RECON_API_URL`). Note: community license excludes EU/UK/KR.
+ *  - `trellis`:    Self-hosted Microsoft TRELLIS GPU server (MIT license, worldwide commercial
+ *                  safe) via `AVATAR_RECON_TRELLIS_URL` or `AVATAR_RECON_API_URL`.
+ *  - `meshy`:      Meshy Image-to-3D / Multi-Image-to-3D REST API (`AVATAR_RECON_API_KEY`).
+ *  - `http`:       Generic specialist 3D reconstruction HTTP microservice (`AVATAR_RECON_API_URL`).
+ *  - `parametric`: Built-in local parametric GLB (default when no external provider is set).
  *
- * Storage security invariant: input photos are read exclusively from the
- * caller's private namespace (`uploads/<userId>/...`) via StorageService and
- * outputs are written exclusively to `avatars/<userId>/...`.
+ * Honesty & cost invariants:
+ *  - External keys stay strictly in server env vars — never exposed to Android/web clients.
+ *  - When `AVATAR_RECON_FALLBACK_TO_PARAMETRIC` is false (default), provider failures fail
+ *    the job cleanly with a structured errorCode instead of fabricating a fake 3D likeness.
+ *  - Sliding-window hourly quota (`AVATAR_RECON_MAX_JOBS_PER_HOUR`) prevents runaway API/GPU spend.
+ *  - Input photos are read only from `uploads/<userId>/...` and outputs stored under `avatars/<userId>/...`.
  */
 @Injectable()
 export class AvatarReconstructionProvider {
@@ -82,14 +103,19 @@ export class AvatarReconstructionProvider {
   private readonly provider: SupportedReconstructionProvider;
   private readonly apiKey: string | undefined;
   private readonly apiUrl: string | undefined;
+  private readonly hunyuanUrl: string | undefined;
+  private readonly trellisUrl: string | undefined;
   private readonly pollTimeoutMs: number;
   private readonly pollIntervalMs: number;
   private readonly maxJobsPerHour: number;
   private readonly maxModelBytes: number;
   private readonly fallbackToParametric: boolean;
 
-  /** Sliding-window timestamps (ms) of external provider jobs to cap vendor spend. */
+  /** Sliding-window timestamps (ms) of external provider jobs to cap vendor/GPU spend. */
   private readonly recentExternalJobTimestamps: number[] = [];
+
+  /** Ephemeral in-memory buffer cache for synchronous GPU workers (hunyuan3d / trellis). */
+  private readonly synchronousModelCache = new Map<string, Buffer>();
 
   constructor(
     private readonly configService: ConfigService,
@@ -105,6 +131,12 @@ export class AvatarReconstructionProvider {
     this.apiKey = this.configService.get<string>('AVATAR_RECON_API_KEY')?.trim() || undefined;
     this.apiUrl =
       this.configService.get<string>('AVATAR_RECON_API_URL')?.trim().replace(/\/+$/, '') ||
+      undefined;
+    this.hunyuanUrl =
+      this.configService.get<string>('AVATAR_RECON_HUNYUAN_URL')?.trim().replace(/\/+$/, '') ||
+      undefined;
+    this.trellisUrl =
+      this.configService.get<string>('AVATAR_RECON_TRELLIS_URL')?.trim().replace(/\/+$/, '') ||
       undefined;
     this.pollTimeoutMs = Math.max(
       1_000,
@@ -137,6 +169,18 @@ export class AvatarReconstructionProvider {
     return this.provider;
   }
 
+  /** Operational telemetry for admin dashboard & GPU/credit cost monitoring (no secrets). */
+  getUsageStats(): ReconstructionUsageStats {
+    this.pruneQuotaWindow();
+    return {
+      activeProvider: this.provider,
+      externalConfigured: this.isExternalProviderConfigured(),
+      fallbackToParametric: this.fallbackToParametric,
+      jobsLastHour: this.recentExternalJobTimestamps.length,
+      maxJobsPerHour: this.maxJobsPerHour,
+    };
+  }
+
   /**
    * Upload consented user photos to the active reconstruction provider.
    * Returns a provider job ID plus the optional Gemini appearance profile.
@@ -147,10 +191,8 @@ export class AvatarReconstructionProvider {
   ): Promise<ProviderUploadResult> {
     this.logger.log(`Uploading ${inputFileKeys.length} file(s) via provider=${this.provider}`);
 
-    // Load up to 4 private user photos once from StorageService.
     const photos = await this.loadPhotos(inputFileKeys, storageService);
 
-    // Optional Gemini vision analysis selects safe, whitelisted customization presets.
     const analysis = await this.analyzePhotos(photos);
     const appearance = analysis?.profile ?? this.defaultAppearance(inputFileKeys);
     const basePhotoNotice =
@@ -170,7 +212,6 @@ export class AvatarReconstructionProvider {
       };
     }
 
-    // External photorealistic 3D reconstruction provider path.
     try {
       this.enforceExternalQuota();
       if (!photos.length) {
@@ -220,7 +261,25 @@ export class AvatarReconstructionProvider {
       providerJobId.startsWith('local-job-') ||
       providerJobId.startsWith('local-fallback-')
     ) {
-      return this.generateParametricResult(profile);
+      return this.generateParametricResult(profile, providerJobId.startsWith('local-fallback-'));
+    }
+
+    // Synchronous GPU worker path (Hunyuan3D-2 / TRELLIS returned GLB directly on /generate)
+    if (this.synchronousModelCache.has(providerJobId)) {
+      const modelBuffer = this.synchronousModelCache.get(providerJobId)!;
+      this.synchronousModelCache.delete(providerJobId);
+      this.assertValidGlb(modelBuffer);
+      const previewBuffer = await createAvatarPreviewPng(profile);
+      return {
+        modelStorageKey: '',
+        previewStorageKey: '',
+        modelSize: modelBuffer.byteLength,
+        previewSize: previewBuffer.byteLength,
+        modelBuffer,
+        previewBuffer,
+        sourceProvider: this.provider,
+        isFallback: false,
+      };
     }
 
     try {
@@ -249,6 +308,8 @@ export class AvatarReconstructionProvider {
         previewSize: previewBuffer.byteLength,
         modelBuffer,
         previewBuffer,
+        sourceProvider: this.provider,
+        isFallback: false,
       };
     } catch (error) {
       if (this.fallbackToParametric) {
@@ -256,7 +317,7 @@ export class AvatarReconstructionProvider {
         this.logger.warn(
           `External provider '${this.provider}' failed during processing (${reason}); falling back to parametric avatar`,
         );
-        return this.generateParametricResult(profile);
+        return this.generateParametricResult(profile, true);
       }
       throw this.wrapProviderError(error);
     }
@@ -285,12 +346,13 @@ export class AvatarReconstructionProvider {
     result.previewSize = preview.byteLength;
 
     this.logger.log(
-      `Avatar stored (${this.provider}): ${modelKey} (${glb.byteLength} bytes, preview ${preview.byteLength} bytes)`,
+      `Avatar stored (${result.sourceProvider ?? this.provider}, rigged=${Boolean(result.rigged)}, fallback=${Boolean(result.isFallback)}): ${modelKey} (${glb.byteLength} bytes, preview ${preview.byteLength} bytes)`,
     );
   }
 
   // ------------------------------------------------------------------
-  // External Provider Adapters (Meshy / Tripo3D / Generic HTTP)
+  // External Provider Adapters
+  // (Tripo3D v2 / Tencent Hunyuan3D-2 / Microsoft TRELLIS / Meshy / HTTP)
   // ------------------------------------------------------------------
 
   private async submitExternalJob(
@@ -298,10 +360,14 @@ export class AvatarReconstructionProvider {
     appearance: GeminiAppearanceProfile | null,
   ): Promise<string> {
     switch (this.provider) {
-      case 'meshy':
-        return this.submitMeshyJob(photos);
       case 'tripo':
         return this.submitTripoJob(photos);
+      case 'meshy':
+        return this.submitMeshyJob(photos);
+      case 'hunyuan3d':
+        return this.submitOpenSourceGpuJob('hunyuan3d', photos);
+      case 'trellis':
+        return this.submitOpenSourceGpuJob('trellis', photos);
       case 'http':
         return this.submitGenericHttpJob(photos, appearance);
       default:
@@ -349,10 +415,14 @@ export class AvatarReconstructionProvider {
     error?: string;
   }> {
     switch (this.provider) {
-      case 'meshy':
-        return this.pollMeshyJob(providerJobId);
       case 'tripo':
         return this.pollTripoJob(providerJobId);
+      case 'meshy':
+        return this.pollMeshyJob(providerJobId);
+      case 'hunyuan3d':
+        return this.pollOpenSourceGpuJob('hunyuan3d', providerJobId);
+      case 'trellis':
+        return this.pollOpenSourceGpuJob('trellis', providerJobId);
       case 'http':
         return this.pollGenericHttpJob(providerJobId);
       default:
@@ -360,21 +430,291 @@ export class AvatarReconstructionProvider {
     }
   }
 
-  // ---- Meshy API v1 (image-to-3d / multi-image-to-3d) ----------------
+  // ---- Tripo3D OpenAPI v2 (image_to_model + multiview_to_model) ------
 
-  private meshyBaseUrl(): string {
-    return this.apiUrl || 'https://api.meshy.ai/openapi/v1';
+  private tripoBaseUrl(): string {
+    return this.apiUrl || 'https://api.tripo3d.ai/v2/openapi';
   }
 
   private requireApiKey(providerName: string): string {
-    if (!this.apiKey) {
+    if (!this.apiKey || this.apiKey.startsWith('REPLACE_WITH_')) {
       throw new AvatarReconstructionError(
         'PROVIDER_NOT_CONFIGURED',
-        `3D reconstruction provider '${providerName}' requires AVATAR_RECON_API_KEY.`,
+        `3D reconstruction provider '${providerName}' requires a valid AVATAR_RECON_API_KEY in server environment.`,
         false,
       );
     }
     return this.apiKey;
+  }
+
+  private async uploadTripoPhoto(photo: LoadedPhoto, key: string, idx: number) {
+    const ext = photo.mimeType.includes('png') ? 'png' : 'jpeg';
+    const form = new FormData();
+    form.append(
+      'file',
+      new Blob([new Uint8Array(photo.buffer)], { type: photo.mimeType }),
+      `view_${idx}.${ext}`,
+    );
+
+    const uploadRes = await this.fetchJson<{
+      code?: number;
+      message?: string;
+      data?: { image_token?: string };
+    }>(`${this.tripoBaseUrl()}/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+    });
+
+    this.assertTripoResponseOk(uploadRes);
+    const imageToken = uploadRes.data?.image_token;
+    if (!imageToken) {
+      throw new AvatarReconstructionError(
+        'PROVIDER_BAD_RESPONSE',
+        'Tripo3D upload did not return an image_token.',
+        true,
+      );
+    }
+    return { type: ext, file_token: imageToken };
+  }
+
+  private async submitTripoJob(photos: LoadedPhoto[]): Promise<string> {
+    const key = this.requireApiKey('tripo');
+    const selected = photos.slice(0, 4);
+
+    // Upload 1..4 user photos to Tripo3D (server-to-server only).
+    const uploadedTokens = await Promise.all(
+      selected.map((photo, idx) => this.uploadTripoPhoto(photo, key, idx)),
+    );
+
+    // Use Tripo3D v2 multiview_to_model when multiple angles are provided
+    // (front, left, back, right) for markedly stronger full-body/head likeness.
+    const taskPayload =
+      uploadedTokens.length > 1
+        ? {
+            type: 'multiview_to_model',
+            files: uploadedTokens,
+            texture: true,
+            pbr: true,
+            face_limit: 30000,
+          }
+        : {
+            type: 'image_to_model',
+            file: uploadedTokens[0],
+            texture: true,
+            pbr: true,
+            face_limit: 30000,
+          };
+
+    const taskRes = await this.fetchJson<{
+      code?: number;
+      message?: string;
+      data?: { task_id?: string };
+    }>(`${this.tripoBaseUrl()}/task`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(taskPayload),
+    });
+
+    this.assertTripoResponseOk(taskRes);
+    const taskId = taskRes.data?.task_id;
+    if (!taskId) {
+      throw new AvatarReconstructionError(
+        'PROVIDER_BAD_RESPONSE',
+        'Tripo3D did not return a task_id.',
+        true,
+      );
+    }
+    return `tripo:${taskId}`;
+  }
+
+  private async pollTripoJob(providerJobId: string): Promise<{
+    state: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+    modelUrl?: string;
+    previewUrl?: string;
+    error?: string;
+  }> {
+    const key = this.requireApiKey('tripo');
+    const taskId = providerJobId.replace(/^tripo:/, '');
+    const res = await this.fetchJson<{
+      code?: number;
+      message?: string;
+      data?: {
+        status?: string;
+        output?: { model?: string; pbr_model?: string; rendered_image?: string };
+      };
+    }>(`${this.tripoBaseUrl()}/task/${encodeURIComponent(taskId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${key}` },
+    });
+
+    this.assertTripoResponseOk(res);
+    const st = (res.data?.status || '').toLowerCase();
+    if (st === 'success') {
+      const modelUrl = res.data?.output?.pbr_model || res.data?.output?.model;
+      if (!modelUrl) {
+        return { state: 'FAILED', error: 'Tripo3D completed without a GLB model URL.' };
+      }
+      return {
+        state: 'SUCCEEDED',
+        modelUrl,
+        previewUrl: res.data?.output?.rendered_image,
+      };
+    }
+    if (st === 'failed' || st === 'cancelled' || st === 'banned' || st === 'expired') {
+      return { state: 'FAILED', error: `Tripo3D job ended with status ${st}.` };
+    }
+    return { state: 'PENDING' };
+  }
+
+  private assertTripoResponseOk(res: { code?: number; message?: string }): void {
+    if (typeof res.code !== 'number' || res.code === 0) return;
+    const msg = res.message || `Tripo3D error code ${res.code}`;
+    if (res.code === 2010 || /credit|balance|quota/i.test(msg)) {
+      throw new AvatarReconstructionError(
+        'PROVIDER_INSUFFICIENT_CREDITS',
+        'Tripo3D account credits exhausted. Please top up or switch AVATAR_RECON_PROVIDER.',
+        false,
+      );
+    }
+    throw new AvatarReconstructionError('PROVIDER_REQUEST_FAILED', `Tripo3D: ${msg}`, false);
+  }
+
+  // ---- Open-Source GPU Adapters: Tencent Hunyuan3D-2 & Microsoft TRELLIS ----
+
+  private openSourceGpuBaseUrl(engine: 'hunyuan3d' | 'trellis'): string {
+    const url =
+      engine === 'hunyuan3d' ? this.hunyuanUrl || this.apiUrl : this.trellisUrl || this.apiUrl;
+    if (!url) {
+      const envName =
+        engine === 'hunyuan3d' ? 'AVATAR_RECON_HUNYUAN_URL' : 'AVATAR_RECON_TRELLIS_URL';
+      throw new AvatarReconstructionError(
+        'PROVIDER_NOT_CONFIGURED',
+        `Self-hosted GPU provider '${engine}' requires ${envName} (or AVATAR_RECON_API_URL).`,
+        false,
+      );
+    }
+    return url;
+  }
+
+  /**
+   * Submits user photos to a self-hosted Hunyuan3D-2 or TRELLIS GPU worker.
+   * Supports BOTH:
+   *  - Synchronous binary GLB response (`Content-Type: model/gltf-binary` or `application/octet-stream`,
+   *    matching Tencent Hunyuan3D-2's official `api_server.py` `/generate` endpoint), AND
+   *  - Asynchronous JSON job response (`{ jobId | uid }`, polled via `GET /status/{id}`).
+   */
+  private async submitOpenSourceGpuJob(
+    engine: 'hunyuan3d' | 'trellis',
+    photos: LoadedPhoto[],
+  ): Promise<string> {
+    const base = this.openSourceGpuBaseUrl(engine);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.apiKey && !this.apiKey.startsWith('REPLACE_WITH_')) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const body = JSON.stringify({
+      engine,
+      image: photos[0].base64,
+      images: photos.slice(0, 4).map((p) => p.base64),
+      texture: true,
+      type: 'glb',
+      face_count: 30000,
+    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(this.pollTimeoutMs, 180_000));
+    const response = await fetch(`${base}/generate`, {
+      method: 'POST',
+      headers,
+      body,
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (!response.ok) {
+      const snippet = (await response.text().catch(() => '')).slice(0, 200);
+      if (response.status === 401 || response.status === 403) {
+        throw new AvatarReconstructionError(
+          'PROVIDER_AUTH_FAILED',
+          `GPU worker (${engine}) rejected credentials (HTTP ${response.status}).`,
+          false,
+        );
+      }
+      throw new AvatarReconstructionError(
+        response.status >= 500 ? 'PROVIDER_UPSTREAM_ERROR' : 'PROVIDER_REQUEST_FAILED',
+        `GPU worker (${engine}) HTTP ${response.status}: ${snippet || 'generation failed'}`,
+        response.status >= 500 || response.status === 429,
+      );
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const json = (await response.json()) as { jobId?: string; uid?: string; id?: string };
+      const id = json.jobId || json.uid || json.id;
+      if (!id) {
+        throw new AvatarReconstructionError(
+          'PROVIDER_BAD_RESPONSE',
+          `GPU worker (${engine}) JSON response missing jobId/uid.`,
+          true,
+        );
+      }
+      return `${engine}:${id}`;
+    }
+
+    // Direct GLB binary stream (Hunyuan3D-2 / TRELLIS synchronous worker)
+    const glb = Buffer.from(await response.arrayBuffer());
+    this.assertValidGlb(glb);
+    const syncJobId = `${engine}-sync:${Date.now()}`;
+    this.synchronousModelCache.set(syncJobId, glb);
+    return syncJobId;
+  }
+
+  private async pollOpenSourceGpuJob(
+    engine: 'hunyuan3d' | 'trellis',
+    providerJobId: string,
+  ): Promise<{
+    state: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+    modelUrl?: string;
+    previewUrl?: string;
+    error?: string;
+  }> {
+    const base = this.openSourceGpuBaseUrl(engine);
+    const jobId = providerJobId.replace(new RegExp(`^${engine}:`), '');
+    const headers: Record<string, string> = {};
+    if (this.apiKey && !this.apiKey.startsWith('REPLACE_WITH_')) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const res = await this.fetchJson<{
+      status?: string;
+      modelUrl?: string;
+      model_url?: string;
+      previewUrl?: string;
+      error?: string;
+    }>(`${base}/status/${encodeURIComponent(jobId)}`, { method: 'GET', headers });
+
+    const st = (res.status || '').toUpperCase();
+    if (st === 'SUCCEEDED' || st === 'COMPLETED' || st === 'DONE') {
+      const modelUrl = res.modelUrl || res.model_url;
+      if (!modelUrl) {
+        return { state: 'FAILED', error: `GPU worker (${engine}) completed without modelUrl.` };
+      }
+      return { state: 'SUCCEEDED', modelUrl, previewUrl: res.previewUrl };
+    }
+    if (st === 'FAILED' || st === 'ERROR') {
+      return { state: 'FAILED', error: res.error || `GPU worker (${engine}) failed.` };
+    }
+    return { state: 'PENDING' };
+  }
+
+  // ---- Meshy API v1 (image-to-3d / multi-image-to-3d) ----------------
+
+  private meshyBaseUrl(): string {
+    return this.apiUrl || 'https://api.meshy.ai/openapi/v1';
   }
 
   private async submitMeshyJob(photos: LoadedPhoto[]): Promise<string> {
@@ -463,101 +803,7 @@ export class AvatarReconstructionProvider {
     return { state: 'PENDING' };
   }
 
-  // ---- Tripo3D API v2 ------------------------------------------------
-
-  private tripoBaseUrl(): string {
-    return this.apiUrl || 'https://api.tripo3d.ai/v2/openapi';
-  }
-
-  private async submitTripoJob(photos: LoadedPhoto[]): Promise<string> {
-    const key = this.requireApiKey('tripo');
-    const primary = photos[0];
-    const ext = primary.mimeType.includes('png') ? 'png' : 'jpeg';
-
-    const form = new FormData();
-    form.append('file', new Blob([new Uint8Array(primary.buffer)], { type: primary.mimeType }), `face.${ext}`);
-
-    const uploadRes = await this.fetchJson<{ data?: { image_token?: string } }>(
-      `${this.tripoBaseUrl()}/upload`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}` },
-        body: form,
-      },
-    );
-    const imageToken = uploadRes.data?.image_token;
-    if (!imageToken) {
-      throw new AvatarReconstructionError(
-        'PROVIDER_BAD_RESPONSE',
-        'Tripo3D upload did not return an image token.',
-        true,
-      );
-    }
-
-    const taskRes = await this.fetchJson<{ data?: { task_id?: string } }>(
-      `${this.tripoBaseUrl()}/task`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          type: 'image_to_model',
-          file: { type: ext, file_token: imageToken },
-          texture: true,
-          pbr: true,
-        }),
-      },
-    );
-    const taskId = taskRes.data?.task_id;
-    if (!taskId) {
-      throw new AvatarReconstructionError(
-        'PROVIDER_BAD_RESPONSE',
-        'Tripo3D did not return a task_id.',
-        true,
-      );
-    }
-    return `tripo:${taskId}`;
-  }
-
-  private async pollTripoJob(providerJobId: string): Promise<{
-    state: 'PENDING' | 'SUCCEEDED' | 'FAILED';
-    modelUrl?: string;
-    previewUrl?: string;
-    error?: string;
-  }> {
-    const key = this.requireApiKey('tripo');
-    const taskId = providerJobId.replace(/^tripo:/, '');
-    const res = await this.fetchJson<{
-      data?: {
-        status?: string;
-        output?: { model?: string; pbr_model?: string; rendered_image?: string };
-      };
-    }>(`${this.tripoBaseUrl()}/task/${encodeURIComponent(taskId)}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${key}` },
-    });
-
-    const st = (res.data?.status || '').toLowerCase();
-    if (st === 'success') {
-      const modelUrl = res.data?.output?.pbr_model || res.data?.output?.model;
-      if (!modelUrl) {
-        return { state: 'FAILED', error: 'Tripo3D completed without a GLB model URL.' };
-      }
-      return {
-        state: 'SUCCEEDED',
-        modelUrl,
-        previewUrl: res.data?.output?.rendered_image,
-      };
-    }
-    if (st === 'failed' || st === 'cancelled' || st === 'banned' || st === 'expired') {
-      return { state: 'FAILED', error: `Tripo3D job ended with status ${st}.` };
-    }
-    return { state: 'PENDING' };
-  }
-
-  // ---- Generic HTTP specialist provider (Lume / Tao AI / self-hosted) -
+  // ---- Generic HTTP specialist provider ------------------------------
 
   private requireHttpBaseUrl(): string {
     if (!this.apiUrl) {
@@ -576,7 +822,9 @@ export class AvatarReconstructionProvider {
   ): Promise<string> {
     const base = this.requireHttpBaseUrl();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    if (this.apiKey && !this.apiKey.startsWith('REPLACE_WITH_')) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
 
     const res = await this.fetchJson<{ jobId?: string; id?: string }>(`${base}/jobs`, {
       method: 'POST',
@@ -606,7 +854,9 @@ export class AvatarReconstructionProvider {
     const base = this.requireHttpBaseUrl();
     const jobId = providerJobId.replace(/^http:/, '');
     const headers: Record<string, string> = {};
-    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    if (this.apiKey && !this.apiKey.startsWith('REPLACE_WITH_')) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
 
     const res = await this.fetchJson<{
       status?: string;
@@ -637,18 +887,47 @@ export class AvatarReconstructionProvider {
 
   private normalizeProvider(raw: string): SupportedReconstructionProvider {
     if (raw === 'placeholder' || raw === 'parametric' || raw === '') return 'parametric';
-    if (raw === 'meshy' || raw === 'tripo' || raw === 'http') return raw;
-    this.logger.warn(
-      `Unknown AVATAR_RECON_PROVIDER='${raw}' — defaulting safely to 'parametric'`,
-    );
+    if (
+      raw === 'tripo' ||
+      raw === 'meshy' ||
+      raw === 'hunyuan3d' ||
+      raw === 'trellis' ||
+      raw === 'http'
+    ) {
+      return raw;
+    }
+    this.logger.warn(`Unknown AVATAR_RECON_PROVIDER='${raw}' — defaulting safely to 'parametric'`);
     return 'parametric';
   }
 
-  private enforceExternalQuota(): void {
+  private isExternalProviderConfigured(): boolean {
+    switch (this.provider) {
+      case 'tripo':
+      case 'meshy':
+        return Boolean(this.apiKey && !this.apiKey.startsWith('REPLACE_WITH_'));
+      case 'hunyuan3d':
+        return Boolean(this.hunyuanUrl || this.apiUrl);
+      case 'trellis':
+        return Boolean(this.trellisUrl || this.apiUrl);
+      case 'http':
+        return Boolean(this.apiUrl);
+      default:
+        return false;
+    }
+  }
+
+  private pruneQuotaWindow(): void {
     const cutoff = Date.now() - 60 * 60 * 1000;
-    while (this.recentExternalJobTimestamps.length && this.recentExternalJobTimestamps[0] < cutoff) {
+    while (
+      this.recentExternalJobTimestamps.length &&
+      this.recentExternalJobTimestamps[0] < cutoff
+    ) {
       this.recentExternalJobTimestamps.shift();
     }
+  }
+
+  private enforceExternalQuota(): void {
+    this.pruneQuotaWindow();
     if (this.recentExternalJobTimestamps.length >= this.maxJobsPerHour) {
       throw new AvatarReconstructionError(
         'PROVIDER_QUOTA_EXCEEDED',
@@ -674,6 +953,13 @@ export class AvatarReconstructionProvider {
 
         const status = response.status;
         const bodySnippet = (await response.text().catch(() => '')).slice(0, 240);
+        if (status === 402) {
+          throw new AvatarReconstructionError(
+            'PROVIDER_INSUFFICIENT_CREDITS',
+            `3D provider (${this.provider}) reports insufficient balance/credits (HTTP 402).`,
+            false,
+          );
+        }
         if (status === 401 || status === 403) {
           throw new AvatarReconstructionError(
             'PROVIDER_AUTH_FAILED',
@@ -774,6 +1060,7 @@ export class AvatarReconstructionProvider {
 
   private async generateParametricResult(
     profile: AvatarAppearanceProfile,
+    isFallback: boolean,
   ): Promise<ReconstructionResult> {
     const modelBuffer = createParametricAvatarGlb(profile);
     const previewBuffer = await createAvatarPreviewPng(profile);
@@ -784,6 +1071,9 @@ export class AvatarReconstructionProvider {
       previewSize: previewBuffer.byteLength,
       modelBuffer,
       previewBuffer,
+      sourceProvider: 'parametric',
+      isFallback,
+      rigged: true,
     };
   }
 
@@ -810,10 +1100,6 @@ export class AvatarReconstructionProvider {
     return photos;
   }
 
-  /**
-   * Run loaded user photos through Gemini vision for safe appearance presets.
-   * Never throws: any failure logs and yields null.
-   */
   private async analyzePhotos(
     photos: LoadedPhoto[],
   ): Promise<{ profile: GeminiAppearanceProfile | null; reason: string | null } | null> {
@@ -845,7 +1131,6 @@ export class AvatarReconstructionProvider {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  /** Stable local fallback palette; it is not inferred from the user's photos. */
   private defaultAppearance(inputFileKeys: string[]): AvatarAppearanceProfile {
     const seed = createHash('sha256')
       .update([...inputFileKeys].sort().join('|'))
