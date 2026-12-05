@@ -80,7 +80,9 @@ describe('MessagesService (3+ participant group conversations)', () => {
         }),
       },
       conversationMember: {
-        findMany: jest.fn().mockResolvedValue([{ userId: 'u2' }, { userId: 'u3' }, { userId: 'u4' }]),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ userId: 'u2' }, { userId: 'u3' }, { userId: 'u4' }]),
       },
     };
 
@@ -117,8 +119,12 @@ describe('MessagesService (3+ participant group conversations)', () => {
   it('returns members array and memberCount in getConversations for group chats', async () => {
     const prisma = {
       message: {
+        findMany: jest.fn().mockResolvedValue([]),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
         groupBy: jest.fn().mockResolvedValue([]),
+      },
+      conversationMember: {
+        findMany: jest.fn().mockResolvedValue([]),
       },
       conversation: {
         findMany: jest.fn().mockResolvedValue([
