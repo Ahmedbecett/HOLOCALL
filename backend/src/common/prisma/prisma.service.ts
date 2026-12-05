@@ -1,29 +1,61 @@
 import { Injectable, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { SchemaParityReport, SchemaSyncResult, SchemaSyncRunner } from './schema-sync';
+
+const TRANSIENT_PRISMA_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
+const SCHEMA_DRIFT_PRISMA_CODES = new Set(['P2021', 'P2022']);
+
+function isTransientDbError(error: unknown): boolean {
+  const err = error as { code?: string; errorCode?: string; message?: string } | null;
+  if (!err) return false;
+  if (err.code && TRANSIENT_PRISMA_CODES.has(err.code)) return true;
+  if (err.errorCode && TRANSIENT_PRISMA_CODES.has(err.errorCode)) return true;
+  const msg = String(err.message || '');
+  return (
+    /Server has closed the connection/i.test(msg) ||
+    /Can't reach database server/i.test(msg) ||
+    /Connection terminated unexpectedly/i.test(msg) ||
+    /Connection reset by peer/i.test(msg) ||
+    /Timed out fetching a new connection/i.test(msg) ||
+    /ECONNRESET|ETIMEDOUT|EPIPE/i.test(msg)
+  );
+}
+
+function isSchemaDriftError(error: unknown): boolean {
+  const err = error as { code?: string; errorCode?: string; message?: string } | null;
+  if (!err) return false;
+  if (err.code && SCHEMA_DRIFT_PRISMA_CODES.has(err.code)) return true;
+  if (err.errorCode && SCHEMA_DRIFT_PRISMA_CODES.has(err.errorCode)) return true;
+  const msg = String(err.message || '');
+  return /does not exist in the current database/i.test(msg);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
- * Serverless-safe Prisma lifecycle.
+ * Serverless-safe, self-healing Prisma lifecycle.
  *
- * The classic `await this.$connect()` inside onModuleInit KILLS a serverless
- * function when the database is unreachable: the connect can hang far beyond
- * any request timeout (TCP blackhole), the function never boots, and every
- * route — including /health — returns 0 bytes until the platform gives up.
- * That was the "login does nothing, server silent" incident.
- *
- * Contract here (NEVER block boot, NEVER crash the lambda):
- *  - boot races $connect against a 10s guard; whatever the outcome the Nest
- *    application context still comes up and serves;
- *  - if the connect settles later (e.g. a suspended Neon compute woke up)
- *    the flag flips to healthy for subsequent warm requests;
- *  - the health endpoint reports honest state via isDbHealthy() with only a
- *    COARSE error class (never the URL, host or credentials).
+ * Contract (NEVER block boot, NEVER crash the lambda, NEVER leave schema drift
+ * or Neon cold-wake disconnects as user-facing HTTP 500s):
+ *  - Boot races `$connect()` + additive schema parity check against an 8s guard
+ *    so the Nest application context always comes up and serves.
+ *  - On any Prisma `P2021`/`P2022` (missing table/column after a schema update),
+ *    runs strictly-additive idempotent sync ONCE and transparently retries the
+ *    query.
+ *  - On transient serverless DB disconnects (`P1001`, `P1017`, Neon auto-suspend
+ *    wake-up), reconnects and retries with bounded backoff so cold DB wakes are
+ *    invisible to callers.
  */
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  private readonly schemaSync: SchemaSyncRunner;
 
   private dbHealthy = false;
   private dbErrorClass: string | null = null;
+  private reconnectInFlight: Promise<void> | null = null;
 
   constructor() {
     super({
@@ -33,6 +65,81 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         { emit: 'stdout', level: 'error' },
       ],
     });
+
+    this.schemaSync = new SchemaSyncRunner({
+      $queryRawUnsafe: <T = unknown>(query: string, ...values: unknown[]): Promise<T> =>
+        this.$queryRawUnsafe<T>(query, ...values),
+      $executeRawUnsafe: (query: string, ...values: unknown[]): Promise<number> =>
+        this.$executeRawUnsafe(query, ...values),
+    });
+
+    if (typeof this.$use === 'function') {
+      this.$use(async (params: { model?: string; action: string }, next: (p: any) => Promise<any>) => {
+        let healedSchema = false;
+        let transientAttempts = 0;
+        const maxTransientRetries = 2;
+
+        while (true) {
+          try {
+            const result = await next(params);
+            if (!this.dbHealthy) {
+              this.dbHealthy = true;
+              this.dbErrorClass = null;
+            }
+            return result;
+          } catch (error) {
+            // 1) Self-heal missing table/column (P2021 / P2022) once, then retry.
+            if (!healedSchema && isSchemaDriftError(error)) {
+              healedSchema = true;
+              this.logger.warn(
+                `Prisma schema drift on ${params.model ?? 'raw'}.${params.action} — running automatic additive schema sync`,
+              );
+              const sync = await this.schemaSync.ensureSynced(true);
+              if (sync.synced) {
+                continue;
+              }
+            }
+
+            // 2) Recover transparently from Neon serverless auto-suspend / stale socket.
+            if (transientAttempts < maxTransientRetries && isTransientDbError(error)) {
+              transientAttempts += 1;
+              const backoffMs = transientAttempts === 1 ? 400 : 1_200;
+              this.logger.warn(
+                `Transient DB error on ${params.model ?? 'raw'}.${params.action} (attempt ${transientAttempts}/${maxTransientRetries}) — reconnecting in ${backoffMs}ms`,
+              );
+              await sleep(backoffMs);
+              await this.reconnectSafely();
+              continue;
+            }
+
+            throw error;
+          }
+        }
+      });
+    }
+  }
+
+  private async reconnectSafely(): Promise<void> {
+    if (this.reconnectInFlight) {
+      return this.reconnectInFlight;
+    }
+    this.reconnectInFlight = (async () => {
+      try {
+        await this.$disconnect().catch(() => undefined);
+        await this.$connect();
+        this.dbHealthy = true;
+        this.dbErrorClass = null;
+      } catch (error) {
+        this.dbHealthy = false;
+        this.dbErrorClass =
+          (error as { code?: string; errorCode?: string })?.code ||
+          (error as { errorCode?: string })?.errorCode ||
+          'DB_RECONNECT_ERROR';
+      }
+    })().finally(() => {
+      this.reconnectInFlight = null;
+    });
+    return this.reconnectInFlight;
   }
 
   async onModuleInit(): Promise<void> {
@@ -46,13 +153,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       }, CONNECT_GUARD_MS),
     );
 
-    const connect = this.$connect()
-      .then(() => {
+    const connectAndSync = this.$connect()
+      .then(async () => {
         this.dbHealthy = true;
         this.dbErrorClass = null;
         this.logger.log('Database connection established');
+        const sync = await this.schemaSync.ensureSynced(false);
+        if (!sync.synced) {
+          this.logger.warn(
+            `Boot schema sync incomplete: missingTables=${sync.parityAfter.missingTables.length} missingColumns=${sync.parityAfter.missingColumns.length}`,
+          );
+        }
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         // Coarse class only — never leak hosts or credentials.
         this.dbErrorClass =
           (error as { code?: string; errorCode?: string })?.code ||
@@ -61,9 +174,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         this.logger.warn(
           `Database not reachable at boot (${this.dbErrorClass}) — serving degraded`,
         );
+      })
+      .finally(() => {
+        settle();
       });
 
-    await Promise.race([Promise.all([connect, settled]).then(() => undefined), guard]);
+    await Promise.race([Promise.all([connectAndSync, settled]).then(() => undefined), guard]);
   }
 
   /** Live health: rechecked lazily by the health endpoint via ping(). */
@@ -73,6 +189,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   dbError(): string | null {
     return this.dbErrorClass;
+  }
+
+  checkSchemaParity(): Promise<SchemaParityReport> {
+    return this.schemaSync.checkParity();
+  }
+
+  ensureSchemaSynced(force = false): Promise<SchemaSyncResult> {
+    return this.schemaSync.ensureSynced(force);
+  }
+
+  getLastSchemaParity(): SchemaParityReport | null {
+    return this.schemaSync.getLastParity();
   }
 
   async onModuleDestroy(): Promise<void> {

@@ -36,8 +36,32 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message = exception.message;
       }
     } else if (exception instanceof Error) {
-      message = exception.message;
-      this.logger.error(`Unhandled exception: ${exception.message}`, exception.stack);
+      const code =
+        (exception as { code?: string; errorCode?: string }).code ||
+        (exception as { errorCode?: string }).errorCode ||
+        '';
+      this.logger.error(`Unhandled exception (${code || 'ERR'}): ${exception.message}`, exception.stack);
+
+      if (
+        code === 'P1001' ||
+        code === 'P1002' ||
+        code === 'P1008' ||
+        code === 'P1017' ||
+        code === 'P2024' ||
+        /Can't reach database server|Server has closed the connection|Connection terminated unexpectedly/i.test(
+          exception.message,
+        )
+      ) {
+        status = HttpStatus.SERVICE_UNAVAILABLE;
+        errorCode = 'DB_UNAVAILABLE';
+        message = 'Database is waking up — please retry in a few seconds';
+      } else if (code === 'P2021' || code === 'P2022') {
+        status = HttpStatus.INTERNAL_SERVER_ERROR;
+        errorCode = 'SCHEMA_DRIFT';
+        message = `Database schema mismatch (${code}) — automatic sync retry required`;
+      } else {
+        message = exception.message;
+      }
     }
 
     response.status(status).json({

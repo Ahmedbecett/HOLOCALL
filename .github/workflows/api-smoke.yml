@@ -156,7 +156,7 @@ jobs:
             exit 1
           fi
 
-      - name: Apply additive schema (media table + LOCATION enum)
+      - name: Apply additive schema (auto-generated from prisma/schema.prisma)
         run: |
           set +e
           OIDC=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
@@ -167,10 +167,12 @@ jobs:
               -H 'Content-Type: application/json' -H "x-github-oidc: $OIDC" -d '{}')
             echo "additive attempt $ATTEMPT: HTTP $CODE"
             head -c 600 /tmp/additive.json; echo
-            [ "$CODE" = "200" ] && break
+            if [ "$CODE" = "200" ] || [ "$CODE" = "201" ]; then break; fi
             sleep 8
           done
-          [ "$CODE" = "200" ] || echo "::warning::additive apply HTTP $CODE (idempotent — will retry next run)"
+          if [ "$CODE" != "200" ] && [ "$CODE" != "201" ]; then
+            echo "::warning::additive apply HTTP $CODE (idempotent — will retry next run)"
+          fi
 
       - name: Production REST smoke (read-only)
         run: |
@@ -404,3 +406,14 @@ jobs:
           # ONE consolidated notice (GitHub drops notices past ~10 per level)
           SUMMARY=$(tr '\n' '~' < /tmp/summary_notice.txt | head -c 2900)
           echo "::notice::$SUMMARY"
+
+          # Strict truth gate on main / workflow_dispatch so a broken auth/DB
+          # deploy NEVER reports green CI.
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            WRONG_LOGIN_CODE=$(sed -n 's/.*Vercel login wrong-creds[^|]*| HTTP \([0-9]*\).*/\1/p' /tmp/smoke_results.txt | tail -1)
+            HEALTH_STATUS=$(python3 -c "import json;print(json.load(open('/tmp/health.json')).get('status',''))" 2>/dev/null || echo "")
+            if [ "$HEALTH_STATUS" != "healthy" ] || [ "$WRONG_LOGIN_CODE" != "401" ] || [ "$LCODE" != "200" ]; then
+              echo "::error::PROD TRUTH GATE FAILED — health=$HEALTH_STATUS wrong_login=$WRONG_LOGIN_CODE user_flow_login=$LCODE"
+              exit 1
+            fi
+          fi

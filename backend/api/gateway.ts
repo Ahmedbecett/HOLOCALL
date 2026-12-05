@@ -24,7 +24,19 @@ import { TransformInterceptor } from '../src/common/interceptors/transform.inter
 import { RequestIdMiddleware } from '../src/common/middleware/request-id.middleware';
 
 let cachedHandler: any = null;
+let cachedHandlerPromise: Promise<any> | null = null;
 let coldStartMs = -1;
+
+async function getHandler(): Promise<any> {
+  if (cachedHandler) return cachedHandler;
+  if (!cachedHandlerPromise) {
+    cachedHandlerPromise = createHandler().catch((err) => {
+      cachedHandlerPromise = null;
+      throw err;
+    });
+  }
+  return cachedHandlerPromise;
+}
 
 async function createHandler(): Promise<any> {
   const logger = new Logger('VercelGateway');
@@ -89,10 +101,8 @@ async function createHandler(): Promise<any> {
 
 export default async function handler(req: any, res: any) {
   try {
-    if (!cachedHandler) {
-      cachedHandler = await createHandler();
-    }
-    return await cachedHandler(req, res);
+    const appHandler = await getHandler();
+    return await appHandler(req, res);
   } catch (error: any) {
     const message = error?.message || String(error);
     const stack = (error?.stack || '').split('\n').slice(0, 8).join(' | ');
