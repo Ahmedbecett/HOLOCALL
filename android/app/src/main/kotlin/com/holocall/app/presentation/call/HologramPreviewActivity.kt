@@ -58,8 +58,21 @@ class HologramPreviewActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 if (!cameraGranted) cameraPermission.launch(Manifest.permission.CAMERA)
-                when (val result = safeApiCall { apiClient.getMyAvatar() }) {
-                    is Result.Success -> modelUrl = result.data.body()?.avatar?.modelUrl
+                when (val accountResult = safeApiCall { apiClient.getMe() }) {
+                    is Result.Success -> {
+                        val account = accountResult.data.takeIf { it.isSuccessful }?.body()
+                        if (!account?.id.isNullOrBlank()) {
+                            when (val avatarResult = safeApiCall { apiClient.getPeerAvatar(account!!.id) }) {
+                                is Result.Success -> {
+                                    val response = avatarResult.data
+                                    if (response.isSuccessful) modelUrl = response.body()?.avatar?.modelUrl
+                                    else failed = true
+                                }
+                                is Result.Error -> failed = true
+                                is Result.Loading -> Unit
+                            }
+                        } else failed = true
+                    }
                     is Result.Error -> {
                         Timber.w("Could not load own avatar for AR preview")
                         failed = true
