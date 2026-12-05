@@ -1,69 +1,71 @@
-import { Controller, Get, Query, Post, Param, Body } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import { Controller, Get, Post, Param, Query, Body, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
+import { AdminGuard } from './admin.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 
 @ApiTags('admin')
-@Controller('admin')
 @ApiBearerAuth()
+@UseGuards(AdminGuard)
+@Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
-  @Get('dashboard')
-  @ApiOperation({ summary: 'Get admin dashboard stats' })
-  async getDashboardStats() {
+  @Get('stats')
+  @ApiOperation({ summary: 'Get live dashboard statistics & system health' })
+  async getStats() {
     return this.adminService.getDashboardStats();
   }
 
   @Get('users')
-  @ApiOperation({ summary: 'Get users list (admin)' })
-  @ApiQuery({ name: 'page', required: false })
-  @ApiQuery({ name: 'limit', required: false })
-  @ApiQuery({ name: 'search', required: false })
+  @ApiOperation({ summary: 'Get paginated users list' })
   async getUsers(
     @Query('page') page?: number,
     @Query('limit') limit?: number,
-    @Query('search') search?: string,
-  ) {
-    return this.adminService.getUsers(page || 1, limit || 20, search);
-  }
-
-  @Get('avatar-jobs')
-  @ApiOperation({ summary: 'Get avatar processing jobs (admin)' })
-  @ApiQuery({ name: 'page', required: false })
-  @ApiQuery({ name: 'limit', required: false })
-  @ApiQuery({ name: 'status', required: false })
-  async getAvatarJobs(
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
     @Query('status') status?: string,
   ) {
-    return this.adminService.getAvatarJobs(page || 1, limit || 20, status);
+    return this.adminService.getUsers(page, limit, status);
+  }
+
+  @Post('users/:id/suspend')
+  @ApiOperation({ summary: 'Suspend user' })
+  async suspendUser(
+    @Param('id') userId: string,
+    @CurrentUser('id') adminId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.adminService.suspendUser(userId, adminId, body?.reason || 'Policy violation');
+  }
+
+  @Post('users/:id/activate')
+  @ApiOperation({ summary: 'Activate user' })
+  async activateUser(@Param('id') userId: string, @CurrentUser('id') adminId: string) {
+    return this.adminService.activateUser(userId, adminId);
   }
 
   @Get('reports')
-  @ApiOperation({ summary: 'Get reports (admin)' })
-  @ApiQuery({ name: 'page', required: false })
-  @ApiQuery({ name: 'limit', required: false })
-  @ApiQuery({ name: 'status', required: false })
+  @ApiOperation({ summary: 'Get abuse & moderation reports' })
   async getReports(
+    @Query('status') status?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
-    @Query('status') status?: string,
   ) {
-    return this.adminService.getReports(page || 1, limit || 20, status);
+    return this.adminService.getReports(status, page, limit);
   }
 
   @Post('reports/:id/review')
-  @ApiOperation({ summary: 'Review a report' })
+  @ApiOperation({ summary: 'Resolve or dismiss a report and log audit event' })
   async reviewReport(
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id') reportId: string,
     @CurrentUser('id') adminId: string,
-    @Body() body: { status: 'REVIEWED' | 'RESOLVED' | 'DISMISSED' },
+    @Body() body: { action: string },
   ) {
-    return this.adminService.logAuditAction(adminId, 'REVIEW_REPORT', 'report', id, {
-      newStatus: body.status,
-    });
+    return this.adminService.reviewReport(reportId, adminId, body?.action);
+  }
+
+  @Get('audit-logs')
+  @ApiOperation({ summary: 'Get recent admin audit logs' })
+  async getAuditLogs(@Query('limit') limit?: number) {
+    return this.adminService.getAuditLogs(limit);
   }
 }

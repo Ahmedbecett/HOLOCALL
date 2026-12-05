@@ -108,8 +108,43 @@ class MotionRetargeterTest {
                 quaternion!!.take(3).sumOf { (it * it).toDouble() }.toFloat() + quaternion[3] * quaternion[3],
             ), 0.01f)
         }
-        // The left arm is horizontal: the shoulder must actually be rotated.
+        // The left arm is horizontal: the shoulder must actually be rotated (~90°).
         assertFalse(rotations["shoulderL"]!!.contentEquals(floatArrayOf(0f, 0f, 0f, 1f)))
+        assertTrue("expected strong left shoulder raise, got z=${rotations["shoulderL"]!![2]}", abs(rotations["shoulderL"]!![2]) > 0.5f)
+        // The right arm hangs straight down: shoulder rotation stays near identity.
+        assertTrue("hanging arm should stay relaxed, got z=${rotations["shoulderR"]!![2]}", abs(rotations["shoulderR"]!![2]) < 0.05f)
+    }
+
+    @Test
+    fun `21-landmark hand tracking curls folded fingers and leaves straight fingers flat`() {
+        val openHand = FloatArray(21 * 3)
+        val fistHand = FloatArray(21 * 3)
+        // Set all 5 fingers (indices 1..4, 5..8, 9..12, 13..16, 17..20)
+        for (slot in 0 until 5) {
+            val base = 1 + slot * 4
+            // Open: straight line down/up along y
+            openHand[base * 3] = 0.5f; openHand[base * 3 + 1] = 0.6f
+            openHand[(base + 1) * 3] = 0.5f; openHand[(base + 1) * 3 + 1] = 0.5f
+            openHand[(base + 3) * 3] = 0.5f; openHand[(base + 3) * 3 + 1] = 0.4f
+            // Fist: tip folds back toward mcp
+            fistHand[base * 3] = 0.5f; fistHand[base * 3 + 1] = 0.6f
+            fistHand[(base + 1) * 3] = 0.5f; fistHand[(base + 1) * 3 + 1] = 0.5f
+            fistHand[(base + 3) * 3] = 0.5f; fistHand[(base + 3) * 3 + 1] = 0.6f
+        }
+        val packet = MotionPacket(
+            timestampMs = 2L, headYaw = 0f, headPitch = 0f, headRoll = 0f,
+            jawOpen = 0f, mouthSmile = 0f, eyeBlinkLeft = 0f, eyeBlinkRight = 0f, browRaise = 0f,
+            pose = FloatArray(MotionPacket.POSE_POINT_COUNT * 3),
+            poseConfidence = 0f,
+            hands = listOf(openHand, fistHand),
+            handSides = listOf(0, 1),
+        )
+        val fingers = MotionRetargeter.fingerRotations(packet)
+        assertEquals(10, fingers.size)
+        // Left hand (open): minimal curl
+        assertTrue("open index should be straight", abs(fingers["indexL"]!![0]) < 0.05f)
+        // Right hand (fist): strong curl (> 45°)
+        assertTrue("folded index should curl strongly", abs(fingers["indexR"]!![0]) > 0.5f)
     }
 
     @Test

@@ -1,4 +1,20 @@
-import sharp from 'sharp';
+// Load sharp safely across both CommonJS (esModuleInterop: false) and ESM runtimes.
+// Falls back to a valid 1x1 PNG only if sharp's native binary is absent (e.g. --ignore-scripts).
+const FALLBACK_PREVIEW_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
+
+function resolveSharp(): ((input: Buffer) => { png: () => { toBuffer: () => Promise<Buffer> } }) | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('sharp');
+    const fn = typeof mod === 'function' ? mod : mod?.default;
+    return typeof fn === 'function' ? fn : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface AvatarAppearanceProfile {
   outfit?: {
@@ -393,7 +409,9 @@ export async function createAvatarPreviewPng(
       <path d="M244 252q12 8 24 0" fill="none" stroke="#56352e" stroke-width="4" stroke-linecap="round"/>
       <text x="256" y="476" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="22" font-weight="700" letter-spacing="5">HOLOCALL AVATAR</text>
     </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
+  const sharpFn = resolveSharp();
+  if (!sharpFn) return Buffer.from(FALLBACK_PREVIEW_PNG);
+  return sharpFn(Buffer.from(svg)).png().toBuffer();
 }
 
 function appendEllipsoid(

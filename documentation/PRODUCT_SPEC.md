@@ -10,14 +10,13 @@
 | اسم التطبيق | HOLOCALL |
 | المنصة الأولى | Android |
 | لغة البرمجة | Kotlin (Jetpack Compose) |
-| المحرك ثلاثي الأبعاد | Unity (تحميل GLB + Lip Sync + Animation) |
-| نوع الشخصيات | بشر واقعيون 3D من صور حقيقية بموافقة أصحابها |
-| الاتصال | WebRTC (صوت/فيديو) عبر Socket.IO signaling |
-| الخادم | Node.js (NestJS) |
-| قاعدة البيانات | PostgreSQL (Neon) |
-| التخزين | **Supabase Storage** بوابة S3 (`forcePathStyle`) — مجاني بالكامل بلا بطاقة؛ متوافق أيضاً مع R2/MinIO بنفس المتغيرات |
-| الإشعارات | FCM HTTP v1 (ADC على Cloud Run، أو Service Account JSON سراً على Render) |
-| نموذج العمل | مجاني أولاً مع خيارات مدفوعة لاحقاً |
+| المحرك ثلاثي الأبعاد | محرك OpenGL ES 2.0 أصلي (`android/avatar-sdk` — glTF 2.0/GLB + ARCore Depth + Lip-Sync + MotionRetargeter) |
+| نوع الشخصيات | بشر 3D عبر مزودي إعادة بناء حقيقيين (`meshy` / `tripo` / `http`) + بديل `parametric` + تحليل مظهر Gemini، بموافقة صريحة إلزامية |
+| الاتصال | WebRTC (صوت/فيديو/هولوجرام) عبر Socket.IO signaling + خوادم STUN/TURN (Metered TURN أو coturn HMAC-SHA1) |
+| الخادم | Node.js (NestJS) على **Vercel** (`https://holocall-backend.vercel.app`) |
+| قاعدة البيانات والتخزين | **Supabase PostgreSQL** + **Supabase Storage** (بوابة S3 خاصة للمستخدم `uploads/<userId>/...`) |
+| الإشعارات | Firebase FCM HTTP v1 (عبر `FIREBASE_SERVICE_ACCOUNT_JSON` في بيئة الخادم فقط) |
+| نموذج العمل | باقات اشتراك فعلية عبر `/api/v1/subscriptions` (`FREE` / `PLUS` / `CREATOR`) مرتبطة بجدول `Subscription` |
 
 ## 2) الشكل والتجربة
 
@@ -83,42 +82,38 @@ HOLOCALL/
 
 ## 7) الخطة المجانية 100% — كيف يعمل كل شيء بصفر تكلفة
 
-| المكوّن | الخدمة | التكلفة |
+## 7) البنية الإنتاجية ومزودو الذكاء الاصطناعي والـ TURN
+
+| المكوّن | الخدمة الإنتاجية | متغيرات البيئة (الخادم فقط) |
 |---|---|---|
-| الخادم | Render (Docker free) | 0$ |
-| قاعدة البيانات | Neon free | 0$ |
-| التخزين | Supabase Storage free (1GB / 5GB egress / 50MB per upload، بلا بطاقة) | 0$ |
-| الإشعارات | Firebase FCM (Spark) | 0$ |
-| الأفاتار | **الأفاتار الافتراضي المدمج** حتى وصول مفاتيح AI | 0$ |
+| الخادم (API) | Vercel (`holocall-backend.vercel.app`) | `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET` |
+| قاعدة البيانات والتخزين | Supabase PostgreSQL + Supabase Storage (S3) | `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` |
+| WebRTC TURN | Metered TURN أو coturn HMAC-SHA1 | `METERED_TURN_USERNAME`/`PASSWORD` أو `TURN_STATIC_AUTH_SECRET`, `TURN_MAX_CREDENTIALS_PER_HOUR` |
+| إعادة بناء 3D | Meshy / Tripo3D / HTTP مخصص + بديل `parametric` | `AVATAR_RECON_PROVIDER`, `AVATAR_RECON_API_KEY`, `AVATAR_RECON_API_URL`, `AVATAR_RECON_MAX_JOBS_PER_HOUR` |
+| Gemini AI | Gemini Flash (`gemini-flash-latest` + احتياطي `2.5-flash`) | `GEMINI_API_KEY` (في بيئة الخادم فقط) |
+| الإشعارات | Firebase FCM HTTP v1 | `FIREBASE_SERVICE_ACCOUNT_JSON` / `BASE64` |
+| الاشتراكات | `/api/v1/subscriptions` (`FREE`/`PLUS`/`CREATOR`) | `STRIPE_WEBHOOK_SECRET`, `SUBSCRIPTION_CHECKOUT_BASE_URL` |
+| لوحة الإدارة | `admin-dashboard` متصلة بـ `/api/v1/admin/*` | `ADMIN_USER_IDS`, `ADMIN_API_KEY` |
 
-**إعداد Supabase Storage في 4 خطوات**: أنشئ مشروعاً مجانياً → Storage → New bucket باسم `holocall-assets` **Private** → Storage → S3 Access → Generate key → ضع في Render:
-```
-S3_ENDPOINT=https://<project-ref>.supabase.co/storage/v1/s3
-S3_REGION=<region من صفحة S3 Access>
-S3_ACCESS_KEY=<access key>
-S3_SECRET_KEY=<secret>
-S3_BUCKET=holocall-assets
-```
+**إعادة بناء 3D الحقيقية (`AvatarReconstructionProvider`)**: تعمل خلف طابور Bull الحالي (`avatar-reconstruction`) ونفس حالات `avatar_jobs` (`PENDING -> UPLOADING -> PROCESSING -> RIGGING -> OPTIMIZING -> COMPLETED | FAILED`) دون تغيير أي عقد API أو مسار تخزين (`uploads/<userId>/...` -> `avatars/<userId>/...`). تدعم التبديل عبر `AVATAR_RECON_PROVIDER` بين `meshy` و`tripo` و`http` (لخادم TripoSR/Hunyuan3D أو Lume/Tao AI) مع `parametric` كبديل محلي مضمون، وحصة حماية ساعية وتحقق ثنائي من صيغة GLB.
+**طبقة Gemini المفعّلة**: (1) تحليل صور المستخدم إلى سمات مظهر مقيدة بقائمة بيضاء صارمة؛ (2) `POST /avatars/me/customization/from-description` لتحويل الوصف النصي بأي لغة إلى تخصيص مطبق؛ (3) رفيق HOLOCALL AI ثلاثي الأبعاد (`CompanionService`) بحدود `MAX_TURNS=12` و`MAX_REPLY_CHARS=600`.
 
-**الأفاتار الافتراضي المجاني**: كل عملية إنشاء شخصية تكتمل اليوم بمجسم بشري افتراضي جاهز (`backend/assets/default_avatar.glb`, glTF 2.0 صالح ~10KB بملابس مطابقة للهوية البصرية) + معاينة PNG — يُخزَّن في R2 بمفاتيح المستخدم ويظهر فعلياً في المكالمات عبر `GET /users/:id/avatar` (للأصدقاء المقبولين، روابط موقعة صالحة ساعة).
-**طبقة Gemini (مفعّلة الآن، اختيارية)**: مع `GEMINI_API_KEY` في بيئة الخادم — (1) عند إنشاء الشخصية يفحص Gemini صور المستخدم ويستخرج المظهر (شعر/بشرة/ملابس/بنية) بقيم محصورة في قوائم الواجهة ويُدمج في `Avatar.customization` تلقائياً؛ (2) `POST /avatars/me/customization/from-description` يحول وصف المستخدم بالكلام (بأي لغة) إلى تخصيص مطبق. بدون المفتاح: لا تحليل، والسلوك كالسابق تماماً. كل قيم AI تُفلتر عبر قائمة بيضاء قبل الحفظ (لا يمكن للنموذج حقن قيم خارج قوائم الواجهة).
-**ملاحظة صادقة**: Gemini لا يولّد نماذج GLB ثلاثية الأبعاد — لا توجد خدمة مجانية موثوقة لهذا اليوم. المسار الفعلي: الهيومان الافتراضي + تخصيص ذكي من الصور/الكلام. لاستبدال المسار كاملاً بنموذج مُولَّد: ننفّذ الدوال الثلاث في `AvatarReconstructionProvider` (uploadFiles/processAvatar/downloadResult) — لا يتغير أي شيء آخر (الطابور، الحالات، التخزين، الإشعارات، الواجهات).
+## 8) الحساب والمجموعات وMoments والاشتراكات
 
-## 8) الحساب مثل أي تطبيق اجتماعي
+- **التسجيل والملف الشخصي**: اسم كامل (`displayName`) + `username` + بريد/هاتف + صورة ملف شخصي مرفوعة داخل مساحة المستخدم الخاصة.
+- **المحادثات الجماعية (+3 أعضاء)**: إنشاء مجموعة للأصدقاء المقبولين، قائمة `members` و`memberCount`، توزيع إشعارات الرسائل لجميع الأعضاء، وإضافة عضو (`POST /conversations/:id/members`) أو مغادرة المجموعة (`DELETE /conversations/:id/members/me`).
+- **HOLO Moments**: قصص نصية وصورية صالحة 24 ساعة للأصدقاء المقبولين فقط مع عداد مشاهدين وحذف للمؤلف فقط، متكاملة مع شاشة `MomentsScreen` على Android.
+- **الاشتراكات**: `GET /subscriptions/plans`، `GET /subscriptions/me`، `POST /subscriptions/checkout`، `POST /subscriptions/cancel`، و`POST /subscriptions/webhook` المحمي بتوقيع HMAC-SHA256.
 
-- التسجيل: اسم كامل (Full Name) + username + بريد + كلمة مرور — حقل الاسم مضاف الآن في شاشة أندرويد ويُخزَّن كـ `displayName`.
-- صورة الملف الشخصي: رفع عبر `POST storage/upload-url` (رابط PUT موقّع إلى R2 داخل مساحة المستخدم) ثم `PATCH profiles/me` بـ `profileImageKey` — نموذج أندرويد يدعمه الآن.
+## 9) مزامنة قاعدة البيانات
 
-## 9) ترتيب تطبيق تغيير قاعدة البيانات (عمود واحد جديد)
+يدعم الخادم مزامنة إضافية آمنة عبر `SchemaSyncRunner` + فحص `api-smoke.yml` على الإنتاج لضمان تطابق Prisma Schema مع Supabase دون حذف أي بيانات.
 
-`Avatar.customization` (JSONB) — **إضافي فقط**، ولا يُطبَّق على Neon إلا عبر:
-```bash
-psql "$DATABASE_URL" -f backend/prisma/sql/0001_avatar_customization.sql
-```
-ثم نشر الكود الجديد. لا `db push` ولا migrations جديدة على الإنتاج — راجع `backend/RENDER_DEPLOY.md`.
+## 10) حالة الجاهزية للإطلاق
 
-## 10) خطة التطوير المرحلية
-
-1. **المرحلة الحالية**: API كامل (auth, contacts, calls, avatars, devices, FCM) + تطبيق Android بواجهات كاملة + محرك Unity + أفاتار افتراضي يعمل + إشعارات FCM حية.
-2. **التالية**: كاميرا/رفع صور فعلي داخل `AvatarCreationScreen`، رفع صورة الملف الشخصي في الواجهة، موفّر إعادة بناء AI عند وصول المفاتيح، TURN server مجاني (coturn على أي VPS أو MetaRTC) للمكالمات عبر NAT الصارم.
-3. **الإطلاق**: اختبار أمان/خصوصية، أداء وبطارية، نسخة تجريبية، ثم نشر أول إصدار.
+1. **مُنجز ومُختبر آلياً (CI + Jest + Android Unit Tests + APK Build)**:
+   - الخادم الكامل (Auth, Contacts, Calls, Signaling, TURN ICE, Real 3D Reconstruction Adapters, Gemini AI, Group Chats, Moments, Subscriptions, Live Admin API).
+   - لوحة الإدارة الحية (`admin-dashboard`) متصلة بالخادم بدون أرقام ثابتة.
+   - تطبيق Android بواجهات Compose ومحرك OpenGL ES 2.0 (`avatar-sdk`) ورفيق HOLOCALL AI ثلاثي الأبعاد.
+2. **يتطلب تحققاً ميدانياً على أجهزة فعلية قبل النشر العام**:
+   - راجع قائمة التحقق التفصيلية في `docs/DEVICE_VERIFICATION_STATUS.md` (اختبار مكالمة بين جهازين على 4G/Wi-Fi، تتبع الوجه/الجسم على كاميرا فعلية، وحجب ARCore Depth).

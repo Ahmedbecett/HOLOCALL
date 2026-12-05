@@ -42,14 +42,21 @@ export const validationSchema = Joi.object({
   FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: Joi.string().optional(),
 
   // Avatar Reconstruction
-  AVATAR_RECON_PROVIDER: Joi.string().optional(),
+  AVATAR_RECON_PROVIDER: Joi.string()
+    .valid('parametric', 'placeholder', 'meshy', 'tripo', 'http')
+    .optional(),
   AVATAR_RECON_API_KEY: Joi.string().optional(),
   AVATAR_RECON_API_URL: Joi.string().optional(),
+  AVATAR_RECON_POLL_TIMEOUT_MS: Joi.number().optional(),
+  AVATAR_RECON_POLL_INTERVAL_MS: Joi.number().optional(),
+  AVATAR_RECON_MAX_JOBS_PER_HOUR: Joi.number().optional(),
+  AVATAR_RECON_FALLBACK_TO_PARAMETRIC: Joi.boolean().optional(),
 
   // Gemini (optional AI layer): without a key the app behaves identically —
   // appearance analysis and description-to-customization are disabled.
   GEMINI_API_KEY: Joi.string().optional(),
   GEMINI_MODEL: Joi.string().optional(),
+  GEMINI_MODEL_FALLBACKS: Joi.string().optional(),
   GEMINI_BASE_URL: Joi.string().optional(),
 
   // Email
@@ -63,10 +70,19 @@ export const validationSchema = Joi.object({
   TURN_SERVER_URL: Joi.string().optional(),
   TURN_USERNAME: Joi.string().optional(),
   TURN_PASSWORD: Joi.string().optional(),
+  TURN_STATIC_AUTH_SECRET: Joi.string().optional(),
+  TURN_TTL_SECONDS: Joi.number().optional(),
+  TURN_MAX_CREDENTIALS_PER_HOUR: Joi.number().optional(),
   METERED_TURN_USERNAME: Joi.string().optional(),
   METERED_TURN_PASSWORD: Joi.string().optional(),
   METERED_TURN_DOMAIN: Joi.string().optional(),
   STUN_SERVER: Joi.string().default('stun:stun.l.google.com:19302'),
+
+  // Admin & Billing
+  ADMIN_USER_IDS: Joi.string().optional(),
+  ADMIN_API_KEY: Joi.string().optional(),
+  STRIPE_WEBHOOK_SECRET: Joi.string().optional(),
+  SUBSCRIPTION_CHECKOUT_BASE_URL: Joi.string().optional(),
 
   // Rate Limiting
   RATE_LIMIT_TTL: Joi.number().default(60),

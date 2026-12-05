@@ -138,4 +138,23 @@ export class MessagesController {
   ) {
     return this.messagesService.deleteMessage(userId, conversationId, messageId);
   }
+
+  @Post(':conversationId/members')
+  @ApiOperation({ summary: 'Add an accepted friend to a group conversation' })
+  async addGroupMember(
+    @CurrentUser('id') userId: string,
+    @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
+    @Body() body: { userId: string },
+  ) {
+    return this.messagesService.addGroupMember(userId, conversationId, body?.userId);
+  }
+
+  @Delete(':conversationId/members/me')
+  @ApiOperation({ summary: 'Leave a group conversation' })
+  async leaveGroup(
+    @CurrentUser('id') userId: string,
+    @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
+  ) {
+    return this.messagesService.leaveGroup(userId, conversationId);
+  }
 }

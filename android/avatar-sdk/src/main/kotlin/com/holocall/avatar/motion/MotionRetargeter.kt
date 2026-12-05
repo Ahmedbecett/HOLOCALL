@@ -208,9 +208,15 @@ object MotionRetargeter {
 
         val rotations = LinkedHashMap<String, FloatArray>(8)
 
+        // Determine outward horizontal sign from the shoulders themselves so both
+        // mirrored front cameras (leftShoulder.x < rightShoulder.x) and unmirrored
+        // rear cameras (leftShoulder.x > rightShoulder.x) raise arms outward cleanly.
+        val leftOutwardSign = if (leftShoulder[0] <= rightShoulder[0]) -1f else 1f
+        val rightOutwardSign = -leftOutwardSign
+
         // ---- arms ----------------------------------------------------------
-        rotations["shoulderL"] = armQuaternion(leftShoulder, leftElbow, mirror = 1f)
-        rotations["shoulderR"] = armQuaternion(rightShoulder, rightElbow, mirror = -1f)
+        rotations["shoulderL"] = armQuaternion(leftShoulder, leftElbow, outwardSign = leftOutwardSign)
+        rotations["shoulderR"] = armQuaternion(rightShoulder, rightElbow, outwardSign = rightOutwardSign)
         // The rig bends the forearm at the elbow; a straight arm = no rotation.
         rotations["elbowL"] = axisAngle(
             1f, 0f, 0f,
@@ -222,8 +228,8 @@ object MotionRetargeter {
         )
 
         // ---- legs ----------------------------------------------------------
-        rotations["hipL"] = legQuaternion(leftHip, leftKnee, mirror = 1f)
-        rotations["hipR"] = legQuaternion(rightHip, rightKnee, mirror = -1f)
+        rotations["hipL"] = legQuaternion(leftHip, leftKnee, outwardSign = leftOutwardSign)
+        rotations["hipR"] = legQuaternion(rightHip, rightKnee, outwardSign = rightOutwardSign)
         rotations["kneeL"] = axisAngle(
             1f, 0f, 0f,
             Math.toRadians((180f - flexionDegrees(leftHip, leftKnee, leftAnkle, 1f)).coerceIn(0f, 120f).toDouble()).toFloat(),
@@ -274,14 +280,15 @@ object MotionRetargeter {
     }
 
     /** Raise (Z) + swing (X) of one upper arm, from the tracked shoulder/elbow. */
-    private fun armQuaternion(shoulder: FloatArray, elbow: FloatArray, mirror: Float): FloatArray {
-        val dx = (elbow[0] - shoulder[0]) * mirror
-        val dy = elbow[1] - shoulder[1]
+    private fun armQuaternion(shoulder: FloatArray, elbow: FloatArray, outwardSign: Float): FloatArray {
+        val outward = (elbow[0] - shoulder[0]) * outwardSign
+        val dy = elbow[1] - shoulder[1] // MediaPipe y points downward: hanging arm => dy > 0
         val dz = elbow[2] - shoulder[2]
-        // Away from the body: atan2 of the horizontal offset vs the downward one.
-        val raise = Math.toDegrees(atan2(dx.toDouble(), max(-dy, 1e-4f).toDouble())).toFloat()
+        // 0° when hanging down (outward=0, dy>0), 90° when horizontal (outward>0, dy=0),
+        // up to 110° when raised overhead (dy<0).
+        val raise = Math.toDegrees(atan2(outward.toDouble(), dy.toDouble())).toFloat()
         // Towards/away from the camera: depth of the elbow relative to the arm length.
-        val length = hypot(hypot(dx, dy), dz).coerceAtLeast(1e-4f)
+        val length = hypot(hypot(outward, dy), dz).coerceAtLeast(1e-4f)
         val swing = Math.toDegrees(kotlin.math.asin((dz / length).coerceIn(-1f, 1f).toDouble())).toFloat()
         return multiply(
             axisAngle(0f, 0f, 1f, Math.toRadians(clampIfFinite(raise, -10f, 110f).toDouble()).toFloat()),
@@ -290,10 +297,10 @@ object MotionRetargeter {
     }
 
     /** Abduction of one leg from the tracked hip/knee vector. */
-    private fun legQuaternion(hip: FloatArray, knee: FloatArray, mirror: Float): FloatArray {
-        val dx = (knee[0] - hip[0]) * mirror
+    private fun legQuaternion(hip: FloatArray, knee: FloatArray, outwardSign: Float): FloatArray {
+        val outward = (knee[0] - hip[0]) * outwardSign
         val dy = knee[1] - hip[1]
-        val abduction = Math.toDegrees(atan2(dx.toDouble(), max(dy, 1e-4f).toDouble())).toFloat()
+        val abduction = Math.toDegrees(atan2(outward.toDouble(), max(dy, 1e-4f).toDouble())).toFloat()
         return axisAngle(0f, 0f, 1f, Math.toRadians(clampIfFinite(abduction, -35f, 35f).toDouble()).toFloat())
     }
 
