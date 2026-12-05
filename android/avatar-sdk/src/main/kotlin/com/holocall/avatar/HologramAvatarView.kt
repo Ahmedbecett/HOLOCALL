@@ -315,6 +315,11 @@ class HologramAvatarView(context: Context) : GLSurfaceView(context) {
         renderer.setPresence(yaw, roll, smile)
     }
 
+    /** Full-body conversational motion targets for the scanned 3D human. */
+    fun setScanMotion(motion: ScanMotion?) {
+        renderer.setScanMotion(motion)
+    }
+
     fun setViewMode(mode: ViewMode) {
         renderer.setViewMode(mode)
     }

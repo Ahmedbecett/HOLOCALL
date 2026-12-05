@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -54,30 +56,41 @@ class AiSpeechEngine(private val context: Context) {
     private var player: MediaPlayer? = null
     private var envelopeJob: Job? = null
     private var releasing = false
+    private val generation = AtomicLong(0L)
 
-    private data class Pending(val file: File, val languageTag: String)
+    private data class Pending(val file: File, val languageTag: String, val gen: Long)
 
-    private val pendingById = HashMap<String, Pending>()
+    private val pendingById = ConcurrentHashMap<String, Pending>()
 
     private val listener = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) = Unit
 
         override fun onDone(utteranceId: String?) {
             val pending = utteranceId?.let { pendingById.remove(it) } ?: return
-            // Plain-`speak()` fallback has no file: nothing to play, just settle.
-            if (!pending.file.exists()) {
-                lipSyncActive = false
-                onSpeakingChanged?.invoke(false)
-                return
+            scope.launch {
+                if (releasing || pending.gen != generation.get()) {
+                    runCatching { pending.file.delete() }
+                    return@launch
+                }
+                // Plain-`speak()` fallback has no file: nothing to play, just settle.
+                if (!pending.file.exists()) {
+                    lipSyncActive = false
+                    onSpeakingChanged?.invoke(false)
+                    return@launch
+                }
+                playFile(pending)
             }
-            playFile(pending)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) {
-            utteranceId?.let { pendingById.remove(it) }
-            onStatus?.invoke("تعذّر توليد الصوت على هذا الجهاز")
-            onSpeakingChanged?.invoke(false)
+            val pending = utteranceId?.let { pendingById.remove(it) }
+            scope.launch {
+                pending?.let { runCatching { it.file.delete() } }
+                if (releasing || (pending != null && pending.gen != generation.get())) return@launch
+                onStatus?.invoke("تعذّر توليد الصوت على هذا الجهاز")
+                onSpeakingChanged?.invoke(false)
+            }
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) = onError(utteranceId)
@@ -85,16 +98,30 @@ class AiSpeechEngine(private val context: Context) {
 
     /** Speak [text]; returns immediately. Amplitude is streamed through [onAmplitude]. */
     fun speak(text: String, languageTag: String, voiceHint: String = "feminine") {
-        val clean = text.trim()
-        if (clean.isEmpty() || releasing) return
+        val raw = text.trim()
+        if (raw.isEmpty() || releasing) return
+        val resolvedLang = SpeechTextNormalizer.detectLanguageTag(raw, languageTag)
+        val spoken = SpeechTextNormalizer.normalizeForSpeech(raw, resolvedLang)
+        if (spoken.isEmpty()) return
+
         stop()
+        val myGen = generation.incrementAndGet()
         val ready = tts
         if (ready == null) {
             initTts { ok ->
-                if (ok) speak(clean, languageTag, voiceHint) else failToPlainText(clean, languageTag)
+                if (releasing || myGen != generation.get()) return@initTts
+                if (ok) speakNormalized(spoken, resolvedLang, voiceHint, myGen)
+                else failToPlainText(spoken, resolvedLang, myGen)
             }
             return
         }
+        speakNormalized(spoken, resolvedLang, voiceHint, myGen)
+    }
+
+    private fun speakNormalized(spoken: String, languageTag: String, voiceHint: String, gen: Long) {
+        val ready = tts ?: return
+        if (releasing || gen != generation.get()) return
+
         val locale = safeLocale(languageTag)
         val languageResult = runCatching { ready.setLanguage(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
         if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
@@ -104,22 +131,28 @@ class AiSpeechEngine(private val context: Context) {
             runCatching { ready.setLanguage(Locale.getDefault()) }
         }
         pickVoice(ready, locale, voiceHint)
+        runCatching {
+            ready.setSpeechRate(0.98f)
+            ready.setPitch(1.0f)
+        }
 
-        val file = File(context.cacheDir, "ai_tts_${System.currentTimeMillis()}.wav")
-        val utteranceId = "ai-tts-${System.currentTimeMillis()}"
-        pendingById[utteranceId] = Pending(file, languageTag)
+        val file = File(context.cacheDir, "ai_tts_${System.currentTimeMillis()}_$gen.wav")
+        val utteranceId = "ai-tts-$gen"
+        pendingById[utteranceId] = Pending(file, languageTag, gen)
         val result = runCatching {
-            ready.synthesizeToFile(clean, Bundle(), file, utteranceId)
+            ready.synthesizeToFile(spoken, Bundle(), file, utteranceId)
         }.getOrDefault(TextToSpeech.ERROR)
         if (result != TextToSpeech.SUCCESS) {
             pendingById.remove(utteranceId)
-            failToPlainText(clean, languageTag)
+            failToPlainText(spoken, languageTag, gen)
         }
     }
 
     fun stop() {
+        generation.incrementAndGet()
         envelopeJob?.cancel()
         envelopeJob = null
+        runCatching { tts?.stop() }
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
@@ -151,27 +184,28 @@ class AiSpeechEngine(private val context: Context) {
                 runCatching { tts?.setOnUtteranceProgressListener(listener) }
             } else {
                 Timber.w("AI TTS init failed (status=$status)")
-                onStatus?.invoke("خدمة النطق غير متاحة على هذا الجهاز")
+                scope.launch { onStatus?.invoke("خدمة النطق غير متاحة على هذا الجهاز") }
             }
-            onReady(ok)
+            scope.launch { onReady(ok) }
         }
     }
 
     /** No WAV support: speak directly, no lip sync — honest degradation. */
-    private fun failToPlainText(text: String, languageTag: String) {
+    private fun failToPlainText(text: String, languageTag: String, gen: Long) {
         val ready = tts ?: return
+        if (releasing || gen != generation.get()) return
         lipSyncActive = false
         onSpeakingChanged?.invoke(true)
-        val utteranceId = "ai-plain-${System.currentTimeMillis()}"
-        pendingById[utteranceId] = Pending(File(context.cacheDir, "unused"), languageTag)
+        val utteranceId = "ai-plain-$gen"
+        pendingById[utteranceId] = Pending(File(context.cacheDir, "unused_$gen"), languageTag, gen)
         // onDone removes the pending entry; there is no file to play for this path.
         runCatching { ready.setOnUtteranceProgressListener(listener) }
         ready.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
         scope.launch {
             delay(400)
-            while (ready.isSpeaking && isActive) delay(120)
+            while (ready.isSpeaking && isActive && gen == generation.get()) delay(120)
             pendingById.remove(utteranceId)
-            onSpeakingChanged?.invoke(false)
+            if (gen == generation.get()) onSpeakingChanged?.invoke(false)
         }
     }
 

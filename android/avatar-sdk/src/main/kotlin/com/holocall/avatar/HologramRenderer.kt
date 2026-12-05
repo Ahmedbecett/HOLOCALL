@@ -93,6 +93,22 @@ class HologramRenderer : GLSurfaceView.Renderer {
         smileLevel = if (smile.isFinite()) smile.coerceIn(0f, 1f) else 0f
     }
 
+    /** Full-body conversational motion targets for the scanned 3D human. */
+    fun setScanMotion(motion: ScanMotion?) {
+        val m = motion ?: ScanMotion()
+        targetHeadYaw = if (m.headYaw.isFinite()) m.headYaw.coerceIn(-35f, 35f) else 0f
+        targetHeadPitch = if (m.headPitch.isFinite()) m.headPitch.coerceIn(-25f, 25f) else 0f
+        targetHeadRoll = if (m.headRoll.isFinite()) m.headRoll.coerceIn(-25f, 25f) else 0f
+        targetTorsoPitch = if (m.torsoPitch.isFinite()) m.torsoPitch.coerceIn(-12f, 12f) else 0f
+        targetTorsoYaw = if (m.torsoYaw.isFinite()) m.torsoYaw.coerceIn(-18f, 18f) else 0f
+        targetLeftArmLift = if (m.leftArmLift.isFinite()) m.leftArmLift.coerceIn(0f, 1f) else 0f
+        targetRightArmLift = if (m.rightArmLift.isFinite()) m.rightArmLift.coerceIn(0f, 1f) else 0f
+        targetLeftElbowBend = if (m.leftElbowBend.isFinite()) m.leftElbowBend.coerceIn(0f, 1f) else 0f
+        targetRightElbowBend = if (m.rightElbowBend.isFinite()) m.rightElbowBend.coerceIn(0f, 1f) else 0f
+        smileLevel = if (m.smile.isFinite()) m.smile.coerceIn(0f, 1f) else 0f
+        targetBreathRate = if (m.breathRate.isFinite()) m.breathRate.coerceIn(0.6f, 1.8f) else 1f
+    }
+
     /** Background palette index (cycled by the Background call button). */
     @Volatile var backgroundStyle: Int = 0
 
@@ -129,10 +145,11 @@ class HologramRenderer : GLSurfaceView.Renderer {
     private var scanIndexCount = 0
     private var scanTexture = 0
     private val scanFix = FloatArray(16)
-    private var scanHeadStart = 1.50f
-    private var scanJawPivotY = 1.61f
-    private var scanJawZ = 0.05f
-    private var scanJawFrontZ = 0.03f
+    private var scanHeadStart = 1.485f
+    private var scanWaistY = 0.98f
+    private var scanJawPivotY = 1.565f
+    private var scanJawZ = 0.045f
+    private var scanJawFrontZ = 0.068f
 
     private val HOLOGRAM_VERTEX = """
         attribute vec3 aPos;
@@ -176,22 +193,46 @@ class HologramRenderer : GLSurfaceView.Renderer {
     @Volatile private var peerRigRotations: Map<String, FloatArray>? = null
 
     @Volatile private var targetHeadYaw = 0f
+    @Volatile private var targetHeadPitch = 0f
     @Volatile private var targetHeadRoll = 0f
+    @Volatile private var targetTorsoPitch = 0f
+    @Volatile private var targetTorsoYaw = 0f
+    @Volatile private var targetLeftArmLift = 0f
+    @Volatile private var targetRightArmLift = 0f
+    @Volatile private var targetLeftElbowBend = 0f
+    @Volatile private var targetRightElbowBend = 0f
+    @Volatile private var targetBreathRate = 1f
     @Volatile private var smileLevel = 0f
     private var headYaw = 0f
+    private var headPitch = 0f
     private var headRoll = 0f
+    private var torsoPitch = 0f
+    private var torsoYaw = 0f
+    private var leftArmLift = 0f
+    private var rightArmLift = 0f
+    private var leftElbowBend = 0f
+    private var rightElbowBend = 0f
+    private var smoothSmile = 0f
+    private var breathPhase = 0f
 
     /** View mode presets (camera framing). */
     fun setViewMode(mode: ViewMode) {
         val preset = when (mode) {
-            ViewMode.FULL_BODY -> Framing(0.85f, 3.4f)
-            ViewMode.HALF_BODY -> Framing(1.20f, 2.05f)
-            ViewMode.HEAD_ONLY -> Framing(1.60f, 1.15f)
+            ViewMode.FULL_BODY -> Framing(0.88f, 3.35f)
+            ViewMode.HALF_BODY -> Framing(1.26f, 1.92f)
+            ViewMode.HEAD_ONLY -> Framing(1.56f, 1.05f)
         }
         targetY = preset.targetY
-        distance = preset.distance
         targetDistance = preset.distance
+        if (!hasInitializedFraming) {
+            currentTargetY = preset.targetY
+            distance = preset.distance
+            hasInitializedFraming = true
+        }
     }
+
+    private var currentTargetY = 0.88f
+    private var hasInitializedFraming = false
 
     fun setOrbit(yawDegrees: Float, pitchDegrees: Float, dist: Float) {
         yaw = Math.toRadians(yawDegrees.toDouble()).toFloat()
@@ -541,15 +582,26 @@ class HologramRenderer : GLSurfaceView.Renderer {
         if (autoRotate && System.currentTimeMillis() - lastTouchTime > 3_000) {
             yaw += dt * 0.22f
         }
-        // Smooth zoom.
-        distance += (targetDistance - distance) * (dt * 6f).coerceIn(0f, 1f)
-        // Smooth facial presence (head follows the peer's real head, Phase B2).
-        val k = (dt * 6f).coerceIn(0f, 1f)
-        headYaw += (targetHeadYaw - headYaw) * k
-        headRoll += (targetHeadRoll - headRoll) * k
-        if (targetHeadYaw == 0f && targetHeadRoll == 0f && smileLevel == 0f) {
-            headYaw *= (1f - k); headRoll *= (1f - k)
-        }
+        // Smooth camera zoom & framing height.
+        val camK = (dt * 6f).coerceIn(0f, 1f)
+        distance += (targetDistance - distance) * camK
+        currentTargetY += (targetY - currentTargetY) * camK
+
+        // Smooth full-body & facial presence on the GL thread so transitions
+        // between listening, thinking, greeting, and explaining feel organic.
+        val headK = (dt * 7.5f).coerceIn(0f, 1f)
+        val bodyK = (dt * 4.5f).coerceIn(0f, 1f)
+        headYaw += (targetHeadYaw - headYaw) * headK
+        headPitch += (targetHeadPitch - headPitch) * headK
+        headRoll += (targetHeadRoll - headRoll) * headK
+        torsoPitch += (targetTorsoPitch - torsoPitch) * bodyK
+        torsoYaw += (targetTorsoYaw - torsoYaw) * bodyK
+        leftArmLift += (targetLeftArmLift - leftArmLift) * bodyK
+        rightArmLift += (targetRightArmLift - rightArmLift) * bodyK
+        leftElbowBend += (targetLeftElbowBend - leftElbowBend) * headK
+        rightElbowBend += (targetRightElbowBend - rightElbowBend) * headK
+        smoothSmile += (smileLevel - smoothSmile) * headK
+        breathPhase += dt * 1.45f * targetBreathRate
 
         // Palette (apply instantly when cycled).
         val palette = PALETTES[backgroundStyle.coerceIn(0, PALETTES.size - 1)]
@@ -571,12 +623,20 @@ class HologramRenderer : GLSurfaceView.Renderer {
         // Camera (spherical orbit around the model).
         val cosPitch = cos(pitch)
         val eyeX = sin(yaw) * cosPitch * distance
-        val eyeY = targetY + sin(pitch) * distance * 0.6f + 0.05f
+        val eyeY = currentTargetY + sin(pitch) * distance * 0.6f + 0.04f
         val eyeZ = cos(yaw) * cosPitch * distance
-        Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, 0f, targetY, 0f, 0f, 1f, 0f)
+        Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, 0f, currentTargetY, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
-        GLES20.glClearColor(bgColorTop[0] * 0.5f, bgColorTop[1] * 0.5f, bgColorTop[2] * 0.5f, 1f)
+        // A photoreal person (live camera cut-out OR bundled real human scan)
+        // stands in a clean studio room — switch off the sci-fi blue projection
+        // cone, floor grid, base ring and particles BEFORE drawing the backdrop.
+        val photorealNow = personActive && photorealPerson && personRealProgram > 0
+        val scanRealNow = !personActive && scanMesh != null && scanProgram > 0 && photorealPerson
+        photorealFrame = photorealNow || scanRealNow
+
+        val clearCol = if (photorealFrame) studioWallTop else bgColorTop
+        GLES20.glClearColor(clearCol[0] * 0.5f, clearCol[1] * 0.5f, clearCol[2] * 0.5f, 1f)
         // Depth is cleared too (mask on) so the opaque body of this frame can be
         // sorted against itself instead of painting over its own back faces.
         GLES20.glDepthMask(true)
@@ -588,12 +648,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         drawBackground()
         GLES20.glEnable(GLES20.GL_BLEND)
 
-        // A photoreal person stands in a room, so the projection cone, the
-        // base ring and the star particles are switched off while one is on
-        // stage — otherwise the real body reads as a hologram again.
-        val photorealNow = personActive && photorealPerson && personRealProgram > 0
-        photorealFrame = photorealNow
-        if (!photorealNow) {
+        if (!photorealFrame) {
             // ---- 2/3/4) Floor grid, base ring, light cone, particles --------
             drawGlow(gridBuffer, gridVertexCount, ringColor, 0.34f, viewProjection)
             drawGlow(ringBuffer, 384, ringColor, 0.85f, viewProjection)
@@ -616,6 +671,7 @@ class HologramRenderer : GLSurfaceView.Renderer {
         } else if (personActive && personTexture > 0 && personProgram > 0) {
             drawPersonQuad()
         } else if (scanMesh != null && scanProgram > 0) {
+            if (scanRealNow) drawScanShadow()
             drawScan()
         } else {
             drawModel()
@@ -1095,11 +1151,14 @@ class HologramRenderer : GLSurfaceView.Renderer {
             scaleMat[0] = scale; scaleMat[5] = scale; scaleMat[10] = scale
             Matrix.multiplyMM(scanFix, 0, scaleMat, 0, translate, 0)
 
-            // Head/jaw landmarks in the scan's own (metre) units.
-            scanHeadStart = scan.minY + height * 0.845f   // neck line
-            scanJawPivotY = scan.minY + height * 0.905f   // chin hinge
-            scanJawZ = 0.05f
-            scanJawFrontZ = 0.03f
+            // Exact anatomical landmarks in the scan's own (metre) units:
+            // neck at ~83.4%, waist at ~55%, mouth slit at ~87.9% of stature.
+            val depth = (scan.bounds.maxZ - scan.bounds.minZ).coerceAtLeast(0.15f)
+            scanHeadStart = scan.minY + height * 0.834f
+            scanWaistY = scan.minY + height * 0.550f
+            scanJawPivotY = scan.minY + height * 0.879f
+            scanJawZ = scan.bounds.minZ + depth * 0.63f
+            scanJawFrontZ = scan.bounds.minZ + depth * 0.70f
 
             scanTexture = uploadScanTexture(scan.baseColorImage)
             scanMesh = scan
@@ -1121,8 +1180,8 @@ class HologramRenderer : GLSurfaceView.Renderer {
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sample = 1
-            var largest = maxOf(bounds.outWidth, bounds.outHeight)
-            while (largest / sample > 1024) sample *= 2
+            val largest = maxOf(bounds.outWidth, bounds.outHeight)
+            while (largest / sample > 2048) sample *= 2
             val options = android.graphics.BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
@@ -1131,14 +1190,24 @@ class HologramRenderer : GLSurfaceView.Renderer {
                 ?: return 0
             val ids = IntArray(1)
             GLES20.glGenTextures(1, ids, 0)
-            if (ids[0] == 0) return 0
+            if (ids[0] == 0) {
+                bitmap.recycle()
+                return 0
+            }
+            val isPot = (bitmap.width > 0 && (bitmap.width and (bitmap.width - 1)) == 0) &&
+                (bitmap.height > 0 && (bitmap.height and (bitmap.height - 1)) == 0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+            GLES20.glTexParameteri(
+                GLES20.GL_TEXTURE_2D,
+                GLES20.GL_TEXTURE_MIN_FILTER,
+                if (isPot) GLES20.GL_LINEAR_MIPMAP_LINEAR else GLES20.GL_LINEAR,
+            )
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+            val wrap = if (isPot) GLES20.GL_REPEAT else GLES20.GL_CLAMP_TO_EDGE
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, wrap)
             android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
-            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+            if (isPot) GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
             val error = GLES20.glGetError()
             bitmap.recycle()
             if (error != GLES20.GL_NO_ERROR) {
@@ -1151,7 +1220,31 @@ class HologramRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    /** Draw the scanned person: textured, lit, with head/jaw motion. */
+    /** Soft floor contact shadow directly under the scanned human's shoes. */
+    private fun drawScanShadow() {
+        if (shadowProgram <= 0) return
+        val buf = shadowBuffer ?: buildShadowQuad().also { shadowBuffer = it }
+        GLES20.glUseProgram(shadowProgram)
+        val posLoc = attribute(shadowProgram, "aPos")
+        buf.position(0)
+        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        val uvLoc = attribute(shadowProgram, "aUV")
+        buf.position(3)
+        GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(uvLoc)
+        Matrix.setIdentityM(modelRotate, 0)
+        Matrix.translateM(modelRotate, 0, 0f, 0.004f, 0f)
+        Matrix.scaleM(modelRotate, 0, 0.56f, 1f, 0.34f)
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, modelRotate, 0)
+        GLES20.glUniformMatrix4fv(uniform(shadowProgram, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniform1f(uniform(shadowProgram, "uAlpha"), 0.50f)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+    }
+
+    /** Draw the scanned person: textured, studio-lit, with full-body & speech motion. */
     private fun drawScan() {
         if (scanMesh == null) return
         val vb = scanVertexBuffer ?: return
@@ -1159,10 +1252,9 @@ class HologramRenderer : GLSurfaceView.Renderer {
         if (scanIndexCount <= 0) return
 
         GLES20.glUseProgram(scanProgram)
-        Matrix.setIdentityM(modelRotate, 0)
-        Matrix.rotateM(modelRotate, 0, Math.toDegrees(yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-        Matrix.multiplyMM(model, 0, modelRotate, 0, scanFix, 0)
-        Matrix.multiplyMM(modelView, 0, view, 0, model, 0)
+        // Camera already orbits by `yaw`; keep the model stationary in world space
+        // so the companion faces the user directly and touch-orbit feels natural.
+        Matrix.multiplyMM(modelView, 0, view, 0, scanFix, 0)
         Matrix.multiplyMM(mvp, 0, projection, 0, modelView, 0)
         normalMat[0] = modelView[0]; normalMat[1] = modelView[1]; normalMat[2] = modelView[2]
         normalMat[3] = modelView[4]; normalMat[4] = modelView[5]; normalMat[5] = modelView[6]
@@ -1182,20 +1274,38 @@ class HologramRenderer : GLSurfaceView.Renderer {
         GLES20.glEnableVertexAttribArray(uvLoc)
 
         GLES20.glUniformMatrix4fv(uniform(scanProgram, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(uniform(scanProgram, "uMV"), 1, false, modelView, 0)
         GLES20.glUniformMatrix3fv(uniform(scanProgram, "uNormalMat"), 1, false, normalMat, 0)
-        // Head turns toward the peer, jaw opens with the speech amplitude.
+
         val headYawRad = Math.toRadians(headYaw.toDouble()).toFloat()
-        // Whichever is stronger: the audio envelope or the peer's measured jaw.
+        val headPitchRad = Math.toRadians(headPitch.toDouble()).toFloat()
+        val headRollRad = Math.toRadians(headRoll.toDouble()).toFloat()
+        val torsoPitchRad = Math.toRadians(torsoPitch.toDouble()).toFloat()
+        val torsoYawRad = Math.toRadians(torsoYaw.toDouble()).toFloat()
+        // Whichever is stronger: the real TTS audio envelope or tracked mouth open.
         val jaw = maxOf(speakingLevel.coerceIn(0f, 1f), peerMouthOpen)
-        val jawRad = jaw * 0.22f
+        val jawRad = jaw * 0.24f
+
         GLES20.glUniform1f(uniform(scanProgram, "uHeadStart"), scanHeadStart)
+        GLES20.glUniform1f(uniform(scanProgram, "uWaistY"), scanWaistY)
         GLES20.glUniform1f(uniform(scanProgram, "uHeadYaw"), headYawRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uHeadPitch"), headPitchRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uHeadRoll"), headRollRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uTorsoPitch"), torsoPitchRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uTorsoYaw"), torsoYawRad)
+        GLES20.glUniform1f(uniform(scanProgram, "uLeftArmLift"), leftArmLift)
+        GLES20.glUniform1f(uniform(scanProgram, "uRightArmLift"), rightArmLift)
+        GLES20.glUniform1f(uniform(scanProgram, "uLeftElbowBend"), leftElbowBend)
+        GLES20.glUniform1f(uniform(scanProgram, "uRightElbowBend"), rightElbowBend)
+        GLES20.glUniform1f(uniform(scanProgram, "uBreath"), kotlin.math.sin(breathPhase))
+        GLES20.glUniform1f(uniform(scanProgram, "uSmile"), smoothSmile)
         GLES20.glUniform1f(uniform(scanProgram, "uJawY"), scanJawPivotY)
         GLES20.glUniform1f(uniform(scanProgram, "uJawZ"), scanJawZ)
         GLES20.glUniform1f(uniform(scanProgram, "uJawOpen"), jawRad)
         GLES20.glUniform1f(uniform(scanProgram, "uJawFront"), scanJawFrontZ)
-        GLES20.glUniform3f(uniform(scanProgram, "uKeyDir"), 0.35f, 0.62f, 0.70f)
-        GLES20.glUniform1f(uniform(scanProgram, "uAmbient"), 0.42f)
+        GLES20.glUniform3f(uniform(scanProgram, "uKeyDir"), 0.34f, 0.56f, 0.76f)
+        GLES20.glUniform1f(uniform(scanProgram, "uAmbient"), 0.36f)
+        GLES20.glUniform1f(uniform(scanProgram, "uWarm"), 0.04f + 0.05f * smoothSmile)
 
         if (scanTexture != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -1881,47 +1991,195 @@ class HologramRenderer : GLSurfaceView.Renderer {
         attribute vec3 aNormal;
         attribute vec2 aUV;
         uniform mat4 uMVP;
+        uniform mat4 uMV;
         uniform mat3 uNormalMat;
         uniform float uHeadStart;
+        uniform float uWaistY;
         uniform float uHeadYaw;
+        uniform float uHeadPitch;
+        uniform float uHeadRoll;
+        uniform float uTorsoPitch;
+        uniform float uTorsoYaw;
+        uniform float uLeftArmLift;
+        uniform float uRightArmLift;
+        uniform float uLeftElbowBend;
+        uniform float uRightElbowBend;
+        uniform float uBreath;
+        uniform float uSmile;
         uniform float uJawY;
         uniform float uJawZ;
         uniform float uJawOpen;
         uniform float uJawFront;
         varying highp vec2 vUV;
         varying highp vec3 vNormal;
+        varying highp vec3 vViewPos;
+        varying highp float vObjY;
         void main() {
-            // The scan is a real person in object space (metres, feet at y=0):
-            // the head is everything above the neck, and the jaw is the lower
-            // front of the head, so both can move without a skeleton.
+            // The scan is a real human in object space (metres, feet at y=0, facing +Z).
+            // All masks are evaluated on the undeformed pose (aPos) and applied distal-to-proximal
+            // (jaw -> forearms -> shoulders -> breathing -> head -> upper torso) so every joint
+            // articulates smoothly with zero tearing.
             vec3 p = aPos;
             vec3 n = aNormal;
-            float headMask = smoothstep(uHeadStart - 0.02, uHeadStart + 0.04, p.y);
-            if (headMask > 0.001) {
-                float a = uHeadYaw * headMask;
-                float c = cos(a);
-                float s = sin(a);
-                float x = p.x;
-                float z = p.z;
-                p.x = x * c - z * s;
-                p.z = x * s + z * c;
-                float nx = n.x;
-                float nz = n.z;
-                n.x = nx * c - nz * s;
-                n.z = nx * s + nz * c;
-            }
-            float jawMask = smoothstep(uJawY + 0.010, uJawY - 0.035, p.y) * step(uJawFront, p.z);
+
+            // 1) Audio-driven jaw & subtle smile (strictly clamped to lower lip / chin).
+            float jawYMask = smoothstep(uJawY + 0.006, uJawY - 0.022, aPos.y)
+                           * smoothstep(uJawY - 0.078, uJawY - 0.042, aPos.y);
+            float jawXMask = 1.0 - smoothstep(0.032, 0.068, abs(aPos.x));
+            float jawZMask = smoothstep(uJawFront - 0.015, uJawFront + 0.025, aPos.z);
+            float jawMask = jawYMask * jawXMask * jawZMask;
             if (jawMask > 0.001 && uJawOpen > 0.0005) {
-                float a2 = uJawOpen * jawMask;
-                float c2 = cos(a2);
-                float s2 = sin(a2);
-                float y = p.y - uJawY;
-                float z = p.z - uJawZ;
-                p.y = uJawY + y * c2 - z * s2;
-                p.z = uJawZ + y * s2 + z * c2;
+                float aJaw = uJawOpen * jawMask;
+                float cj = cos(aJaw);
+                float sj = sin(aJaw);
+                float jy = p.y - uJawY;
+                float jz = p.z - uJawZ;
+                p.y = uJawY + jy * cj - jz * sj;
+                p.z = uJawZ + jy * sj + jz * cj;
             }
+            if (uSmile > 0.01) {
+                float cheekMask = smoothstep(uJawY - 0.015, uJawY + 0.020, aPos.y)
+                                * smoothstep(uJawY + 0.065, uJawY + 0.030, aPos.y)
+                                * smoothstep(0.018, 0.042, abs(aPos.x))
+                                * (1.0 - smoothstep(0.055, 0.082, abs(aPos.x)))
+                                * smoothstep(uJawFront - 0.010, uJawFront + 0.020, aPos.z);
+                p.y += 0.0045 * uSmile * cheekMask;
+                p.z += 0.0030 * uSmile * cheekMask;
+            }
+
+            // 2) Relaxed arms (out of stiff A-pose) + expressive conversational arm/forearm gestures.
+            // Diagonal separator keeps the torso & jeans hips 100% untouched at every height.
+            float sx = (aPos.x >= 0.0) ? 1.0 : -1.0;
+            float absX = abs(aPos.x);
+            float sepX = 0.185 + max(0.0, 1.36 - aPos.y) * 0.36;
+            float armMask = smoothstep(sepX - 0.025, sepX + 0.045, absX)
+                          * smoothstep(1.49, 1.37, aPos.y)
+                          * smoothstep(0.60, 0.70, aPos.y);
+            if (armMask > 0.001) {
+                float armLift = (sx > 0.0) ? uLeftArmLift : uRightArmLift;
+                float elbowBend = (sx > 0.0) ? uLeftElbowBend : uRightElbowBend;
+
+                // Pure rigid-axis forearm bend forward around the elbow joint (no X-shear).
+                vec2 shXY = vec2(sx * 0.195, 1.395);
+                float armDist = length(aPos.xy - shXY);
+                float forearmMask = armMask * smoothstep(0.22, 0.42, armDist);
+                if (forearmMask > 0.001) {
+                    float elRad = (0.08 + elbowBend * 0.36) * forearmMask;
+                    float ce = cos(elRad);
+                    float se = sin(elRad);
+                    float ey = p.y - 1.135;
+                    float ez = p.z + 0.020;
+                    p.y = 1.135 + ey * ce + ez * se;
+                    p.z = -0.020 - ey * se + ez * ce;
+                    float ney = n.y;
+                    float nez = n.z;
+                    n.y = ney * ce + nez * se;
+                    n.z = -ney * se + nez * ce;
+                }
+
+                // Shoulder relaxation inward from A-pose, modulated by conversational lift.
+                float relaxRad = (0.28 - armLift * 0.16) * armMask;
+                float cr = cos(relaxRad);
+                float sr = sin(relaxRad);
+                float dx = p.x - sx * 0.195;
+                float dy = p.y - 1.395;
+                p.x = sx * 0.195 + dx * cr + sx * dy * sr;
+                p.y = 1.395 - sx * dx * sr + dy * cr;
+                float ndx = n.x;
+                float ndy = n.y;
+                n.x = ndx * cr + sx * ndy * sr;
+                n.y = -sx * ndx * sr + ndy * cr;
+
+                // Smooth forward arm swing from the shoulder during conversation.
+                float fwdRad = (0.04 + armLift * 0.24) * armMask;
+                float cf = cos(fwdRad);
+                float sf = sin(fwdRad);
+                float fy = p.y - 1.395;
+                float fz = p.z + 0.015;
+                p.y = 1.395 + fy * cf + fz * sf;
+                p.z = -0.015 - fy * sf + fz * cf;
+                float nfy = n.y;
+                float nfz = n.z;
+                n.y = nfy * cf + nfz * sf;
+                n.z = -nfy * sf + nfz * cf;
+            }
+
+            // 3) Natural continuous breathing (chest expansion + subtle shoulder lift).
+            float chestMask = smoothstep(1.06, 1.32, aPos.y)
+                            * smoothstep(1.50, 1.38, aPos.y)
+                            * (1.0 - armMask * 0.65);
+            p.z += 0.0045 * uBreath * chestMask;
+            float shBreathMask = smoothstep(1.16, 1.41, aPos.y) * smoothstep(1.56, 1.43, aPos.y);
+            p.y += 0.0028 * uBreath * shBreathMask;
+
+            // 4) Full 3-axis head motion (nod pitch + curious roll + gaze yaw) around neck pivot.
+            float headMask = smoothstep(uHeadStart - 0.030, uHeadStart + 0.055, aPos.y);
+            if (headMask > 0.001) {
+                vec3 hp = vec3(p.x, p.y - uHeadStart, p.z);
+                // Pitch (nod: + tilts chin down toward +Z)
+                float ap = uHeadPitch * headMask;
+                float cp = cos(ap);
+                float sp = sin(ap);
+                float py1 = hp.y * cp - hp.z * sp;
+                float pz1 = hp.y * sp + hp.z * cp;
+                hp.y = py1; hp.z = pz1;
+                float npy = n.y * cp - n.z * sp;
+                float npz = n.y * sp + n.z * cp;
+                n.y = npy; n.z = npz;
+                // Roll (tilt ear toward shoulder)
+                float ar = uHeadRoll * headMask;
+                float cr2 = cos(ar);
+                float sr2 = sin(ar);
+                float rx1 = hp.x * cr2 + hp.y * sr2;
+                float ry1 = -hp.x * sr2 + hp.y * cr2;
+                hp.x = rx1; hp.y = ry1;
+                float nrx = n.x * cr2 + n.y * sr2;
+                float nry = -n.x * sr2 + n.y * cr2;
+                n.x = nrx; n.y = nry;
+                // Yaw (turn head left/right)
+                float ay = uHeadYaw * headMask;
+                float cy = cos(ay);
+                float sy = sin(ay);
+                float yx1 = hp.x * cy - hp.z * sy;
+                float yz1 = hp.x * sy + hp.z * cy;
+                hp.x = yx1; hp.z = yz1;
+                float nyx = n.x * cy - n.z * sy;
+                float nyz = n.x * sy + n.z * cy;
+                n.x = nyx; n.z = nyz;
+                p = vec3(hp.x, hp.y + uHeadStart, hp.z);
+            }
+
+            // 5) Upper-torso conversational lean & subtle turn around the waist.
+            float torsoMask = smoothstep(uWaistY - 0.08, uWaistY + 0.30, aPos.y);
+            if (torsoMask > 0.001) {
+                vec3 tp = vec3(p.x, p.y - uWaistY, p.z);
+                float atp = uTorsoPitch * torsoMask;
+                float ctp = cos(atp);
+                float stp = sin(atp);
+                float tpy = tp.y * ctp - tp.z * stp;
+                float tpz = tp.y * stp + tp.z * ctp;
+                tp.y = tpy; tp.z = tpz;
+                float ntpy = n.y * ctp - n.z * stp;
+                float ntpz = n.y * stp + n.z * ctp;
+                n.y = ntpy; n.z = ntpz;
+
+                float aty = uTorsoYaw * torsoMask;
+                float cty = cos(aty);
+                float sty = sin(aty);
+                float tyx = tp.x * cty - tp.z * sty;
+                float tyz = tp.x * sty + tp.z * cty;
+                tp.x = tyx; tp.z = tyz;
+                float ntyx = n.x * cty - n.z * sty;
+                float ntyz = n.x * sty + n.z * cty;
+                n.x = ntyx; n.z = ntyz;
+
+                p = vec3(tp.x, tp.y + uWaistY, tp.z);
+            }
+
             vUV = aUV;
             vNormal = uNormalMat * n;
+            vViewPos = (uMV * vec4(p, 1.0)).xyz;
+            vObjY = aPos.y;
             gl_Position = uMVP * vec4(p, 1.0);
         }
     """
@@ -1930,16 +2188,42 @@ class HologramRenderer : GLSurfaceView.Renderer {
         precision mediump float;
         varying highp vec2 vUV;
         varying highp vec3 vNormal;
+        varying highp vec3 vViewPos;
+        varying highp float vObjY;
         uniform sampler2D uTex;
         uniform float uHasTex;
         uniform vec3 uKeyDir;
         uniform float uAmbient;
+        uniform float uWarm;
         void main() {
             vec3 n = normalize(vNormal);
-            float lambert = abs(dot(n, normalize(uKeyDir)));
-            float fill = abs(dot(n, normalize(vec3(-0.35, 0.25, 0.90)))) * 0.22;
+            vec3 v = normalize(-vViewPos);
+            // Flip back-facing normals cleanly so double-sided geometry stays smoothly lit.
+            if (dot(n, v) < 0.0) n = -n;
+
+            vec3 keyDir = normalize(uKeyDir);
+            vec3 fillDir = normalize(vec3(-0.48, 0.22, 0.85));
+
+            // Soft wrap-around studio key light (flattering on real skin, no harsh black seams).
+            float keyWrap = clamp((dot(n, keyDir) + 0.24) / 1.24, 0.0, 1.0);
+            float fillWrap = clamp((dot(n, fillDir) + 0.20) / 1.20, 0.0, 1.0) * 0.30;
+
+            // Gentle studio hair/shoulder rim light for crisp 3D depth separation.
+            float fresnel = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
+            float rimMask = smoothstep(0.65, 1.55, vObjY);
+            vec3 rim = vec3(0.88, 0.92, 1.0) * (fresnel * 0.22 * rimMask);
+
+            // Subtle natural skin/fabric sheen (never glossy plastic).
+            vec3 h = normalize(keyDir + v);
+            float spec = pow(max(dot(n, h), 0.0), 28.0) * 0.065;
+
+            // Subtle floor contact darkening near shoes.
+            float footAO = 0.84 + 0.16 * smoothstep(0.0, 0.18, vObjY);
+
             vec4 texel = (uHasTex > 0.5) ? texture2D(uTex, vUV) : vec4(0.78, 0.66, 0.56, 1.0);
-            vec3 col = texel.rgb * (uAmbient + 0.72 * lambert + fill);
+            vec3 keyTint = vec3(1.0 + uWarm, 1.0 + uWarm * 0.45, 1.0 - uWarm * 0.35);
+            vec3 light = (vec3(uAmbient) + keyTint * (0.64 * keyWrap) + vec3(0.92, 0.96, 1.02) * fillWrap) * footAO;
+            vec3 col = texel.rgb * light + vec3(spec) * keyTint + rim;
             gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
         }
     """

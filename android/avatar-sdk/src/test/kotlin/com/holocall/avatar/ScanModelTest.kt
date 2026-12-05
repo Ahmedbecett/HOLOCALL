@@ -4,7 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
+import javax.imageio.ImageIO
 
 /**
  * Parses the REAL asset that ships in the APK
@@ -60,6 +62,32 @@ class ScanModelTest {
             "texture is not a JPEG/PNG",
             (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) ||
                 (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()),
+        )
+
+        // Guard against accidentally packing the purple tangent-space normal map
+        // as baseColorTexture (which turns the human monochrome blue/purple).
+        val decoded = ImageIO.read(ByteArrayInputStream(bytes))
+        assertNotNull("base-colour texture must decode cleanly", decoded)
+        assertTrue("texture must be high resolution (>= 1024px)", decoded.width >= 1024 && decoded.height >= 1024)
+        var rSum = 0L; var gSum = 0L; var bSum = 0L; var samples = 0
+        var y = 0
+        while (y < decoded.height) {
+            var x = 0
+            while (x < decoded.width) {
+                val rgb = decoded.getRGB(x, y)
+                rSum += (rgb shr 16) and 0xFF
+                gSum += (rgb shr 8) and 0xFF
+                bSum += rgb and 0xFF
+                samples++
+                x += 32
+            }
+            y += 32
+        }
+        val meanR = rSum.toDouble() / samples
+        val meanB = bSum.toDouble() / samples
+        assertTrue(
+            "embedded texture looks like a blue/purple normal map (meanR=$meanR, meanB=$meanB)",
+            !(meanB > 180.0 && (meanB - meanR) > 60.0),
         )
     }
 
