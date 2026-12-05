@@ -28,7 +28,7 @@ TEX_SIZE = 2048
 TEX_QUALITY = 85
 HEAD_Y = 1.46
 HEAD_CELL = 0.0036
-BODY_CELL = 0.0076
+BODY_CELL = 0.0085
 
 
 def read_glb(path: Path) -> tuple[dict, bytes]:

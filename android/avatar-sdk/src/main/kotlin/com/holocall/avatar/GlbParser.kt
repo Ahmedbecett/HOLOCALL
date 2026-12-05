@@ -36,7 +36,7 @@ object GlbParser {
     /** Avatar payloads are deliberately small; these caps also bound CPU-skinning cost. */
     private const val MAX_VERTICES = 120_000
     private const val MAX_TRIANGLES = 40_000
-    private const val MAX_ACCESSOR_ELEMENTS = 250_000
+    private const val MAX_ACCESSOR_ELEMENTS = 450_000
     /** A photogrammetry scan is bigger than an avatar: allow it, but bounded. */
     /**
      * GLES2 only guarantees UNSIGNED_SHORT indices, so a scan must fit in
