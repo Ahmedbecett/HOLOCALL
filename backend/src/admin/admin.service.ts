@@ -37,14 +37,16 @@ export class AdminService {
       this.prisma.user.count({ where: { accountStatus: 'ACTIVE', deletedAt: null } }),
       this.prisma.user.count({ where: { accountStatus: 'SUSPENDED', deletedAt: null } }),
       this.prisma.call.count(),
-      this.prisma.call.count({ where: { callStatus: { in: ['RINGING', 'CONNECTED'] } } }),
+      this.prisma.call.count({ where: { status: { in: ['RINGING', 'CONNECTED'] } } }),
       this.prisma.message.count({ where: { deletedAt: null } }),
       this.prisma.report.count({ where: { status: 'PENDING' } }),
       this.prisma.subscription.count({
         where: { status: 'ACTIVE', planId: { not: 'FREE' } },
       }),
       this.prisma.avatarJob.count({
-        where: { jobStatus: { in: ['PENDING', 'UPLOADING', 'PROCESSING', 'RIGGING', 'OPTIMIZING'] } },
+        where: {
+          jobStatus: { in: ['PENDING', 'UPLOADING', 'PROCESSING', 'RIGGING', 'OPTIMIZING'] },
+        },
       }),
       this.prisma.avatarJob.count({ where: { jobStatus: 'FAILED' } }),
     ]);
