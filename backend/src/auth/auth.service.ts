@@ -165,15 +165,15 @@ export class AuthService {
           username,
           displayName,
           passwordHash: randomPassword,
-          avatarUrl: tokenInfo.picture || null,
-          isVerified: true,
+          emailVerified: true,
+          accountStatus: 'ACTIVE',
         },
       });
       this.logger.log(`User registered via Google: ${user.id}`);
-    } else if (!user.avatarUrl && tokenInfo.picture) {
+    } else if (!user.emailVerified) {
       user = await this.prisma.user.update({
         where: { id: user.id },
-        data: { avatarUrl: tokenInfo.picture },
+        data: { emailVerified: true },
       });
     }
 
