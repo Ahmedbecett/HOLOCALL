@@ -45,8 +45,7 @@ export class TranslationService {
     }
 
     try {
-      const prompt = `Translate the following text from ${dto.sourceLang || 'auto'} to ${dto.targetLang}. Return ONLY the translation, no explanation:\n\n${dto.text}`;
-      // استخدام Gemini probe الموجود — نستدعيه عبر الخدمة
+      // استخدام Gemini probe للتحقق من التوفر
       const result = await this.gemini.probe();
       // إذا كان Gemini غير متاح، نسقط بهدوء
       if (!result || (result as any).status === 'down') {

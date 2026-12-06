@@ -1,7 +1,7 @@
 import { Controller, Post, Get, Patch, Param, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { RecordingsService } from './recordings.service';
-import { CreateRecordingDto, UpdateRecordingDto } from './dto/create-recording.dto';
+import { CreateRecordingDto } from './dto/create-recording.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 

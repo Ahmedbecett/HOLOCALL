@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsNumber, MaxLength, IsUUID } from 'class-validator';
+import { IsString, IsOptional, IsEnum, MaxLength, IsUUID } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export enum RecordingStatus {
