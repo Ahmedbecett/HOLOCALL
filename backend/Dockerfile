@@ -9,14 +9,19 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ openssl \
     && rm -rf /var/lib/apt/lists/*
 
+# Copy dependency manifests and Prisma schema BEFORE npm ci
+# so the postinstall "prisma generate" finds schema.prisma.
+# Previous order (package.json -> npm ci -> prisma) caused:
+#   Error: Could not find Prisma Schema that is required for this command.
 COPY package.json package-lock.json ./
+COPY prisma ./prisma
 RUN npm ci
 
-COPY prisma ./prisma
-RUN npx prisma generate
-
+# Bust cache for new modules — force rebuild when source changes
+ARG CACHE_BUST=20261206-1545
+# Copy remaining source and build — ensure .dockerignore does not exclude dist
 COPY . .
-RUN npm run build
+RUN ls -la && cat package.json | grep '\"build\"' && npm run build && echo "=== BUILD OUTPUT ===" && ls -lh dist/ && ls -lh dist/*.js 2>&1 | head -20 || ls -R dist | head -30
 
 FROM node:22-bookworm-slim AS production
 ENV NODE_ENV=production
@@ -32,13 +37,18 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl \
     && rm -rf /var/lib/apt/lists/*
 
+# Copy manifests and Prisma schema BEFORE npm ci --omit=dev
+# to satisfy postinstall prisma generate in production stage.
 COPY package.json package-lock.json ./
+COPY prisma ./prisma
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/assets ./assets
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
+RUN echo "=== DIST ===" && ls -R dist | head -40 && echo "=== main check ===" && ls -lh dist/src/main.js dist/main.js 2>&1 | head
 
 EXPOSE 10000
-CMD ["node", "dist/main"]
+CMD ["node", "dist/src/main.js"]
