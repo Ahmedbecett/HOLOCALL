@@ -220,8 +220,55 @@ async function main() {
   console.log('\n8) WebSocket signaling');
   await testSocket(A, bobId, convId);
 
+  console.log('\n9) Serverless signaling relay (/api/signal — Vercel path)');
+  await testRelay(A, B, callId);
+
   console.log(`\n${fail === 0 ? '🎉 ALL PASSED' : '⚠️  FAILURES'} — ${pass} passed, ${fail} failed\n`);
   process.exit(fail === 0 ? 0 : 1);
+}
+
+async function testRelay(tokenA, tokenB, callId) {
+  const noAuth = await call(`/api/signal?room=${callId}`);
+  ok('relay rejects an unauthenticated poll', noAuth.status === 401, String(noAuth.status));
+
+  const badRoom = await call('/api/signal?room=not-a-uuid', { token: tokenA });
+  ok('relay rejects a malformed room id', badRoom.status === 400, String(badRoom.status));
+
+  const offer = await call('/api/signal', {
+    method: 'POST',
+    token: tokenA,
+    body: { room: callId, type: 'offer', payload: { sdp: { type: 'offer', sdp: 'v=0 e2e' } } },
+  });
+  ok('relay accepts an SDP offer from a call participant', offer.status === 202, String(offer.status));
+
+  const peerView = await call(`/api/signal?room=${callId}&after=0`, { token: tokenB });
+  const frames = peerView.data?.messages || [];
+  ok(
+    'the peer receives the offer through the relay',
+    frames.some((f) => f.type === 'offer' && f.payload?.sdp?.sdp === 'v=0 e2e'),
+    JSON.stringify(frames),
+  );
+  ok('the relay reports the peer as present', (peerView.data?.peers || []).includes(
+    (await call('/api/me', { token: tokenA })).data?.user?.id,
+  ));
+
+  const ack = await call('/api/signal', {
+    method: 'POST',
+    token: tokenB,
+    body: { room: callId, type: 'answer', payload: { sdp: { type: 'answer', sdp: 'v=0 ack' } } },
+  });
+  const callerView = await call(`/api/signal?room=${callId}&after=0`, { token: tokenA });
+  ok('answer travels back to the caller', ack.status === 202 && (callerView.data?.messages || []).some((f) => f.type === 'answer'));
+
+  const junk = await call('/api/signal', {
+    method: 'POST',
+    token: tokenA,
+    body: { room: callId, type: 'evil-broadcast', payload: {} },
+  });
+  ok('relay refuses an unknown frame type', junk.status === 400, String(junk.status));
+
+  const leave = await call(`/api/signal?room=${callId}`, { method: 'DELETE', token: tokenA });
+  ok('relay accepts a presence leave', leave.status === 204, String(leave.status));
 }
 
 async function testSocket(token, bobId, convId) {

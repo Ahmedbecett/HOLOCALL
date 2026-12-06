@@ -46,6 +46,12 @@ export async function POST(req: Request) {
       `INSERT INTO signal_messages (room, from_user, type, payload) VALUES ($1,$2,$3,$4::jsonb)`,
       [room, me, type, JSON.stringify(input.payload ?? {})],
     );
+    // Sending a frame also proves we are in the room right now.
+    await q(
+      `INSERT INTO signal_presence (room, user_id, last_seen) VALUES ($1,$2,now())
+       ON CONFLICT (room, user_id) DO UPDATE SET last_seen = now()`,
+      [room, me],
+    ).catch(() => undefined);
     // Cheap housekeeping: the relay never needs more than a few minutes of history.
     await q(
       `DELETE FROM signal_messages WHERE room = $1 AND created_at < now() - interval '10 minutes'`,
