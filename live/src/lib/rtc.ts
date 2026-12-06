@@ -9,22 +9,49 @@
  *   media + connection state to React. No third-party signaling service.
  */
 
-import { apiClient, tokens } from './client';
+import { apiClient, api, tokens } from './client';
 
 type Handler = (msg: any) => void;
 
+/**
+ * Signaling transport.
+ *
+ * Preferred: the real WebSocket at /ws (same Node process, instant relay).
+ * Fallback: Postgres-backed relay at /api/signal — used automatically when the
+ * host cannot hold a socket open (serverless) or a network path blocks WS.
+ * Both speak exactly the same frame format, so CallEngine is unaware of which
+ * transport is live.
+ */
 export class Signaling {
   private ws: WebSocket | null = null;
   private handlers = new Map<string, Set<Handler>>();
   private room: string | null = null;
   private closed = false;
   private retry = 0;
+  private mode: 'ws' | 'poll' | null = null;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastId = 0;
+  private seenPeers = new Set<string>();
+
+  get transport() {
+    return this.mode;
+  }
+
+  private dispatch(msg: any) {
+    for (const h of this.handlers.get(msg.t) || []) h(msg);
+    for (const h of this.handlers.get('*') || []) h(msg);
+  }
 
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
       if (typeof window === 'undefined') return reject(new Error('no window'));
       const token = tokens.access;
       if (!token) return reject(new Error('NO_TOKEN'));
+      if (this.mode === 'poll') {
+        // Already on the HTTP relay: nothing to reconnect.
+        resolve();
+        return;
+      }
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
       this.ws = ws;
@@ -39,6 +66,7 @@ export class Signaling {
       ws.onopen = () => {
         clearTimeout(failTimer);
         this.retry = 0;
+        this.mode = 'ws';
         if (this.room) this.send({ t: 'join', room: this.room });
         resolve();
       };
@@ -49,24 +77,86 @@ export class Signaling {
         } catch {
           return;
         }
-        if (msg.t === 'peer-joined' || msg.t === 'joined') this.flush();
-        for (const h of this.handlers.get(msg.t) || []) h(msg);
-        for (const h of this.handlers.get('*') || []) h(msg);
+        if (msg.t === 'error') {
+          // A forbidden room must fail loudly, not silently hang the caller.
+          reject(new Error(String(msg.code || 'WS_ERROR')));
+          return;
+        }
+        this.dispatch(msg);
       };
       ws.onerror = () => {
         clearTimeout(failTimer);
-        reject(new Error('WS_ERROR'));
+        if (this.mode !== 'ws') {
+          // Socket blocked (proxy / serverless host): fall back to the relay.
+          this.startPolling();
+          resolve();
+        }
       };
       ws.onclose = () => {
         if (this.closed) return;
+        if (this.mode !== 'ws') {
+          this.startPolling();
+          resolve();
+          return;
+        }
         // Reconnect with capped backoff; the call UI shows "reconnecting".
         const delay = Math.min(8000, 500 * 2 ** this.retry++);
-        setTimeout(() => this.connect().catch(() => undefined), delay);
+        setTimeout(() => this.connect().catch(() => this.startPolling()), delay);
       };
     });
   }
 
-  private flush() {}
+  /** HTTP relay transport: POST frames, GET everything newer than `lastId`. */
+  private startPolling() {
+    if (this.mode === 'poll' || this.closed) return;
+    this.mode = 'poll';
+    this.pollOnce(0);
+  }
+
+  private schedulePoll(delay: number) {
+    if (this.closed) return;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = setTimeout(() => this.pollOnce(delay), delay);
+  }
+
+  private async pollOnce(failDelay: number) {
+    const room = this.room;
+    if (this.closed) return;
+    if (!room) {
+      this.schedulePoll(400);
+      return;
+    }
+    try {
+      const data = await api<{
+        messages: { id: number; type: string; payload: Record<string, unknown>; from: string }[];
+        peers: string[];
+        lastId: number | null;
+      }>(`/api/signal?room=${encodeURIComponent(room)}&after=${this.lastId}`);
+      if (this.closed) return;
+
+      if (data.lastId) this.lastId = data.lastId;
+      for (const frame of data.messages) this.dispatch({ t: frame.type, ...frame.payload, from: frame.from });
+
+      const present = new Set(data.peers);
+      for (const peer of present) {
+        if (!this.seenPeers.has(peer)) this.dispatch({ t: 'peer-joined', userId: peer });
+      }
+      for (const gone of [...this.seenPeers]) {
+        if (!present.has(gone)) this.dispatch({ t: 'peer-left', userId: gone });
+      }
+      this.seenPeers = present;
+      this.schedulePoll(500);
+    } catch {
+      this.schedulePoll(Math.max(1500, failDelay));
+    }
+  }
+
+  private relay(payload: Record<string, unknown>) {
+    const { t, ...rest } = payload as { t: string } & Record<string, unknown>;
+    api('/api/signal', { method: 'POST', json: { room: this.room, type: t, payload: rest } }).catch(
+      () => undefined,
+    );
+  }
 
   on(type: string, handler: Handler): () => void {
     if (!this.handlers.has(type)) this.handlers.set(type, new Set());
@@ -75,6 +165,12 @@ export class Signaling {
   }
 
   send(payload: Record<string, unknown>) {
+    if (this.mode === 'poll') {
+      // join/leave are transport bookkeeping; the relay infers them.
+      if (payload.t === 'join' || payload.t === 'leave' || payload.t === 'ping') return;
+      this.relay(payload);
+      return;
+    }
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
     }
@@ -82,12 +178,22 @@ export class Signaling {
 
   join(room: string) {
     this.room = room;
+    if (this.mode === 'poll' || this.mode === null) {
+      // Ensure the room is known before the first poll; connect() may already
+      // be open on the socket path, in which case send() takes over.
+      if (this.mode === 'poll') this.pollOnce(0);
+    }
     this.send({ t: 'join', room });
   }
 
   close() {
     this.closed = true;
+    const room = this.room;
     this.room = null;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    if (this.mode === 'poll' && room) {
+      api(`/api/signal?room=${encodeURIComponent(room)}`, { method: 'DELETE' }).catch(() => undefined);
+    }
     try {
       this.ws?.close();
     } catch {

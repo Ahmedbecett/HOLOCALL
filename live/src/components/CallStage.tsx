@@ -265,6 +265,10 @@ export default function CallStage({
     stopPolling.current = true;
     engineRef.current?.stop();
     signalRef.current?.send({ t: 'hangup', room: session.callId });
+    // Let the hangup frame reach the peer before the relay socket/room closes.
+    const signal = signalRef.current;
+    await new Promise((r) => setTimeout(r, 250));
+    signal?.close();
     try {
       if (call?.isCaller && ringing) {
         await apiClient.callAction(session.callId, 'end');
