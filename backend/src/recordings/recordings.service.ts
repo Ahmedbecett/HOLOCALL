@@ -64,7 +64,7 @@ export class RecordingsService {
     if (rec.userId !== userId) throw new ForbiddenException();
     // إذا كان هناك ملف S3، نعيد رابط presigned
     if (rec.s3Key) {
-      const url = await this.storage.getPresignedUrl?.(rec.s3Key, 3600);
+      const url = await (this.storage as any).getPresignedUrl?.(rec.s3Key, 3600) ?? await this.storage.getSignedUrl(rec.s3Key, 3600);
       return { url, expiresIn: 3600 };
     }
     return { url: null, message: 'التسجيل قيد المعالجة — سيتوفر رابط التشغيل قريباً' };
