@@ -9,12 +9,15 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ openssl \
     && rm -rf /var/lib/apt/lists/*
 
+# Copy dependency manifests and Prisma schema BEFORE npm ci
+# so the postinstall "prisma generate" finds schema.prisma.
+# Previous order (package.json -> npm ci -> prisma) caused:
+#   Error: Could not find Prisma Schema that is required for this command.
 COPY package.json package-lock.json ./
+COPY prisma ./prisma
 RUN npm ci
 
-COPY prisma ./prisma
-RUN npx prisma generate
-
+# Copy remaining source and build
 COPY . .
 RUN npm run build
 
@@ -32,13 +35,17 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl \
     && rm -rf /var/lib/apt/lists/*
 
+# Copy manifests and Prisma schema BEFORE npm ci --omit=dev
+# to satisfy postinstall prisma generate in production stage.
 COPY package.json package-lock.json ./
+COPY prisma ./prisma
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/assets ./assets
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
 
 EXPOSE 10000
 CMD ["node", "dist/main"]

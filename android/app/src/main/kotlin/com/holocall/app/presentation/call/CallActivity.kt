@@ -163,6 +163,7 @@ class CallActivity : ComponentActivity() {
     private var iceRestartJob: kotlinx.coroutines.Job? = null
     private var iceRestartAttempts = 0
     @Volatile private var latestIceState = PeerConnection.IceConnectionState.NEW
+    private var connectionTimeoutJob: kotlinx.coroutines.Job? = null
 
     // Facial presence (Phase B2): local face -> peer hologram; the peer's
     // face drives our hologram head/expression. PIP shows the real camera.
@@ -397,7 +398,15 @@ class CallActivity : ComponentActivity() {
                                 if (enabled) {
                                     when (presenceConsentState.value) {
                                         "granted" -> ensurePersonSegmenter()
-                                        "waiting" -> Unit // already asked the peer
+                                        "waiting" -> {
+                                            // Re-send politely — the first request may have been lost
+                                            // before the room was joined. Still show waiting UI.
+                                            val room = callId
+                                            if (!room.isNullOrBlank()) {
+                                                signalingClient?.sendPresenceRequest(room)
+                                                Toast.makeText(this@CallActivity, "تم إعادة إرسال طلب الحضور 3D", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                         else -> {
                                             val room = callId
                                             if (room.isNullOrBlank()) {
@@ -412,6 +421,9 @@ class CallActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                } else {
+                                    // Turning off 3D keeps the call on normal video
+                                    Toast.makeText(this@CallActivity, "تم إيقاف العرض ثلاثي الأبعاد", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             arStage = if (callData.callType == "AR" && arSupported) { {
@@ -525,6 +537,9 @@ class CallActivity : ComponentActivity() {
     private suspend fun fetchIceServers(): List<PeerConnection.IceServer> {
         val fallback = listOf(
             PeerConnection.IceServer.builder(BuildConfig.STUN_SERVER).createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
         )
         return try {
             val resp = apiClient.getIceServers()
@@ -696,7 +711,18 @@ class CallActivity : ComponentActivity() {
         // peer for presence consent. Until they answer, the call runs on the
         // real video feed — asking never blocks or delays the connection.
         val wantsHologramCall = callType != "AUDIO"
-        if (wantsHologramCall) presenceConsentState.value = "waiting"
+        // Start idle — we only show "waiting" after the signaling room is
+        // actually joined. Setting "waiting" before join caused the UI to
+        // display بانتظار... forever when the request was rejected by the
+        // server as "Join the signaling room before..." (race).
+        if (wantsHologramCall) {
+            // Fresh call — reset any stale waiting state from a previous attempt
+            if (presenceConsentState.value != "granted") {
+                presenceConsentState.value = "idle"
+            }
+        } else {
+            presenceConsentState.value = "idle"
+        }
 
         webrtcManager.initialize(object : WebRtcManager.Listener {
             override fun onIceCandidate(candidate: IceCandidate) {
@@ -743,10 +769,44 @@ class CallActivity : ComponentActivity() {
         val client = SignalingClient(BuildConfig.WS_SIGNALING_URL, accessToken)
         signalingClient = client
         client.connect(object : SignalingClient.Listener {
+            override fun onRoomJoined(roomId: String) {
+                Timber.i("Joined signaling room $roomId — requesting 3D presence if needed")
+                if (wantsHologramCall && presenceConsentState.value == "idle") {
+                    presenceConsentState.value = "waiting"
+                    // Small delay ensures server has fully added us to room before relaying
+                    lifecycleScope.launch {
+                        delay(300)
+                        if (!callEndRequested && presenceConsentState.value == "waiting") {
+                            client.sendPresenceRequest(id)
+                        }
+                    }
+                } else if (wantsHologramCall && presenceConsentState.value == "waiting") {
+                    // Already waiting — re-send to cover the case where the first
+                    // request was sent before join and was rejected.
+                    lifecycleScope.launch {
+                        delay(500)
+                        if (!callEndRequested) client.sendPresenceRequest(id)
+                    }
+                }
+            }
+            override fun onRoomJoinError(message: String) {
+                Timber.w("Room join failed: $message")
+                runOnUiThread {
+                    Toast.makeText(this@CallActivity, "فشل الاتصال بالغرفة: $message", Toast.LENGTH_LONG).show()
+                }
+            }
             override fun onPeerReady(from: String) {
                 Timber.d("Peer ready: $from (isCaller=$isCaller)")
                 // Messenger-style ringback while the callee is picking up.
                 if (isCaller) com.holocall.app.util.CallTonePlayer.playOutgoingRingback(this@CallActivity)
+                // Ensure 3D presence request is sent once peer is present
+                if (wantsHologramCall && presenceConsentState.value == "idle") {
+                    presenceConsentState.value = "waiting"
+                    client.sendPresenceRequest(id)
+                } else if (wantsHologramCall && presenceConsentState.value == "waiting") {
+                    // Peer just arrived — our earlier request may have gone to empty room; re-send
+                    client.sendPresenceRequest(id)
+                }
                 // The CALLER initiates the SDP negotiation once both sides sit in the room.
                 if (isCaller && !offerSent) {
                     offerSent = true
@@ -852,12 +912,20 @@ class CallActivity : ComponentActivity() {
 
             override fun onAuthError(message: String) {
                 Timber.w("Signaling auth error: $message")
-                runOnUiThread { callEndedSignal.value = true }
+                runOnUiThread {
+                    Toast.makeText(this@CallActivity, "انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى", Toast.LENGTH_LONG).show()
+                    callEndedSignal.value = true
+                }
             }
 
             override fun onDisconnected(reason: String) {
                 Timber.w("Signaling disconnected: $reason")
+                // Only warn if we were not already ending; a transient drop can recover via socket.io reconnect
+                if (!callEndRequested && latestIceState != PeerConnection.IceConnectionState.CONNECTED) {
+                    Timber.w("Signaling dropped while not connected — ICE may stall")
+                }
             }
+
         })
 
         // Lip-sync level comes from WebRTC's existing audio capture stats. Do
@@ -922,9 +990,10 @@ class CallActivity : ComponentActivity() {
         }
 
         client.joinRoom(id)
-
-        // SYSTEM B: ask before projecting the peer's real likeness in 3D.
-        if (wantsHologramCall) client.sendPresenceRequest(id)
+        startConnectionWatchdog(id)
+        // Presence request is now sent from onRoomJoined / onPeerReady after
+        // the server confirms we are in the room — not here where it would
+        // be rejected as "Join the signaling room before...".
     }
 
     /**
@@ -1016,10 +1085,60 @@ class CallActivity : ComponentActivity() {
                 iceRestartAttempts = 0
                 iceRestartJob?.cancel()
                 iceRestartJob = null
+                connectionTimeoutJob?.cancel()
+                connectionTimeoutJob = null
+                // ICE connected means media can flow — reflect it in UI even if
+                // PeerConnectionState is still lagging (WebRTC quirk).
+                if (peerConnectionState.value != PeerConnection.PeerConnectionState.CONNECTED) {
+                    peerConnectionState.value = PeerConnection.PeerConnectionState.CONNECTED
+                    com.holocall.app.util.CallTonePlayer.stopAll()
+                }
+            }
+            PeerConnection.IceConnectionState.CHECKING -> {
+                // Still negotiating — ensure timeout watchdog is running
             }
             PeerConnection.IceConnectionState.DISCONNECTED -> scheduleIceRestart(callId, 5_000)
-            PeerConnection.IceConnectionState.FAILED -> scheduleIceRestart(callId, 250)
+            PeerConnection.IceConnectionState.FAILED -> {
+                // Immediate user feedback for TURN-required failures
+                runOnUiThread {
+                    Toast.makeText(this, "فشل الاتصال المباشر — قد تحتاج شبكة مختلفة أو TURN", Toast.LENGTH_LONG).show()
+                }
+                scheduleIceRestart(callId, 250)
+            }
             else -> Unit
+        }
+    }
+
+    private fun startConnectionWatchdog(callId: String) {
+        connectionTimeoutJob?.cancel()
+        connectionTimeoutJob = lifecycleScope.launch {
+            delay(18_000)
+            val ice = latestIceState
+            val pc = peerConnectionState.value
+            if (!callEndRequested && pc != PeerConnection.PeerConnectionState.CONNECTED &&
+                ice != PeerConnection.IceConnectionState.CONNECTED &&
+                ice != PeerConnection.IceConnectionState.COMPLETED
+            ) {
+                Timber.w("Call $callId still not connected after 18s (pc=$pc ice=$ice) — attempting ICE restart")
+                runOnUiThread {
+                    Toast.makeText(this@CallActivity, "لا يزال الاتصال قيد الإنشاء… نحاول إعادة الاتصال", Toast.LENGTH_SHORT).show()
+                }
+                if (isCaller && !callEndRequested) {
+                    // Force an ICE restart as caller; callee will answer
+                    createAndSendOffer(callId, iceRestart = true)
+                }
+                delay(12_000)
+                val ice2 = latestIceState
+                val pc2 = peerConnectionState.value
+                if (!callEndRequested && pc2 != PeerConnection.PeerConnectionState.CONNECTED &&
+                    ice2 != PeerConnection.IceConnectionState.CONNECTED &&
+                    ice2 != PeerConnection.IceConnectionState.COMPLETED
+                ) {
+                    runOnUiThread {
+                        Toast.makeText(this@CallActivity, "تعذر إنشاء الاتصال المباشر — تحقق من الشبكة أو حاول مكالمة صوتية", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
         }
     }
 
@@ -1217,6 +1336,8 @@ class CallActivity : ComponentActivity() {
         micLevelJob = null
         iceRestartJob?.cancel()
         iceRestartJob = null
+        connectionTimeoutJob?.cancel()
+        connectionTimeoutJob = null
         pendingRemoteIceCandidates.clear()
         remoteDescriptionReady = false
         stopMotionEngine()

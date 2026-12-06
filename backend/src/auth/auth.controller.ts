@@ -39,6 +39,16 @@ export class AuthController {
   }
 
   @Public()
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Sign in or register with a Google ID token' })
+  @ApiResponse({ status: 200, description: 'Google sign-in successful' })
+  @ApiResponse({ status: 401, description: 'Invalid Google ID token' })
+  async googleLogin(@Body('idToken') idToken: string): Promise<AuthTokens> {
+    return this.authService.googleLogin(idToken);
+  }
+
+  @Public()
   @Post('phone/request')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Send a six-digit login code to a phone number' })

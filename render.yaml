@@ -51,13 +51,28 @@ services:
       # Never commit it to Git.
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
+      # TURN is REQUIRED for reliable calls on mobile data / symmetric NAT.
+      # Without it, calls work only on permissive Wi-Fi (STUN-only). Choose ONE:
+      # 1) Self-hosted coturn HMAC (recommended free): TURN_STATIC_AUTH_SECRET + TURN_SERVER_URL
+      # 2) Metered TURN (free tier via metered.ca): METERED_TURN_USERNAME + METERED_TURN_PASSWORD
+      # 3) Generic static TURN: TURN_SERVER_URL + TURN_USERNAME + TURN_PASSWORD
       - key: TURN_SERVER_URL
         sync: false
       - key: TURN_USERNAME
         sync: false
       - key: TURN_PASSWORD
         sync: false
+      - key: TURN_STATIC_AUTH_SECRET
+        sync: false
+      - key: TURN_TTL_SECONDS
+        value: "3600"
+      - key: METERED_TURN_DOMAIN
+        sync: false
+      - key: METERED_TURN_USERNAME
+        sync: false
+      - key: METERED_TURN_PASSWORD
+        sync: false
       - key: STUN_SERVER
-        value: stun:stun.l.google.com:19302
+        value: stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.cloudflare.com:3478
       - key: AVATAR_RECON_PROVIDER
         value: placeholder
