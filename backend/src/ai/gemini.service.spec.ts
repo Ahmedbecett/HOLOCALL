@@ -86,7 +86,9 @@ describe('GeminiService', () => {
   it('returns { ok: false, reason } when photo analysis flags an unusable image', async () => {
     global.fetch = jest
       .fn()
-      .mockResolvedValueOnce(mockGeminiResponse('{"error": "No clear human face detected"}')) as any;
+      .mockResolvedValueOnce(
+        mockGeminiResponse('{"error": "No clear human face detected"}'),
+      ) as any;
 
     const service = makeGemini({ GEMINI_API_KEY: 'test-key' });
     const res = await service.analyzeAppearancePhotos([
@@ -136,10 +138,36 @@ describe('GeminiService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('tries a fallback model when the provider returns HTTP 200 with no candidate text', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ finishReason: 'SAFETY' }] }),
+      })
+      .mockResolvedValueOnce(mockGeminiResponse('Fallback produced a reply'));
+    global.fetch = fetchMock as any;
+
+    const service = makeGemini({
+      GEMINI_API_KEY: 'test-key',
+      GEMINI_MODEL: 'gemini-flash-latest',
+      GEMINI_MODEL_FALLBACKS: 'gemini-2.5-flash',
+    });
+
+    await expect(service.generateText('Say hello')).resolves.toBe('Fallback produced a reply');
+    expect(service.modelName).toBe('gemini-2.5-flash');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('tries a fallback model after a transient provider 503', async () => {
     const fetchMock = jest
       .fn()
-      .mockResolvedValueOnce({ ok: false, status: 503, text: async () => 'temporarily unavailable' })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () => 'temporarily unavailable',
+      })
       .mockResolvedValueOnce(mockGeminiResponse('Recovered on fallback'));
     global.fetch = fetchMock as any;
 

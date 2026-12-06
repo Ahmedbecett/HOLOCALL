@@ -12,11 +12,12 @@ interface PushMessage {
  * order — NO key is ever hardcoded or committed to Git:
  *
  * 1. FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_SERVICE_ACCOUNT_JSON_BASE64)
- *    env var holding a Firebase *service account* JSON — set it as a secret
- *    in the Render dashboard ("Environment" tab). This makes push work on
- *    Render TODAY, free (FCM itself has no per-send cost).
- * 2. GOOGLE_APPLICATION_CREDENTIALS pointing at a mounted key file.
- * 3. Application Default Credentials (ADC) — the Cloud Run path: the
+ *    env var holding a Firebase *service account* JSON.
+ * 2. FCM_PROJECT_ID + FCM_CLIENT_EMAIL + FCM_PRIVATE_KEY as separate secrets
+ *    (the variables declared by render.yaml; older code declared but ignored
+ *    these, so pushes silently failed on that deployment path).
+ * 3. GOOGLE_APPLICATION_CREDENTIALS pointing at a mounted key file.
+ * 4. Application Default Credentials (ADC) — the Cloud Run path: the
  *    holocall-runtime identity is discovered from the metadata server and
  *    signs remotely via IAM Credentials (roles/iam.serviceAccountTokenCreator
  *    + roles/firebasecloudmessaging.admin).
@@ -43,6 +44,8 @@ export class FcmService {
       const { getMessaging } = require('firebase-admin/messaging');
 
       const projectId = this.configService.get<string>('FCM_PROJECT_ID');
+      const privateKey = this.configService.get<string>('FCM_PRIVATE_KEY');
+      const clientEmail = this.configService.get<string>('FCM_CLIENT_EMAIL');
       let credential: any;
       let mode = 'ADC';
 
@@ -55,6 +58,14 @@ export class FcmService {
         );
         credential = cert(json);
         mode = 'service-account-json (env secret)';
+      } else if (projectId && clientEmail && privateKey) {
+        credential = cert({
+          projectId,
+          clientEmail,
+          // Render dashboard secrets commonly store newlines escaped as \\n.
+          privateKey: privateKey.replace(/\\n/g, '\n'),
+        });
+        mode = 'separate-service-account-secrets';
       } else {
         credential = applicationDefault();
       }
@@ -85,13 +96,13 @@ export class FcmService {
    * Failures are logged but never thrown — push delivery must not break the
    * primary request flow.
    */
-  async sendToTokens(tokens: string[], message: PushMessage): Promise<void> {
+  async sendToTokens(tokens: string[], message: PushMessage): Promise<string[]> {
     if (!this.isEnabled || tokens.length === 0) {
-      return;
+      return [];
     }
 
     try {
-      await this.messaging.sendEachForMulticast({
+      const response = await this.messaging.sendEachForMulticast({
         tokens,
         notification:
           message.title || message.body ? { title: message.title, body: message.body } : undefined,
@@ -100,19 +111,41 @@ export class FcmService {
         data: message.data || {},
         android: { priority: 'high' },
       });
+      if (response.failureCount > 0) {
+        const invalidTokens: string[] = [];
+        response.responses.forEach((result: any, index: number) => {
+          if (result.success) return;
+          const code = result.error?.code || 'unknown';
+          this.logger.warn(`FCM delivery failed for token index ${index}: ${code}`);
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token' ||
+            code === 'messaging/unregistered'
+          ) {
+            invalidTokens.push(tokens[index]);
+          }
+        });
+        return invalidTokens;
+      }
+      return [];
     } catch (error) {
       const code = error?.errorInfo?.code || '';
-      if (code === 'messaging/unregistered' || code === 'messaging/invalid-registration-token') {
-        return; // stale tokens are handled by re-registration, not an error
+      if (
+        code === 'messaging/registration-token-not-registered' ||
+        code === 'messaging/unregistered' ||
+        code === 'messaging/invalid-registration-token'
+      ) {
+        return tokens;
       }
       if (!this.loggedAuthError && /credentials|permission|auth/i.test(String(error?.message))) {
         this.loggedAuthError = true;
         this.logger.error(
-          'FCM auth/permission error — on Cloud Run ensure holocall-runtime has ' +
-            'roles/firebasecloudmessaging.admin and roles/iam.serviceAccountTokenCreator',
+          'FCM auth/permission error — configure a Firebase service-account JSON or ' +
+            'FCM_PROJECT_ID + FCM_CLIENT_EMAIL + FCM_PRIVATE_KEY with Firebase Cloud Messaging access',
         );
       }
       this.logger.warn(`FCM send failed: ${error?.message || error}`);
+      return [];
     }
   }
 }

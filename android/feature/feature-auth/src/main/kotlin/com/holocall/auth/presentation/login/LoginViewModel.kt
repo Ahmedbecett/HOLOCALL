@@ -1,6 +1,8 @@
 package com.holocall.auth.presentation.login
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,6 +51,13 @@ class LoginViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
+            if (!hasValidatedInternet()) {
+                _loginResult.emit(
+                    LoginResult.Error("No internet connection. Connect to the internet and try signing in again.")
+                )
+                return@launch
+            }
+
             _loginResult.emit(LoginResult.Loading)
 
             when (val result = safeApiCall {
@@ -79,13 +88,26 @@ class LoginViewModel @Inject constructor(
                     }
                 }
                 is Result.Error -> {
-                    _loginResult.emit(
-                        LoginResult.Error(result.message ?: "Network error — check your connection and try again")
-                    )
+                    val message = if (!hasValidatedInternet()) {
+                        "No internet connection. Connect to the internet and try signing in again."
+                    } else {
+                        result.message ?: "Couldn't reach the server. Check your connection and try again."
+                    }
+                    _loginResult.emit(LoginResult.Error(message))
                 }
                 is Result.Loading -> {}
             }
         }
+    }
+
+    /** True only when Android reports a validated network with internet access. */
+    private fun hasValidatedInternet(): Boolean {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = connectivity.activeNetwork ?: return false
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     /**

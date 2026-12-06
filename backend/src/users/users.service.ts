@@ -4,7 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
-import { Avatar } from '@prisma/client';
+import { Avatar, CallStatus } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -363,18 +363,46 @@ export class UsersService {
     }
 
     if (!isSelf) {
-      const friendship = await this.prisma.friendship.findFirst({
-        where: {
-          status: 'ACCEPTED',
-          OR: [
-            { requesterId: requesterId, receiverId: targetUserId },
-            { requesterId: targetUserId, receiverId: requesterId },
-          ],
-        },
-      });
+      const [friendship, block, activeCall] = await Promise.all([
+        this.prisma.friendship.findFirst({
+          where: {
+            status: 'ACCEPTED',
+            OR: [
+              { requesterId: requesterId, receiverId: targetUserId },
+              { requesterId: targetUserId, receiverId: requesterId },
+            ],
+          },
+          select: { id: true },
+        }),
+        this.prisma.block.findFirst({
+          where: {
+            OR: [
+              { blockerId: requesterId, blockedUserId: targetUserId },
+              { blockerId: targetUserId, blockedUserId: requesterId },
+            ],
+          },
+          select: { id: true },
+        }),
+        this.prisma.call.findFirst({
+          where: {
+            status: { in: [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.CONNECTED] },
+            OR: [
+              { callerId: requesterId, receiverId: targetUserId },
+              { callerId: targetUserId, receiverId: requesterId },
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
 
-      if (!friendship) {
-        throw new ForbiddenException('Avatars are visible to accepted contacts only');
+      // A peer may render the avatar during their actual call even when they
+      // were permitted to call through an existing DM rather than friendship.
+      // Blocking always wins; avatar access outside an active call remains
+      // friend-only.
+      if (block || (!friendship && !activeCall)) {
+        throw new ForbiddenException(
+          'Avatars are visible to accepted contacts or active call peers only',
+        );
       }
     }
 

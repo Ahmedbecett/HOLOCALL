@@ -142,6 +142,7 @@ class CallActivity : ComponentActivity() {
     private var isSpeakerOn = true
     private var isCameraOn = true
     private var offerSent = false
+    private var presenceRequestSent = false
     private val peerConnectionState = mutableStateOf(PeerConnection.PeerConnectionState.NEW)
     private val localCameraAvailable = mutableStateOf(false)
     private var callSetupStarted = false
@@ -563,6 +564,21 @@ class CallActivity : ComponentActivity() {
         callSetupStarted = true
         startCallService()
         lifecycleScope.launch { setupCall() }
+        lifecycleScope.launch {
+            // A broken signaling path must never leave a convincing call screen
+            // and a zero timer forever. Bound both unanswered and failed media
+            // setup, then run the normal server/media cleanup path.
+            delay(75_000)
+            if (!callEndRequested && peerConnectionState.value != PeerConnection.PeerConnectionState.CONNECTED) {
+                Timber.w("Call setup timed out before WebRTC connected")
+                Toast.makeText(
+                    this@CallActivity,
+                    "تعذّر إنشاء اتصال المكالمة. تحقق من الإنترنت وحاول مجددًا.",
+                    Toast.LENGTH_LONG,
+                ).show()
+                runOnUiThread { callEndedSignal.value = true }
+            }
+        }
     }
 
     private fun requestServerCallEnd(id: String) {
@@ -720,6 +736,11 @@ class CallActivity : ComponentActivity() {
 
             override fun onConnectionStateChange(state: PeerConnection.PeerConnectionState) {
                 Timber.d("Peer connection state: $state")
+                if (state == PeerConnection.PeerConnectionState.CONNECTED) {
+                    // Also stop ringback on the actual media connection; SDP
+                    // callbacks can race with a late answer or reconnect.
+                    com.holocall.app.util.CallTonePlayer.stopAll()
+                }
                 runOnUiThread { peerConnectionState.value = state }
             }
 
@@ -743,6 +764,11 @@ class CallActivity : ComponentActivity() {
         webrtcManager.createLocalTracks(enableVideo = callType != "AUDIO")
         runOnUiThread { localCameraAvailable.value = webrtcManager.localVideoTrack() != null }
         webrtcManager.toggleSpeaker(isSpeakerOn)
+        // Give the caller audible feedback during the server's ringing window;
+        // peer-ready only arrives after the callee has accepted, which was too
+        // late to act as ringback. Start only after routing is switched to the
+        // communication speaker so the ringtone cannot remain on the earpiece.
+        if (isCaller) com.holocall.app.util.CallTonePlayer.playOutgoingRingback(this)
 
         // 2) Signaling
         val client = SignalingClient(BuildConfig.WS_SIGNALING_URL, accessToken)
@@ -750,12 +776,18 @@ class CallActivity : ComponentActivity() {
         client.connect(object : SignalingClient.Listener {
             override fun onPeerReady(from: String) {
                 Timber.d("Peer ready: $from (isCaller=$isCaller)")
-                // Messenger-style ringback while the callee is picking up.
-                if (isCaller) com.holocall.app.util.CallTonePlayer.playOutgoingRingback(this@CallActivity)
                 // The CALLER initiates the SDP negotiation once both sides sit in the room.
                 if (isCaller && !offerSent) {
                     offerSent = true
                     createAndSendOffer(id)
+                }
+                // Consent signaling is room-scoped and was previously sent as
+                // soon as the caller joined; when the callee had not joined yet,
+                // the request was silently dropped and the hologram stayed on its
+                // generic blue stage forever. Send only after peer-ready.
+                if (isCaller && wantsHologramCall && !presenceRequestSent) {
+                    presenceRequestSent = true
+                    client.sendPresenceRequest(id)
                 }
             }
 
@@ -938,8 +970,8 @@ class CallActivity : ComponentActivity() {
 
         client.joinRoom(id)
 
-        // SYSTEM B: ask before projecting the peer's real likeness in 3D.
-        if (wantsHologramCall) client.sendPresenceRequest(id)
+        // Presence consent is requested from onPeerReady above, after the
+        // destination socket is actually present in the room.
     }
 
     /**

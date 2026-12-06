@@ -242,8 +242,9 @@ export class GeminiService {
   /** Primary model first, then the model that worked last time, then fallbacks. */
   private modelCandidates(): string[] {
     const ordered = [this.resolvedModel, this.model, ...this.fallbackModels];
-    return ordered.filter((model, index): model is string =>
-      !!model && ordered.indexOf(model) === index);
+    return ordered.filter(
+      (model, index): model is string => !!model && ordered.indexOf(model) === index,
+    );
   }
 
   private async generate(parts: Record<string, unknown>[]): Promise<string | null> {
@@ -346,6 +347,8 @@ export class GeminiService {
         return 'quota exhausted for this key (wait and retry, or raise the limit)';
       case 0:
         return 'request failed before reaching Google (network, DNS or timeout)';
+      case 200:
+        return 'Google accepted the request but returned no usable text (empty or safety-blocked candidate)';
       case 500:
       case 502:
       case 503:
@@ -402,10 +405,25 @@ export class GeminiService {
       const data = (await response.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
       };
-      const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const text =
+        data.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join('')
+          .trim() || '';
+      if (!text) {
+        // HTTP 200 is not a successful completion when Gemini filtered the
+        // candidate or returned no text. Try sibling models instead of
+        // short-circuiting the whole fallback chain with a misleading null.
+        return {
+          ok: false,
+          text: null,
+          status: response.status,
+          retryWithAnotherModel: true,
+        };
+      }
       return {
         ok: true,
-        text: text || null,
+        text,
         status: response.status,
         retryWithAnotherModel: false,
       };

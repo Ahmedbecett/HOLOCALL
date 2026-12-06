@@ -12,6 +12,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.holocall.app.BuildConfig
 import com.holocall.app.R
+import com.holocall.app.presentation.MainActivity
 import com.holocall.app.presentation.call.IncomingCallActivity
 import com.holocall.network.data.local.TokenManager
 import okhttp3.Callback
@@ -33,6 +34,11 @@ class HOLOCALLFirebaseMessagingService : FirebaseMessagingService() {
         const val CHANNEL_CALLS = "call_notifications"
         const val CHANNEL_MESSAGES = "message_notifications"
         const val CHANNEL_GENERAL = "general_notifications"
+        const val EXTRA_NOTIFICATION_TYPE = "notificationType"
+        const val EXTRA_CONVERSATION_ID = "conversationId"
+        const val EXTRA_PEER_ID = "peerId"
+        const val EXTRA_PEER_NAME = "peerName"
+        const val EXTRA_NOTIFICATION_ID = "notificationId"
     }
 
     override fun onNewToken(token: String) {
@@ -168,11 +174,31 @@ class HOLOCALLFirebaseMessagingService : FirebaseMessagingService() {
         val senderName = message.data["senderName"] ?: "Unknown"
         val messageContent = message.data["content"] ?: "New message"
 
+        val openConversation = Intent(this, MainActivity::class.java).apply {
+            action = "com.holocall.OPEN_MESSAGE"
+            // Bring the app forward without clearing an active CallActivity
+            // from the task; the ongoing call can continue behind the chat.
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIFICATION_TYPE, "MESSAGE")
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            putExtra(EXTRA_PEER_ID, message.data["senderId"].orEmpty())
+            putExtra(EXTRA_PEER_NAME, senderName)
+            putExtra(EXTRA_NOTIFICATION_ID, message.data["notificationId"].orEmpty())
+        }
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            conversationId.hashCode(),
+            openConversation,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         val notification = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(senderName)
             .setContentText(messageContent)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .build()
 

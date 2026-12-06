@@ -562,6 +562,7 @@ export class MessagesService {
           {
             conversationId,
             messageId: message.id,
+            senderId: userId,
           },
         )
         .catch(() => undefined);
@@ -721,12 +722,7 @@ export class MessagesService {
    *  * 1..60 visible characters, trimmed, control characters rejected;
    *  * an empty nickname clears the alias.
    */
-  async setNickname(
-    userId: string,
-    conversationId: string,
-    targetId: string,
-    rawNickname: string,
-  ) {
+  async setNickname(userId: string, conversationId: string, targetId: string, rawNickname: string) {
     const members = await this.prisma.conversationMember.findMany({
       where: { conversationId, userId: { in: [userId, targetId] } },
       select: { userId: true },

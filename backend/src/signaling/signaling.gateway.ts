@@ -125,9 +125,23 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       };
     }
 
-    client.join(data.roomId);
-    // Tell everyone else in the room that this participant is ready.
+    await client.join(data.roomId);
+    // Notify the participant who was already waiting in the room.
     client.to(data.roomId).emit('peer-ready', { from: userId });
+
+    // Also notify this socket when the peer joined first. The previous
+    // one-way-only handshake deadlocked whenever the caller's signaling socket
+    // arrived second: the caller never received peer-ready and therefore never
+    // created an SDP offer. API call acceptance and socket startup are
+    // asynchronous, so either participant may legitimately join first.
+    const otherUserId = call.callerId === userId ? call.receiverId : call.callerId;
+    const joinedPeers = await this.server.in(data.roomId).fetchSockets();
+    if (
+      joinedPeers.some((socket) => socket.id !== client.id && socket.data?.userId === otherUserId)
+    ) {
+      client.emit('peer-ready', { from: otherUserId });
+    }
+
     this.logger.log(`user=${userId} joined call room ${data.roomId}`);
     return { event: 'room-joined', data: { roomId: data.roomId } };
   }
@@ -422,9 +436,15 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   @SubscribeMessage('presence')
   handlePresence(
     @ConnectedSocket() client: AuthenticatedSocket,
-    @MessageBody() data: {
-      roomId: string; y: number; r: number; s: number;
-      p?: number; le?: number; re?: number;
+    @MessageBody()
+    data: {
+      roomId: string;
+      y: number;
+      r: number;
+      s: number;
+      p?: number;
+      le?: number;
+      re?: number;
     },
   ) {
     if (!client.data.userId) return { event: 'error', data: { message: 'Not authenticated' } };

@@ -91,6 +91,13 @@ class WebRtcManager @Inject constructor(
         peerConnection = peerConnectionFactory?.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(signalingState: PeerConnection.SignalingState?) {}
 
+            // The active-call UI and duration timer are driven by this state.
+            // Without forwarding it, WebRTC can connect successfully while the
+            // screen remains stuck at "Connecting · 00:00" forever.
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                newState?.let { listener?.onConnectionStateChange(it) }
+            }
+
             override fun onIceConnectionChange(iceConnectionState: PeerConnection.IceConnectionState?) {
                 iceConnectionState?.let { listener?.onIceConnectionStateChange(it) }
             }

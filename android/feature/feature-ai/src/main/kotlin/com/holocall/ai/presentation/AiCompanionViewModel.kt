@@ -282,17 +282,28 @@ class AiCompanionViewModel @Inject constructor(
      */
     private fun failureMessage(response: retrofit2.Response<*>): String {
         val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
-        val reason = runCatching {
-            org.json.JSONObject(raw).optString("reason", "")
-        }.getOrDefault("")
+        val detail = runCatching {
+            val root = org.json.JSONObject(raw)
+            // Nest wraps object responses in `message`, so reading only the
+            // root used to discard the actual Gemini status and reason.
+            val body = root.optJSONObject("message") ?: root
+            body.optString("reason", "") to body.optInt("providerStatus", response.code())
+        }.getOrDefault("" to response.code())
+        val reason = detail.first
+        val providerStatus = detail.second
         return when {
             reason == "ai_not_configured" ->
-                "المساعد الذكي غير متاح حاليًا. جرّب مرة أخرى لاحقًا."
-            reason == "ai_upstream_error" || response.code() in setOf(502, 503, 504) ->
-                "لم يتمكّن المساعد من الرد الآن. يمكنك إعادة المحاولة بعد لحظات."
+                "المساعد الذكي غير مفعّل على الخادم. يلزم إعداد مفتاح الخدمة."
             response.code() == 401 -> "انتهت الجلسة — سجّل الدخول مجددًا"
-            response.code() == 429 -> "طلبات كثيرة — انتظر لحظة"
-            else -> "تعذّر الحصول على الرد. أعد المحاولة بعد قليل."
+            response.code() == 429 || providerStatus == 429 ->
+                "حصة الذكاء الاصطناعي مستنفدة حاليًا (HTTP 429). يلزم رفع الحصة أو تبديل المفتاح."
+            providerStatus == 400 || providerStatus == 403 ->
+                "مزوّد الذكاء الاصطناعي رفض المفتاح أو صلاحياته (HTTP $providerStatus)."
+            providerStatus == 404 ->
+                "نموذج الذكاء الاصطناعي غير متاح لهذا المفتاح (HTTP 404)."
+            reason == "ai_upstream_error" || response.code() in setOf(502, 503, 504) ->
+                "مزوّد الذكاء الاصطناعي لم يُكمل الطلب (HTTP $providerStatus). أعد المحاولة لاحقًا."
+            else -> "تعذّر الحصول على الرد (HTTP ${response.code()}). أعد المحاولة."
         }
     }
 

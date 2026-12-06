@@ -108,10 +108,11 @@ export class NotificationsService {
       return;
     }
 
-    await this.fcm.sendToTokens(tokens, {
-      // INCOMING_CALL is data-only (full-screen call UI on the device);
-      // other types also show a notification drawer entry.
-      ...(notification.notificationType === 'INCOMING_CALL'
+    const invalidTokens = await this.fcm.sendToTokens(tokens, {
+      // Calls and messages are data-only so Android's service can build the
+      // correct full-screen/deep-link PendingIntent. Other types may use the
+      // platform-rendered notification payload.
+      ...(['INCOMING_CALL', 'MESSAGE'].includes(notification.notificationType)
         ? {}
         : { title: notification.title ?? undefined, body: notification.body ?? undefined }),
       data: {
@@ -120,6 +121,14 @@ export class NotificationsService {
         ...stringifyPayload(notification.payload as Record<string, any>),
       },
     });
+
+    if (invalidTokens.length > 0) {
+      await this.prisma.device.updateMany({
+        where: { userId, pushToken: { in: invalidTokens } },
+        data: { pushToken: null },
+      });
+      this.logger.warn(`Removed ${invalidTokens.length} expired push token(s) for user ${userId}`);
+    }
   }
 
   async createIncomingCallNotification(

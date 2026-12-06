@@ -44,6 +44,8 @@ import com.holocall.settings.presentation.SettingsScreen
 import com.holocall.settings.presentation.SettingsViewModel
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 /**
  * Main navigation host for the HOLOCALL application.
@@ -84,6 +86,30 @@ fun HolocallNavHost(
                 popUpTo(0) { inclusive = true }
             }
         }
+    }
+
+    // Tapping a message notification cold-starts through Splash. Hold the
+    // destination until authentication has resolved, then open the actual chat.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.holocall.app.service.NotificationNavigation.target
+            .filterNotNull()
+            .collect { target ->
+                val authRoutes = setOf(
+                    AuthRoutes.Splash.route,
+                    AuthRoutes.Welcome.route,
+                    AuthRoutes.Login.route,
+                    AuthRoutes.Register.route,
+                    AuthRoutes.ForgotPassword.route,
+                    AuthRoutes.PhoneLogin.route,
+                )
+                navController.currentBackStackEntryFlow.first { entry ->
+                    entry.destination.route !in authRoutes
+                }
+                navController.navigate(
+                    MainRoutes.Chat.create(target.conversationId, target.peerId, target.peerName),
+                ) { launchSingleTop = true }
+                com.holocall.app.service.NotificationNavigation.consume(target)
+            }
     }
 
     // Outgoing-call failures (not friends yet, peer busy, offline) are shown

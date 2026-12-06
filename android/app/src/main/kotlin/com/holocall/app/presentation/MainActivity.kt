@@ -1,7 +1,13 @@
 package com.holocall.app.presentation
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +32,12 @@ class MainActivity : ComponentActivity() {
     lateinit var incomingCallWatcher: com.holocall.app.service.IncomingCallWatcher
 
     private var incomingCallJob: kotlinx.coroutines.Job? = null
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        android.util.Log.i("MainActivity", "Notification permission granted=$granted")
+    }
 
     /**
      * Ring for incoming calls while this screen is alive. Push (FCM) is the
@@ -64,6 +76,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         CrashCatcher.markUiReached(this)
+        dispatchNotificationIntent(intent)
         enableEdgeToEdge()
         // Appearance (System / Light / Dark) is read before the first frame so
         // no screen can paint the wrong palette at startup.
@@ -80,5 +93,55 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        // Android 13+ blocks every app notification until the runtime permission
+        // is granted. Declaring POST_NOTIFICATIONS in the manifest alone is not
+        // sufficient, so ask once and let the user manage a later denial in OS settings.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            val preferences = getSharedPreferences("notification-permissions", MODE_PRIVATE)
+            if (!preferences.getBoolean("asked", false)) {
+                preferences.edit().putBoolean("asked", true).apply()
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchNotificationIntent(intent)
+    }
+
+    private fun dispatchNotificationIntent(intent: Intent?) {
+        if (intent?.getStringExtra(com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_NOTIFICATION_TYPE) != "MESSAGE") {
+            return
+        }
+        val conversationId = intent.getStringExtra(
+            com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_CONVERSATION_ID,
+        ).orEmpty()
+        if (conversationId.isBlank()) return
+        com.holocall.app.service.NotificationNavigation.dispatch(
+            com.holocall.app.service.NotificationNavigationTarget(
+                conversationId = conversationId,
+                peerId = intent.getStringExtra(
+                    com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_PEER_ID,
+                ).orEmpty(),
+                peerName = intent.getStringExtra(
+                    com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_PEER_NAME,
+                ).orEmpty(),
+                notificationId = intent.getStringExtra(
+                    com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_NOTIFICATION_ID,
+                ).orEmpty(),
+            ),
+        )
+        // Do not replay the same tap if Android recreates this activity later.
+        intent.removeExtra(com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_NOTIFICATION_TYPE)
+        intent.removeExtra(com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_CONVERSATION_ID)
+        intent.removeExtra(com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_PEER_ID)
+        intent.removeExtra(com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_PEER_NAME)
+        intent.removeExtra(com.holocall.app.service.HOLOCALLFirebaseMessagingService.EXTRA_NOTIFICATION_ID)
     }
 }
