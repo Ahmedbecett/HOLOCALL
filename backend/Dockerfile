@@ -17,6 +17,8 @@ COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci
 
+# Bust cache for new modules — force rebuild when source changes
+ARG CACHE_BUST=20261206-1530
 # Copy remaining source and build
 COPY . .
 RUN npm run build
