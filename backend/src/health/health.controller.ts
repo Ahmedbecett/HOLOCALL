@@ -6,6 +6,7 @@ import { CockroachdbService } from '../common/cockroach/cockroachdb.service';
 import { AppwriteService } from '../appwrite/appwrite.service';
 import { GeminiService } from '../ai/gemini.service';
 import { AuthService } from '../auth/auth.service';
+import { FcmService } from '../notifications/fcm.service';
 
 @ApiTags('health')
 @Controller('health')
@@ -16,6 +17,7 @@ export class HealthController {
     private readonly appwrite: AppwriteService,
     private readonly gemini: GeminiService,
     private readonly auth: AuthService,
+    private readonly fcm: FcmService,
   ) {}
 
   @Get('time')
@@ -50,6 +52,37 @@ export class HealthController {
   @ApiOperation({ summary: 'JWT sign/verify self-check (booleans only)' })
   async authProbe() {
     return { timestamp: new Date().toISOString(), ...(await this.auth.checkTokenSecrets()) };
+  }
+
+  /**
+   * FCM / push diagnostics (public, no secrets): shows whether the deployed
+   * server can send pushes (ADC on Cloud Run, skipped on Render without WIF),
+   * which project/credential source is in use, and a permission probe without
+   * sending to a real device.
+   */
+  @Get('fcm')
+  @Public()
+  @ApiOperation({ summary: 'FCM push diagnostics (no secret, permission probe)' })
+  async fcmProbe() {
+    // Bounded probe — fail-fast within ~2s on network/IAM issues
+    const probe = await Promise.race([
+      this.fcm.probePermissions(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]).catch(() => null);
+
+    if (!probe) {
+      const d = this.fcm.getDiagnostics();
+      return {
+        timestamp: new Date().toISOString(),
+        ...d,
+        permissionCheck: 'timeout (IAM or metadata server did not respond in 2s)',
+        canAttemptSend: false,
+        hint: d.enabled
+          ? 'FCM initialized but permission probe timed out — check logs and IAM (00-prepare-iam.sh).'
+          : 'FCM not initialized (expected on Render without WIF; polling fallback active).',
+      };
+    }
+    return { timestamp: new Date().toISOString(), ...probe };
   }
 
   @Get()
@@ -109,6 +142,7 @@ export class HealthController {
         // the AI features have a credential at runtime.
         ai: process.env.GEMINI_API_KEY ? 'configured' : 'not_configured',
         aiModel: this.gemini.modelName,
+        fcm: this.fcm.getDiagnostics(),
       },
       version: '1.3.1',
     };
