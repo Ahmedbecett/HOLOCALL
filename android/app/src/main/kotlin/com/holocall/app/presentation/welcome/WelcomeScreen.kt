@@ -15,14 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.holocall.app.presentation.common.HologramHeroImage
 import com.holocall.design.components.HoloBrandMark
 import com.holocall.design.theme.HolocallColors
 
@@ -99,38 +97,12 @@ fun WelcomeScreen(
             Text("Connect in 3D", color = Color(0xFFB7C9FF), style = MaterialTheme.typography.bodyMedium)
 
             Spacer(Modifier.height(28.dp))
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(104.dp)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(HolocallColors.PrimaryBlue.copy(alpha = 0.38f), Color.Transparent),
-                            ),
-                            CircleShape,
-                        ),
-                )
-                Surface(
-                    modifier = Modifier.size(84.dp),
-                    shape = CircleShape,
-                    color = Color(0xFF102450),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, HolocallColors.PrimaryBlue.copy(alpha = 0.55f)),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Person, null, tint = HolocallColors.PrimaryBlue, modifier = Modifier.size(48.dp))
-                    }
-                }
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).size(28.dp),
-                    shape = CircleShape,
-                    color = HolocallColors.PrimaryBlue,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.CameraAlt, "Profile photo", tint = Color.White, modifier = Modifier.size(15.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
+            HologramHeroImage(
+                Modifier
+                    .fillMaxWidth()
+                    .height(178.dp),
+            )
+            Spacer(Modifier.height(14.dp))
             Text("Your presence, your way", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Meet face to face, even from far away.", color = HolocallColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
 

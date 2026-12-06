@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,7 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.holocall.app.BuildConfig
-import com.holocall.design.components.HoloGlobeMark
+import com.holocall.app.presentation.common.HologramHeroImage
 import com.holocall.design.theme.HolocallColors
 import kotlinx.coroutines.delay
 
@@ -71,7 +72,11 @@ fun SplashScreen(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = 24.dp),
         ) {
-            HoloGlobeMark(Modifier.size(270.dp))
+            HologramHeroImage(
+                Modifier
+                    .fillMaxWidth()
+                    .height(190.dp),
+            )
             Spacer(Modifier.height(18.dp))
             Text(
                 text = "HOLOCALL",
