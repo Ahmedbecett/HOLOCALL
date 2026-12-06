@@ -18,10 +18,10 @@ COPY prisma ./prisma
 RUN npm ci
 
 # Bust cache for new modules — force rebuild when source changes
-ARG CACHE_BUST=20261206-1530
-# Copy remaining source and build
+ARG CACHE_BUST=20261206-1545
+# Copy remaining source and build — ensure .dockerignore does not exclude dist
 COPY . .
-RUN npm run build
+RUN ls -la && cat package.json | grep '\"build\"' && npm run build && echo "=== BUILD OUTPUT ===" && ls -lh dist/ && ls -lh dist/*.js 2>&1 | head -20 || ls -R dist | head -30
 
 FROM node:22-bookworm-slim AS production
 ENV NODE_ENV=production
@@ -48,6 +48,7 @@ COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/assets ./assets
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
+RUN ls -lh dist/ && ls -lh dist/*.js 2>&1 | head -20 || (echo "DIST MISSING" && ls -la)
 
 EXPOSE 10000
-CMD ["node", "dist/main"]
+CMD ["node", "dist/main.js"]
