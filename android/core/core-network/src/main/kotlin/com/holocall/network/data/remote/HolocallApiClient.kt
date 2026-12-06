@@ -27,6 +27,9 @@ interface HolocallApiClient {
     @POST("auth/login")
     suspend fun login(@Body request: LoginRequest): Response<AuthResponse>
 
+    @POST("auth/google")
+    suspend fun googleLogin(@Body request: Map<String, String>): Response<AuthResponse>
+
     @POST("auth/logout")
     suspend fun logout(@Body request: LogoutRequest): Response<Unit>
 

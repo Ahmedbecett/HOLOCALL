@@ -108,6 +108,78 @@ export class AuthService {
     return this.generateTokens(user);
   }
 
+  /**
+   * Sign in or register using a Google ID token from Android Credential Manager / Google Sign-In.
+   */
+  async googleLogin(idToken: string): Promise<AuthTokens> {
+    if (!idToken || typeof idToken !== 'string') {
+      throw new UnauthorizedException('Google ID token is required');
+    }
+
+    let tokenInfo: {
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      picture?: string;
+      sub?: string;
+    };
+
+    try {
+      const res = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      );
+      if (!res.ok) {
+        throw new UnauthorizedException('Invalid Google ID token');
+      }
+      tokenInfo = (await res.json()) as any;
+    } catch (err) {
+      if (err instanceof UnauthorizedException) throw err;
+      throw new UnauthorizedException('Failed to verify Google ID token');
+    }
+
+    const email = tokenInfo.email?.trim().toLowerCase();
+    if (!email) {
+      throw new UnauthorizedException('Google account did not provide an email');
+    }
+
+    let user = await this.prisma.user.findUnique({ where: { email } });
+
+    if (!user) {
+      const baseUsername = (email.split('@')[0] || 'user')
+        .replace(/[^a-zA-Z0-9_]/g, '_')
+        .slice(0, 20);
+      let username = baseUsername;
+      let suffix = 1;
+      while (await this.prisma.user.findUnique({ where: { username } })) {
+        username = `${baseUsername.slice(0, 16)}_${suffix++}`;
+      }
+
+      const displayName = tokenInfo.name?.trim() || baseUsername;
+      const randomPassword = await argon2.hash(
+        `${tokenInfo.sub || email}_${Date.now()}_${Math.random()}`,
+      );
+
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          username,
+          displayName,
+          passwordHash: randomPassword,
+          emailVerified: true,
+          accountStatus: 'ACTIVE',
+        },
+      });
+      this.logger.log(`User registered via Google: ${user.id}`);
+    } else if (!user.emailVerified) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { emailVerified: true },
+      });
+    }
+
+    return this.generateTokens(user);
+  }
+
   async logout(userId: string, _deviceId?: string): Promise<void> {
     // In a production environment, you'd invalidate tokens via Redis
     this.logger.log(`User logged out: ${userId}`);

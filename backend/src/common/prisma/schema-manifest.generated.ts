@@ -34,7 +34,7 @@ export interface SchemaTableSpec {
   foreignKeys: SchemaForeignKeySpec[];
 }
 
-export const SCHEMA_HASH = "c1580805400718ee";
+export const SCHEMA_HASH = "d160c90c15c31ea0";
 
 export const SCHEMA_ENUMS: Record<string, string[]> = {
   "AccountStatus": [
@@ -142,6 +142,12 @@ export const SCHEMA_ENUMS: Record<string, string[]> = {
   "ConversationType": [
     "DIRECT",
     "GROUP"
+  ],
+  "RecordingStatus": [
+    "RECORDING",
+    "SAVED",
+    "ARCHIVED",
+    "FAILED"
   ]
 };
 
@@ -2678,6 +2684,135 @@ export const SCHEMA_TABLES: SchemaTableSpec[] = [
       {
         "name": "moments_user_id_fkey",
         "table": "moments",
+        "columns": [
+          "user_id"
+        ],
+        "refTable": "users",
+        "refColumns": [
+          "id"
+        ],
+        "onDelete": "CASCADE"
+      }
+    ]
+  },
+  {
+    "name": "recordings",
+    "columns": [
+      {
+        "name": "id",
+        "pgType": "UUID",
+        "nullable": false,
+        "defaultSql": null,
+        "isPrimaryKey": true,
+        "isUnique": false
+      },
+      {
+        "name": "call_id",
+        "pgType": "UUID",
+        "nullable": false,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "user_id",
+        "pgType": "UUID",
+        "nullable": false,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "title",
+        "pgType": "TEXT",
+        "nullable": true,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "status",
+        "pgType": "\"RecordingStatus\"",
+        "nullable": false,
+        "defaultSql": "'RECORDING'::\"RecordingStatus\"",
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "s3_key",
+        "pgType": "TEXT",
+        "nullable": true,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "duration_sec",
+        "pgType": "INTEGER",
+        "nullable": true,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "started_at",
+        "pgType": "TIMESTAMP(3)",
+        "nullable": false,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "ended_at",
+        "pgType": "TIMESTAMP(3)",
+        "nullable": true,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      },
+      {
+        "name": "created_at",
+        "pgType": "TIMESTAMP(3)",
+        "nullable": false,
+        "defaultSql": null,
+        "isPrimaryKey": false,
+        "isUnique": false
+      }
+    ],
+    "indexes": [
+      {
+        "name": "recordings_user_id_idx",
+        "table": "recordings",
+        "columns": [
+          "user_id"
+        ],
+        "unique": false
+      },
+      {
+        "name": "recordings_call_id_idx",
+        "table": "recordings",
+        "columns": [
+          "call_id"
+        ],
+        "unique": false
+      }
+    ],
+    "foreignKeys": [
+      {
+        "name": "recordings_call_id_fkey",
+        "table": "recordings",
+        "columns": [
+          "call_id"
+        ],
+        "refTable": "calls",
+        "refColumns": [
+          "id"
+        ],
+        "onDelete": "CASCADE"
+      },
+      {
+        "name": "recordings_user_id_fkey",
+        "table": "recordings",
         "columns": [
           "user_id"
         ],

@@ -76,15 +76,25 @@ export class IceService {
       .filter((url) => /^turns?:/i.test(url));
 
     const configuredStunUrls = (
-      this.configService.get<string>('STUN_SERVER') || 'stun:stun.l.google.com:19302'
+      this.configService.get<string>('STUN_SERVER') ||
+      'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.cloudflare.com:3478'
     )
       .split(',')
       .map((url) => url.trim())
       .filter((url) => /^stun:/i.test(url));
 
+    // Always provide a robust STUN set — free, public, and helps direct P2P
+    // on permissive NATs even when TURN is absent. TURN remains required for
+    // symmetric / carrier-grade NAT (common on mobile data).
+    const defaultStunPool = [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun.relay.metered.ca:80',
+      'stun:stun.cloudflare.com:3478',
+    ];
     const iceServers: IceServerConfig[] = [
       {
-        urls: [...new Set(['stun:stun.relay.metered.ca:80', ...configuredStunUrls])],
+        urls: [...new Set([...defaultStunPool, ...configuredStunUrls])],
       },
     ];
 

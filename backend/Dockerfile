@@ -21,7 +21,7 @@ RUN npm ci
 ARG CACHE_BUST=20261206-1545
 # Copy remaining source and build — ensure .dockerignore does not exclude dist
 COPY . .
-RUN ls -la && cat package.json | grep '\"build\"' && npm run build && echo "=== BUILD OUTPUT ===" && ls -lh dist/ && ls -lh dist/*.js 2>&1 | head -20 || ls -R dist | head -30
+RUN npm run build
 
 FROM node:22-bookworm-slim AS production
 ENV NODE_ENV=production
@@ -48,7 +48,18 @@ COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/assets ./assets
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
+RUN echo "=== DIST ===" && ls -R dist | head -40 && ls -lh dist/src/main.js 2>&1 | head
+
+EXPOSE 10000
+CMD ["node", "dist/src/main.js"]
+<<<<<<< HEAD
 RUN echo "=== DIST ===" && ls -R dist | head -40 && echo "=== main check ===" && ls -lh dist/src/main.js dist/main.js 2>&1 | head
 
 EXPOSE 10000
 CMD ["node", "dist/src/main.js"]
+=======
+RUN ls -lh dist/ && ls -lh dist/*.js 2>&1 | head -20 || (echo "DIST MISSING" && ls -la)
+
+EXPOSE 10000
+CMD ["node", "dist/main.js"]
+>>>>>>> origin/main

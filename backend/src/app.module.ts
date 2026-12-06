@@ -25,6 +25,9 @@ import { OpsModule } from './ops/ops.module';
 import { CompanionModule } from './companion/companion.module';
 import { MediaModule } from './media/media.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
+import { TranslationModule } from './translation/translation.module';
+import { RecordingsModule } from './recordings/recordings.module';
+import { PortalModule } from './portal/portal.module';
 import { validationSchema } from './config/validation.schema';
 
 @Module({
@@ -88,6 +91,9 @@ import { validationSchema } from './config/validation.schema';
     CompanionModule,
     MediaModule,
     SubscriptionsModule,
+    TranslationModule,
+    RecordingsModule,
+    PortalModule,
   ],
 })
 export class AppModule {}
