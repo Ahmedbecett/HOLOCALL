@@ -32,12 +32,22 @@ export const validationSchema = Joi.object({
   S3_BUCKET: Joi.string().optional(),
   S3_PRESIGNED_URL_EXPIRES: Joi.number().default(3600),
 
-  // Firebase
+  // Firebase — keyless ADC (Cloud Run) preferred. No JSON key required.
+  // FCM_PROJECT_ID is the Firebase project for FCM. On Cloud Run the
+  // runtime SA holocall-runtime@holocall-d288b.iam.gserviceaccount.com is
+  // used via ADC; set only this env var.
+  // GOOGLE_APPLICATION_CREDENTIALS may point to a WIF external-account file
+  // for Render→GCP federation (see deploy/cloud-run/wif-for-render.md).
+  // Legacy JSON env vars are deprecated but kept for backward compat.
   FCM_PROJECT_ID: Joi.string().optional(),
+  GOOGLE_CLOUD_PROJECT: Joi.string().optional(),
+  GCP_PROJECT_ID: Joi.string().optional(),
+  GCE_METADATA_HOST: Joi.string().optional(),
+  GOOGLE_APPLICATION_CREDENTIALS: Joi.string().optional(),
+  K_SERVICE: Joi.string().optional(),
+  // Legacy / deprecated — Org policy blocks new private-key creation
   FCM_PRIVATE_KEY: Joi.string().optional(),
   FCM_CLIENT_EMAIL: Joi.string().optional(),
-  // Service-account JSON for push on hosts without ADC (Render).
-  // Provide either the raw JSON or its base64 form — never commit it.
   FIREBASE_SERVICE_ACCOUNT_JSON: Joi.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: Joi.string().optional(),
 

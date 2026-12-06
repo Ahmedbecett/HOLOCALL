@@ -40,16 +40,23 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      # FCM — keyless. On Cloud Run the runtime SA holocall-runtime@holocall-d288b.iam.gserviceaccount.com
+      # authenticates via ADC; just set FCM_PROJECT_ID=holocall-d288b. No JSON key is needed.
+      # Org policy blocks private-key creation, so do not upload a service-account JSON here.
+      # On Render, push is intentionally skipped (polling fallback IncomingCallWatcher is active)
+      # unless WIF federation is configured — see deploy/cloud-run/wif-for-render.md.
       - key: FCM_PROJECT_ID
-        sync: false
-      - key: FCM_PRIVATE_KEY
-        sync: false
-      - key: FCM_CLIENT_EMAIL
-        sync: false
-      # Push on Render: paste the Firebase *service account* JSON (Firebase
-      # console → Project settings → Service accounts) as one line here.
-      # Never commit it to Git.
+        value: holocall-d288b
+      # Deprecated / legacy: org policy blocks creation of new private keys, so these
+      # are no longer used. Kept as optional sync:false only for backward compat
+      # with older deploys; they will be removed. Prefer ADC above.
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON_BASE64
+        sync: false
+      # WIF for Render→GCP (optional): if configured, point at a mounted
+      # external-account file — no long-lived key. See wif-for-render.md.
+      - key: GOOGLE_APPLICATION_CREDENTIALS
         sync: false
       # TURN is REQUIRED for reliable calls on mobile data / symmetric NAT.
       # Without it, calls work only on permissive Wi-Fi (STUN-only). Choose ONE:

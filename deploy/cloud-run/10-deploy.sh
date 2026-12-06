@@ -38,7 +38,9 @@ TURN_PASSWORD="${TURN_PASSWORD:-}"
 AVATAR_RECON_PROVIDER="${AVATAR_RECON_PROVIDER:-placeholder}"
 JWT_EXPIRES_IN="${JWT_EXPIRES_IN:-15m}"
 JWT_REFRESH_EXPIRES_IN="${JWT_REFRESH_EXPIRES_IN:-7d}"
-# NOTE: no PORT (Cloud Run sets 8080) and no FCM_* (ADC replaces them).
+# Cloud Run sets PORT=8080 automatically — do not override.
+# FCM uses ADC with the attached runtime SA; only FCM_PROJECT_ID is needed (no JSON key — org policy blocks it).
+FCM_PROJECT_ID="${FCM_PROJECT_ID:-holocall-d288b}"
 
 VERSION="${VERSION:-$(git rev-parse --short HEAD 2>/dev/null || echo manual)}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}:${VERSION}"
@@ -81,6 +83,7 @@ S3_SECRET_KEY: "${S3_SECRET_KEY}"
 S3_BUCKET: "${S3_BUCKET}"
 S3_PRESIGNED_URL_EXPIRES: "${S3_PRESIGNED_URL_EXPIRES}"
 CORS_ORIGINS: "${CORS_ORIGINS}"
+FCM_PROJECT_ID: "${FCM_PROJECT_ID}"
 STUN_SERVER: "${STUN_SERVER}"
 TURN_SERVER_URL: "${TURN_SERVER_URL}"
 TURN_USERNAME: "${TURN_USERNAME}"

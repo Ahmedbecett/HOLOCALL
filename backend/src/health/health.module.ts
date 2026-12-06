@@ -4,9 +4,10 @@ import { CockroachdbService } from '../common/cockroach/cockroachdb.service';
 import { AppwriteService } from '../appwrite/appwrite.service';
 import { AiModule } from '../ai/ai.module';
 import { AuthModule } from '../auth/auth.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [AiModule, AuthModule],
+  imports: [AiModule, AuthModule, NotificationsModule],
   controllers: [HealthController],
   providers: [CockroachdbService, AppwriteService],
 })

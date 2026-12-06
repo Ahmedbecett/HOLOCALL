@@ -88,6 +88,7 @@ gcloud projects get-iam-policy holocall-d288b \
 5. ✅ **تطبيق Android**: تبعيات Firebase مضافة، و`onNewToken` يسجل التوكن تلقائياً. (يتطلب `google-services.json` — راجع `android/README.md`).
 6. **عمود واحد جديد**: `Avatar.customization` (JSONB) — يُطبَّق قبل النشر عبر `backend/prisma/sql/0001_avatar_customization.sql` (idempotent، ثوانٍ معدودة، بدون downtime).
 7. اختبار محلي لمسار ADC بدون مفتاح JSON: على جهازك `gcloud auth application-default login` ثم تشغيل الباكند.
+8. `GET /api/v1/health/fcm` — فحص تشخيصي للأذونات بدون إرسال لجهاز حقيقي (permission probe)، و`GET /api/v1/health` يتضمّن `fcm` الآن. On Render بدون WIF يُتوقّع `enabled:false` (polling fallback).
 
 ---
 
@@ -108,7 +109,9 @@ gcloud projects get-iam-policy holocall-d288b \
 | `GEMINI_API_KEY` | مفتاح Google AI Studio (اختياري: تحليل المظهر + وصف مظهرك بالكلام) | لا — بدونها يعمل التطبيق كالمعتاد |
 | `GEMINI_MODEL` | `gemini-2.0-flash` (افتراضي) | لا |
 | `PORT` | **لا تُمرَّر** — Cloud Run يضبطها (8080) تلقائياً | — |
-| `FCM_*` | **تُحذف نهائياً** — تستبدلها ADC | — |
+| `FCM_PROJECT_ID` | `holocall-d288b` (ADC — لا حاجة لـ JSON، سياسة المؤسسة تمنع مفاتيح الخدمة) | لا (قيمة واضحة) |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | **تُحذف** — Org Policy تمنع إنشاء private key | — |
+| `GOOGLE_APPLICATION_CREDENTIALS` | فقط لـ WIF على Render (اختياري) — انظر `deploy/cloud-run/wif-for-render.md` | — |
 
 أثناء الانتقال: يُفضَّل نقل القيم السرية إلى Secret Manager لاحقاً (مع `roles/secretmanager.secretAccessor` للـ SA و`--set-secrets`) — تحصين اختياري لا يمنع النشر.
 
@@ -143,12 +146,13 @@ export DATABASE_URL='...' JWT_SECRET='...' JWT_REFRESH_SECRET='...' \
 ## 8) الاختبار وقطع الانتقال (Render يبقى شغالاً حتى النهاية)
 
 السكربت: **`deploy/cloud-run/20-smoke-test.sh <SERVICE_URL>`** — يفحص:
-1. `/api/v1/health` → `healthy` (قاعدة البيانات up).
-2. `/api/docs` → 200.
-3. مسار محمي بدون توكن → **401** (الحماية تعمل).
-4. CORS preflight → رؤوس `Access-Control-Allow-*`.
-5. مصافحة Socket.IO `/socket.io/?EIO=4&transport=polling` → 200 (WebSockets تعمل).
-6. تحقق إضافي من أن الخدمة تعمل بهوية `holocall-runtime` (`gcloud run services describe ... --format 'value(template.serviceAccountName)'`).
+1. `/api/v1/health` → `healthy` (قاعدة البيانات up) ويتضمّن `fcm` diagnostics.
+2. `/api/v1/health/fcm` → `enabled:true` على Cloud Run (ADC) و`permissionCheck: passed` بعد `00-prepare-iam.sh`؛ على Render بدون WIF يُتوقّع `enabled:false` (polling fallback — ليس فشلاً).
+3. `/api/docs` → 200.
+4. مسار محمي بدون توكن → **401** (الحماية تعمل).
+5. CORS preflight → رؤوس `Access-Control-Allow-*`.
+6. مصافحة Socket.IO `/socket.io/?EIO=4&transport=polling` → 200 (WebSockets تعمل).
+7. تحقق إضافي من أن الخدمة تعمل بهوية `holocall-runtime` (`gcloud run services describe ... --format 'value(template.serviceAccountName)'`).
 
 **ترتيب قطع الانتقال (لا تُنفَّذ إلا بعد نجاح الاختبارات أعلاه وفترة تجريبية):**
 1. اختبار تسجيل مستخدم + تسجيل دخول + إرسال رسالة + مصافحة مكالمة بين جهازين على نسخة Cloud Run.
@@ -174,7 +178,7 @@ export DATABASE_URL='...' JWT_SECRET='...' JWT_REFRESH_SECRET='...' \
 - [ ] `roles/firebasecloudmessaging.admin` ممنوح لـ `holocall-runtime` (على المشروع).
 - [ ] `roles/iam.serviceAccountTokenCreator` ممنوح لـ `holocall-runtime` (على نفسه).
 - [ ] `iamcredentials.googleapis.com` مفعّل.
-- [x] `FcmService` بـ ADC مدمج + `PUT /api/v1/devices` للتوكن + ربط الإشعارات (منفَّذ).
+- [x] `FcmService` بـ ADC مدمج + `PUT /api/v1/devices` للتوكن + ربط الإشعارات + `GET /health/fcm` للتشخيص (منفَّذ — keyless، `FCM_PROJECT_ID=holocall-d288b`).
 - [ ] `google-services.json` مضاف لتطبيق Android (راجع `android/README.md`).
 - [ ] عمود `avatars.customization` مطبَّق على Neon عبر `backend/prisma/sql/0001_avatar_customization.sql` **قبل** نشر هذا الكود.
 - [ ] سكربت `00-prepare-iam.sh` نُفِّذ ونجح تحقق الأدوار.
