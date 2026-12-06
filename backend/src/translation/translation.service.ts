@@ -66,15 +66,31 @@ export class TranslationService {
   }
 
   private async callGeminiTranslate(text: string, target: string): Promise<string> {
-    // تنفيذ مبسط — في الإنتاج يستدعي Gemini API مباشرة
-    // نحتفظ بالبنية لتسهيل التبديل لاحقاً
-    const map: Record<string, string> = {
-      ar: `ترجمة عربية: ${text}`,
-      en: `English translation: ${text}`,
-      fr: `Traduction française: ${text}`,
-    };
-    // إذا كان Gemini متاح، سيعيد ترجمة حقيقية — حالياً إرجاع مع علامة
-    return map[target] || text;
+    try {
+      const baseUrl = this.config.get<string>('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com';
+      const apiKey = this.config.get<string>('GEMINI_API_KEY');
+      const model = this.config.get<string>('GEMINI_MODEL') || 'gemini-2.0-flash';
+      if (!apiKey) return text;
+      const url = `${baseUrl}/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `Translate to ${target} (only translation, no explanation):\n${text}` }] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
+        }),
+      });
+      if (!res.ok) {
+        this.logger.warn(`Gemini translate HTTP ${res.status}`);
+        return text;
+      }
+      const json: any = await res.json();
+      const out = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      return out || text;
+    } catch (e) {
+      this.logger.warn(`Gemini translate error: ${(e as Error).message}`);
+      return text;
+    }
   }
 
   async detectLanguage(text: string) {
