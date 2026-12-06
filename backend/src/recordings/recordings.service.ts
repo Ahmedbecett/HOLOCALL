@@ -18,7 +18,7 @@ export class RecordingsService {
   async startRecording(userId: string, dto: { callId: string; title?: string }) {
     const call = await this.prisma.call.findUnique({ where: { id: dto.callId } });
     if (!call) throw new NotFoundException('Call not found');
-    if (call.callerId !== userId && call.calleeId !== userId) throw new ForbiddenException();
+    if (call.callerId !== userId && (call as any).receiverId !== userId && (call as any).calleeId !== userId) throw new ForbiddenException();
 
     const rec = await (this.prisma as any).recording?.create?.({
       data: {
