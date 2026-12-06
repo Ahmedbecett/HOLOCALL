@@ -16,9 +16,15 @@ describe('IceService', () => {
     expect(result.turnAvailable).toBe(false);
     expect(result.provider).toBe('stun-only');
     expect(result.ttlSeconds).toBe(300);
-    expect(result.iceServers).toEqual([
-      { urls: ['stun:stun.relay.metered.ca:80', 'stun:stun.example.com:3478'] },
-    ]);
+    // Robust STUN pool: public Google + Cloudflare + Metered + custom
+    expect(result.iceServers[0].urls).toEqual(
+      expect.arrayContaining([
+        'stun:stun.relay.metered.ca:80',
+        'stun:stun.example.com:3478',
+        'stun:stun.l.google.com:19302',
+        'stun:stun1.l.google.com:19302',
+      ]),
+    );
   });
 
   it('uses the generic TURN env names for authenticated relay', () => {

@@ -71,6 +71,12 @@ class SignalingClient(
 
         /** Transport disconnected. */
         fun onDisconnected(reason: String)
+
+        /** Successfully joined the call room — safe to send room-scoped events. */
+        fun onRoomJoined(roomId: String) {}
+
+        /** Joining the room failed (e.g. not authorized, stale call). */
+        fun onRoomJoinError(message: String) {}
     }
 
     private val socket: Socket
@@ -123,6 +129,12 @@ class SignalingClient(
         on("auth-error") { args ->
             val data = args?.firstOrNull() as? JSONObject
             listener.onAuthError(data?.optString("message") ?: "Authentication error")
+        }
+        on("error") { args ->
+            val data = args?.firstOrNull() as? JSONObject
+            val msg = data?.optString("message") ?: args?.firstOrNull()?.toString() ?: "Unknown signaling error"
+            Timber.w("Signaling error event: $msg")
+            listener.onRoomJoinError(msg)
         }
         on("peer-ready") { args ->
             val data = args?.firstOrNull() as? JSONObject ?: return@on
@@ -212,6 +224,22 @@ class SignalingClient(
         joinedGeneration = connectionGeneration
         emit("join-room", roomId, ack = { args ->
             Timber.d("join-room ack: ${args?.firstOrNull()}")
+            val first = args?.firstOrNull()
+            if (first is org.json.JSONObject) {
+                when (first.optString("event")) {
+                    "room-joined" -> {
+                        val rid = first.optJSONObject("data")?.optString("roomId") ?: roomId
+                        listener?.onRoomJoined(rid)
+                    }
+                    "error" -> {
+                        val msg = first.optJSONObject("data")?.optString("message") ?: first.optString("message", "Join failed")
+                        Timber.w("join-room denied: $msg")
+                        listener?.onRoomJoinError(msg)
+                        // Allow retry: reset generation so next connect or explicit join can retry
+                        synchronized(roomLock) { joinedGeneration = -1L }
+                    }
+                }
+            }
         })
     }
 

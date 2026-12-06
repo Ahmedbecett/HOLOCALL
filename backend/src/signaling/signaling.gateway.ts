@@ -113,7 +113,8 @@ export class SignalingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       (call.callerId !== userId && call.receiverId !== userId) ||
       !['INITIATED', 'RINGING', 'CONNECTED'].includes(call.status)
     ) {
-      this.logger.warn(`join-room denied: user=${userId} room=${data.roomId}`);
+      const reason = !call ? 'call-not-found (check DATABASE_URL/JWT_SECRET sync between Vercel & Render)' : (call.callerId !== userId && call.receiverId !== userId) ? 'not-participant' : `bad-status-${call.status}`;
+      this.logger.warn(`join-room denied: user=${userId} room=${data.roomId} reason=${reason}`);
       return { event: 'error', data: { message: 'Not authorized to join this call room' } };
     }
 
