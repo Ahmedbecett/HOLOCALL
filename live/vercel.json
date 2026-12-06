@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "npm run build",
+  "installCommand": "npm install",
+  "regions": ["fra1"],
+  "functions": {
+    "src/app/api/ai/chat/route.ts": { "maxDuration": 30 },
+    "src/app/api/calls/route.ts": { "maxDuration": 20 },
+    "src/app/api/auth/register/route.ts": { "maxDuration": 20 },
+    "src/app/api/auth/login/route.ts": { "maxDuration": 20 }
+  }
+}

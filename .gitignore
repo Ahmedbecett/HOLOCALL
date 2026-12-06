@@ -54,3 +54,6 @@ desktop.ini
 
 # Logs
 *.log
+
+# Local env for the live app
+live/.env.local

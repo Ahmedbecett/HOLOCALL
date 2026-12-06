@@ -1,0 +1,108 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-body: 'IBM Plex Sans Arabic';
+  --font-display: 'Space Grotesk';
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: #070a12;
+  color: #f2f3f9;
+  font-family: var(--font-body), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+  line-height: 1.6;
+}
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+::selection { background: rgba(143, 118, 255, .35); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #232a42; border-radius: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@layer components {
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .app-bg {
+    background:
+      radial-gradient(1100px 700px at 12% -12%, #1b1844 0%, transparent 55%),
+      radial-gradient(900px 600px at 92% 4%, #0d2b46 0%, transparent 50%),
+      radial-gradient(800px 520px at 55% 108%, #1a0f2e 0%, transparent 55%),
+      #070a12;
+  }
+  .card {
+    @apply rounded-[18px] border border-line bg-ink-850/90 backdrop-blur-md;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .04);
+  }
+  .surface-2 { @apply rounded-xl border border-line-soft bg-ink-800/80; }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border font-semibold transition-all duration-200;
+    padding: 10px 16px;
+    font-size: 13px;
+    user-select: none;
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-primary {
+    @apply border-violet-500/50 text-white;
+    background: linear-gradient(135deg, #7c62f6 0%, #5b48d8 100%);
+    box-shadow: 0 8px 24px rgba(116, 87, 245, .35), inset 0 1px 0 rgba(255, 255, 255, .18);
+  }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+  .btn-ghost { @apply border-line bg-ink-800/70 text-dim-300; }
+  .btn-ghost:hover:not(:disabled) { @apply border-violet-500/40 text-white bg-ink-750; }
+  .btn-danger { @apply border-rose-400/40 text-rose-400; background: rgba(255, 122, 182, .08); }
+  .btn-danger:hover:not(:disabled) { background: rgba(255, 122, 182, .16); }
+  .btn-mint { @apply border-mint-400/40 text-mint-400; background: rgba(90, 223, 181, .1); }
+  .btn-mint:hover:not(:disabled) { background: rgba(90, 223, 181, .18); }
+  .field {
+    @apply w-full rounded-xl border border-line bg-ink-900/80 px-3.5 py-2.5 text-white outline-none transition;
+    font-size: 13px;
+  }
+  .field::placeholder { color: #59607a; }
+  .field:focus { @apply border-violet-500/70; box-shadow: 0 0 0 3px rgba(143, 118, 255, .14); }
+  .label { @apply mb-1.5 block font-semibold tracking-wide text-dim-400; font-size: 11px; }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-ink-800/80 px-2.5 py-1 font-semibold text-dim-300;
+    font-size: 10.5px;
+  }
+  .chip-live { @apply border-mint-400/30 bg-mint-400/10 text-mint-400; }
+  .chip-warn { @apply border-amber-400/30 bg-amber-400/10 text-amber-300; }
+  .chip-danger { @apply border-rose-400/30 bg-rose-400/10 text-rose-400; }
+  .chip-violet { @apply border-violet-500/35 bg-violet-500/[.12] text-violet-400; }
+  .divider { @apply h-px w-full bg-line-soft; }
+}
+
+/* plain utility classes — no @apply, so no cross-layer pitfalls */
+.pulse-dot { animation: pulseDot 2.2s ease-in-out infinite; }
+.float-y { animation: floatY 6s ease-in-out infinite; }
+.glass { border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .06); backdrop-filter: blur(16px); }
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 currentColor; }
+  50% { opacity: .75; box-shadow: 0 0 0 4px transparent; }
+}
+@keyframes floatY {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-9px); }
+}
+@keyframes ringPulse {
+  0% { transform: scale(.88); opacity: .75; }
+  70% { transform: scale(1.4); opacity: 0; }
+  100% { opacity: 0; }
+}
+.ring-pulse::before, .ring-pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(143, 118, 255, .6);
+  animation: ringPulse 2.4s ease-out infinite;
+}
+.ring-pulse::after { animation-delay: 1.2s; }

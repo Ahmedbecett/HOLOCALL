@@ -1,0 +1,38 @@
+{
+  "name": "holocall-live",
+  "version": "2.0.0",
+  "private": true,
+  "description": "HOLOCALL Live — the working holographic presence app (real API, real calls, real AI)",
+  "scripts": {
+    "dev": "node server.js",
+    "build": "next build",
+    "start": "NODE_ENV=production node server.js",
+    "typecheck": "tsc --noEmit",
+    "dev:next": "next dev -p 3010 -H 0.0.0.0",
+    "db:ddl": "node scripts/ddl-from-prisma.mjs ../backend/prisma/schema.prisma"
+  },
+  "dependencies": {
+    "hash-wasm": "^4.13.0",
+    "jose": "^6.3.0",
+    "lucide-react": "^0.475.0",
+    "next": "16.5.0",
+    "pg": "^8.13.1",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "socket.io-client": "^4.8.1",
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.6.3"
+  }
+}
